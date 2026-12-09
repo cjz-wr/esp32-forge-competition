@@ -1,0 +1,268 @@
+{
+  "before": {
+    "DDR_CK": {
+      "min": 20.13,
+      "max": 20.36,
+      "span": 0.23,
+      "lens": {
+        "DDR_CK_P": 20.13,
+        "DDR_CK_N": 20.36
+      }
+    },
+    "DDR_BYTE0": {
+      "min": 16.87,
+      "max": 26.23,
+      "span": 9.36,
+      "lens": {
+        "DDR_DQS0_P": 20.75,
+        "DDR_DQS0_N": 19.2,
+        "DDR_DM0": 16.87,
+        "DDR_DQ0": 22.34,
+        "DDR_DQ1": 17.46,
+        "DDR_DQ2": 26.23,
+        "DDR_DQ3": 21.14,
+        "DDR_DQ4": 18.01,
+        "DDR_DQ5": 18.71,
+        "DDR_DQ6": 17.99,
+        "DDR_DQ7": 19.64
+      }
+    },
+    "DDR_BYTE1": {
+      "min": 9.3,
+      "max": 18.23,
+      "span": 8.93,
+      "lens": {
+        "DDR_DQS1_P": 11.72,
+        "DDR_DQS1_N": 11.31,
+        "DDR_DM1": 14.68,
+        "DDR_DQ8": 14.45,
+        "DDR_DQ9": 9.3,
+        "DDR_DQ10": 13.12,
+        "DDR_DQ11": 12.05,
+        "DDR_DQ12": 14.44,
+        "DDR_DQ13": 14.54,
+        "DDR_DQ14": 16.62,
+        "DDR_DQ15": 18.23
+      }
+    },
+    "DDR_BYTE2": {
+      "min": 18.44,
+      "max": 25.65,
+      "span": 7.21,
+      "lens": {
+        "DDR_DQS2_P": 18.44,
+        "DDR_DQS2_N": 18.8,
+        "DDR_DM2": 19.92,
+        "DDR_DQ16": 23.86,
+        "DDR_DQ17": 21.33,
+        "DDR_DQ18": 22.41,
+        "DDR_DQ19": 19.05,
+        "DDR_DQ20": 19.01,
+        "DDR_DQ21": 20.03,
+        "DDR_DQ22": 19.79,
+        "DDR_DQ23": 25.65
+      }
+    },
+    "DDR_BYTE3": {
+      "min": 13.19,
+      "max": 18.46,
+      "span": 5.27,
+      "lens": {
+        "DDR_DQS3_P": 15.59,
+        "DDR_DQS3_N": 13.3,
+        "DDR_DM3": 18.46,
+        "DDR_DQ24": 15.62,
+        "DDR_DQ25": 15.76,
+        "DDR_DQ26": 16.26,
+        "DDR_DQ27": 14.84,
+        "DDR_DQ28": 15.93,
+        "DDR_DQ29": 13.19,
+        "DDR_DQ30": 16.98,
+        "DDR_DQ31": 16.18
+      }
+    },
+    "DDR_CA_CTRL": {
+      "min": 10.22,
+      "max": 24.36,
+      "span": 14.14,
+      "lens": {
+        "DDR_CA0_A": 24.36,
+        "DDR_CA0_B": 19.48,
+        "DDR_CA1_A": 21.33,
+        "DDR_CA1_B": 21.87,
+        "DDR_CA2_A": 22.45,
+        "DDR_CA2_B": 13.39,
+        "DDR_CA3_A": 14.54,
+        "DDR_CA3_B": 14.74,
+        "DDR_CA4_A": 20.79,
+        "DDR_CA4_B": 12.45,
+        "DDR_CA5_A": 15.07,
+        "DDR_CA5_B": 10.22,
+        "DDR_CS0": 17.92,
+        "DDR_CS1": 18.37,
+        "DDR_CKE0": 19.03,
+        "DDR_CKE1": 17.77,
+        "DDR_ODT0": 22.58,
+        "DDR_ODT1": 21.68
+      }
+    }
+  },
+  "after": {
+    "DDR_CK": {
+      "before_span": 0.23,
+      "after_min": 20.13,
+      "after_max": 20.36,
+      "after_span": 0.23,
+      "pair_skew": 0.23,
+      "lens": {
+        "DDR_CK_P": 20.13,
+        "DDR_CK_N": 20.36
+      }
+    },
+    "DDR_BYTE0": {
+      "before_span": 9.36,
+      "after_min": 21.56,
+      "after_max": 26.23,
+      "after_span": 4.67,
+      "pair_skew": 0.0,
+      "lens": {
+        "DDR_DQS0_P": 26.23,
+        "DDR_DQS0_N": 26.23,
+        "DDR_DM0": 25.18,
+        "DDR_DQ0": 26.23,
+        "DDR_DQ1": 25.25,
+        "DDR_DQ2": 26.23,
+        "DDR_DQ3": 26.23,
+        "DDR_DQ4": 26.23,
+        "DDR_DQ5": 26.23,
+        "DDR_DQ6": 21.56,
+        "DDR_DQ7": 26.23
+      }
+    },
+    "DDR_BYTE1": {
+      "before_span": 8.93,
+      "after_min": 9.3,
+      "after_max": 18.23,
+      "after_span": 8.93,
+      "pair_skew": 4.57,
+      "lens": {
+        "DDR_DQS1_P": 13.66,
+        "DDR_DQS1_N": 18.23,
+        "DDR_DM1": 18.23,
+        "DDR_DQ8": 18.23,
+        "DDR_DQ9": 9.3,
+        "DDR_DQ10": 13.12,
+        "DDR_DQ11": 14.78,
+        "DDR_DQ12": 14.44,
+        "DDR_DQ13": 18.23,
+        "DDR_DQ14": 18.22,
+        "DDR_DQ15": 18.23
+      }
+    },
+    "DDR_BYTE2": {
+      "before_span": 7.21,
+      "after_min": 23.06,
+      "after_max": 25.65,
+      "after_span": 2.59,
+      "pair_skew": 0.1,
+      "lens": {
+        "DDR_DQS2_P": 24.67,
+        "DDR_DQS2_N": 24.57,
+        "DDR_DM2": 25.65,
+        "DDR_DQ16": 25.65,
+        "DDR_DQ17": 25.65,
+        "DDR_DQ18": 25.65,
+        "DDR_DQ19": 23.61,
+        "DDR_DQ20": 24.31,
+        "DDR_DQ21": 23.06,
+        "DDR_DQ22": 25.65,
+        "DDR_DQ23": 25.65
+      }
+    },
+    "DDR_BYTE3": {
+      "before_span": 5.27,
+      "after_min": 15.34,
+      "after_max": 18.46,
+      "after_span": 3.12,
+      "pair_skew": 0.01,
+      "lens": {
+        "DDR_DQS3_P": 18.46,
+        "DDR_DQS3_N": 18.45,
+        "DDR_DM3": 18.46,
+        "DDR_DQ24": 18.46,
+        "DDR_DQ25": 18.46,
+        "DDR_DQ26": 18.46,
+        "DDR_DQ27": 15.34,
+        "DDR_DQ28": 18.45,
+        "DDR_DQ29": 18.46,
+        "DDR_DQ30": 18.46,
+        "DDR_DQ31": 18.45
+      }
+    },
+    "DDR_CA_CTRL": {
+      "before_span": 14.14,
+      "after_min": 16.06,
+      "after_max": 24.36,
+      "after_span": 8.3,
+      "pair_skew": null,
+      "lens": {
+        "DDR_CA0_A": 24.36,
+        "DDR_CA0_B": 20.36,
+        "DDR_CA1_A": 21.33,
+        "DDR_CA1_B": 21.87,
+        "DDR_CA2_A": 22.45,
+        "DDR_CA2_B": 19.46,
+        "DDR_CA3_A": 20.36,
+        "DDR_CA3_B": 18.92,
+        "DDR_CA4_A": 20.79,
+        "DDR_CA4_B": 20.36,
+        "DDR_CA5_A": 18.35,
+        "DDR_CA5_B": 16.06,
+        "DDR_CS0": 20.36,
+        "DDR_CS1": 20.36,
+        "DDR_CKE0": 20.36,
+        "DDR_CKE1": 20.36,
+        "DDR_ODT0": 22.58,
+        "DDR_ODT1": 21.68
+      }
+    }
+  },
+  "eda_result": {
+    "drcPassed": true,
+    "summary": {},
+    "openNets": [],
+    "clrItems": [],
+    "eqCreated": 6,
+    "lines": 4132,
+    "vias": 651,
+    "pours": 9
+  },
+  "calibrated_pairs": {
+    "CK": [
+      20.13,
+      20.36
+    ],
+    "DQS0": [
+      26.23,
+      26.23
+    ],
+    "DQS1": [
+      13.66,
+      13.66
+    ],
+    "DQS2": [
+      24.67,
+      24.57
+    ],
+    "DQS3": [
+      18.46,
+      18.45
+    ]
+  },
+  "final_drc": {
+    "drcPassed": true,
+    "lines": 4116,
+    "vias": 651,
+    "pours": 9
+  }
+}

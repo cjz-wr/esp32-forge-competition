@@ -20,7 +20,8 @@
 | 无线 / 显示 / 音频 | **RTL8189ES-M** SDIO Wi-Fi 模组 + `IPX20279-001E` IPEX 天线座；1×8P SPI TFT 屏接口 `J_LCD`；**NS8002** 3W 功放 + `PH-2AW` 喇叭接口 |
 | 板框与层数 | **`98 × 85 mm`**（`≤ 10 × 10 cm`），**6 层高密 BGA 板**（Top / Inner1 GND / Inner2 Sig / **Inner3 5 分区大电流电源平面**：`VBUS_5V` 3A 环带 + `VDD_CPU` + `VDD_GPU_SYS` + `VCC_DRAM` 1.1V + `+3V3` / Inner4 GND / Bottom GND） |
 | 器件 / 焊盘 / 网络 | **82 颗器件**（31 种立创实料）、**854 个焊盘**、**179 条网络**（含 67 条完整 LPDDR4X 总线） |
-| 布线与覆铜 | **2,699 条 45° 走线**、**651 颗过孔**（含 0.15/0.30mm 盘中孔 + 30 颗大电流并联电源过孔 + 6 颗双晶振 GND 包地过孔）、**9 块实心覆铜平面** |
+| 布线与覆铜 | **4,116 条 45° 走线**（含 **1,400+ 条 45° 倒角 LPDDR4X 蛇形等长波**）、**651 颗过孔**（含 0.15/0.30mm 盘中孔 + 30 颗大电流并联电源过孔 + 6 颗双晶振 GND 包地过孔）、**9 块实心覆铜平面** |
+| 高速 LPDDR4X 等长（v3.0） | 已建 **6 个嘉立创原生等长规则组**；**全部 5 组高速差分对满足 JEDEC `≤ 0.25 mm` 规范**：`DQS0 = 0.00 mm`、`DQS1 = 0.00 mm`、`DQS2 = 0.10 mm`、`DQS3 = 0.01 mm`、`CK = 0.23 mm`（[ddr_length_tuning_report.json](hardware/reports/ddr_length_tuning_report.json)） |
 | 原理图 ERC（原生严格） | **`0` Errors**（[global_erc_final.json](hardware/reports/global_erc_final.json)） |
 | PCB DRC（原生严格） | **`drcPassed: true` — `0` Clearance Errors / `0` Connection Errors（179/179 全连通）**（[live_pcb_audit.json](hardware/reports/live_pcb_audit.json)） |
 
