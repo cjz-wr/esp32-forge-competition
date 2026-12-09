@@ -383,9 +383,9 @@ const groups = await eda.lib_Device.batchSearchDevices({{
   queries: {q_json},
 }});
 const extractLcsc = (dev) => {{
-  const op = (dev && dev.otherProperty) || {{}};
+  const attrs = Object.assign({{}}, (dev && dev.otherProperty) || {{}}, (dev && dev.attributes) || {{}});
   const raw = String(
-    op['Supplier Part'] || op['LCSC Part'] || dev.supplierId || dev.supplierPart || ''
+    attrs['Supplier Part'] || attrs['LCSC Part'] || dev.supplierId || dev.supplierPart || ''
   ).trim().toUpperCase();
   if (/^C\\d+$/.test(raw)) return raw;
   const m = String(dev.displayTitle || dev.name || '').toUpperCase().match(/\\b(C\\d{{4,9}})\\b/);
@@ -397,21 +397,19 @@ const results = (groups || []).map(g => {{
     .map(d => {{
       const lcsc = extractLcsc(d);
       const isPseudo = /^C99\\d{{6,}}$/.test(lcsc);
-      const op = d.otherProperty || {{}};
+      const attrs = Object.assign({{}}, d.otherProperty || {{}}, d.attributes || {{}});
+      const partClass = String(attrs['JLCPCB Part Class'] || '');
       return {{
         lcsc,
-        uuid: d.uuid,
-        libraryUuid: sysLibUuid,
         title: d.displayTitle || d.name || '',
-        symbol: d.symbol ? (d.symbol.displayTitle || d.symbol.name || true) : null,
-        footprint: d.footprint ? (d.footprint.displayTitle || d.footprint.name || true) : null,
-        manufacturer: op['Manufacturer'] || d.manufacturer || '',
-        manufacturer_part: op['Manufacturer Part'] || d.manufacturerId || '',
-        smt_basic: /basic|基础/i.test(JSON.stringify(op) + ' ' + (d.displayTitle || '')),
-        is_pseudo_community_id: isPseudo,
+        footprint: attrs['Supplier Footprint'] || (d.footprint ? (d.footprint.displayTitle || d.footprint.name || true) : null),
+        smt_basic: /basic|基础/i.test(partClass + ' ' + (d.displayTitle || '')),
+        part_class: partClass || undefined,
+        is_pseudo: isPseudo,
       }};
     }})
-    .filter(c => !c.is_pseudo_community_id);
+    .filter(c => !c.is_pseudo)
+    .map(({{ is_pseudo, ...rest }}) => rest);
   return {{ wd: g.wd, total: g.total || 0, candidates: cands }};
 }});
 return {{ source: 'lcsc_official_system_library', sysLibUuid, groups: results }};
@@ -881,7 +879,7 @@ def main() -> int:
     p_sp = sub.add_parser("search-parts", help="Zero-JS batch search in JLCEDA Official System Library (uid='lcsc' ONLY)")
     p_sp.add_argument("--session", required=True)
     p_sp.add_argument("--queries", nargs="+", required=True, help="One or more part keywords or C-numbers (up to 100)")
-    p_sp.add_argument("--limit", type=int, default=5, help="Max candidates per query (default: 5)")
+    p_sp.add_argument("--limit", type=int, default=3, help="Max candidates per query (default: 3)")
     p_sp.add_argument("--basic-only", action="store_true", help="Filter for JLCPCB SMT Basic library parts")
 
     p_sb = sub.add_parser("session-bind", help="Safely bind to a dedicated EDA session by project name/path (prevents multi-project session hijacking)")

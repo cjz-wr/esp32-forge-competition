@@ -70,7 +70,7 @@ python scripts/eda_bridge.py detect
 
 ### 3. 一键安装到主流 AI Agent 平台
 ```bash
-# 一键安装/同步至 Antigravity / GitHub Copilot / OpenAI Codex / Claude Code
+# 一键安装/同步至 Antigravity / GitHub Copilot / OpenAI Codex / Claude Code / DeepSeek Harness (dsh)
 python scripts/install_skill.py --platforms all
 ```
 安装完成后，在任意支持的 Agent 对话中直接输入一句话许愿即可启动，例如：
