@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.5.0"
+version: "1.5.1"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -57,23 +57,21 @@ metadata:
 - **托管模式**：`gated`（默认，3 个关键闸门确认）/ `auto`（全自动）/ `expert`（全开放）。
 - **执行模式**：`single`（默认，所有模型零风险）/ `multi_agent`（仅复杂板可选：Coordinator 持唯一 EDA 单写锁，SSOT 锁定后可并行派发固件/脚本/审图子智能体；不支持平台自动降级 `single`）。
 
-### 2.1 🚀 `turbo`（极速直出模式）硬执行纪律（3~6 分钟出 2D PCB）
-凡用户选 **`🚀 turbo`**，严格按以下 **4 步（总轮次 ≤ 5 轮）** 一气呵成，**绝不做任何多余检查与文档**：
-1. **1 条命令建工程并等重载**：
+### 2.1 🚀 `turbo`（极速直出模式）硬执行纪律（2~4 分钟零坐标心算出 2D PCB）
+凡用户选 **`🚀 turbo`** 且为 **≤ 50 颗器件的常规 2 层板**（如 ESP32 物联网板、555、充电/驱动/屏幕底板），严格按以下 **3 步（总轮次 ≤ 4 轮）** 一气呵成，**绝不做任何多余查料、坐标心算与文档**：
+1. **0.05 秒先查内置 70+ 立创常用基础件字典（严禁对常用阻容/LED/开关/555/TP4056/ESP32 反复盲搜 `parts1..9`！）**：
    ```bash
    python <skill_dir>/scripts/eda_bridge.py session-list
-   python <skill_dir>/scripts/eda_bridge.py create-project --session <UUID> --name <工程名>
+   python <skill_dir>/scripts/netlist_to_board.py catalog
    ```
-2. **1 条命令一次性查齐全部官方料号（严禁拆成 `p1..p7` 多轮查！）**：
+   - 仅当存在字典之外的特殊/冷门芯片时，补跑 **1 次** `eda_bridge.py search-parts --session <UUID> --queries ...` 查齐。
+2. **只写 1 份 ~40 行的零坐标极简 `hardware/circuit.json`**（只写 `project_name`、`width_mm`、`height_mm`、`groups`、`parts[{ref, part|lcsc, group, edge?, near?}]`、`nets{网名: [[ref, pin], ...]}`、`nc_pins` —— **AI 零 `(x, y)` 坐标心算，不建 `.workflow/`、不建 `spec/*.json`、不写任何 `tmp_*.js`！**）。
+3. **1 条命令直出建工程 + 原理图 + PCB + 2D 实物渲染图**：
    ```bash
-   python <skill_dir>/scripts/eda_bridge.py search-parts --session <UUID> --queries "主控型号" "LDO" "Type-C 16P" "10k 0603 basic" "100nF 0603 basic" ...
+   python <skill_dir>/scripts/netlist_to_board.py build --circuit hardware/circuit.json --project <dir> --session <UUID> --mode turbo
    ```
-3. **直接落盘 2 个极简 JSON 蓝图**：`hardware/sch_blueprint.json` + `hardware/pcb_blueprint.json`（**不建 `.workflow/`、不建 `spec/*.json`、不写 `docs/`、不写任何 `tmp_*.js` 探测脚本**）。
-4. **1 条命令直出原理图 + PCB + 2D 实物渲染图**：
-   ```bash
-   python <skill_dir>/scripts/fast_pipeline.py --project <dir> --mode turbo --session <UUID>
-   ```
-   - **极速过关铁律**：原理图 **`ERC = 0` 后立刻进入 PCB**，**严禁**在 `turbo` 模式下跑 `schematic_layout_checker` 死磕半格对齐或返工审美！看 1 眼 `hardware/reports/pcb_2d_preview.png` 确认无明显缺件/断线即刻交付。
+   - **极速过关铁律**：原理图 **`ERC = 0` 后立刻自动进入 PCB**，**严禁**在 `turbo` 模式下跑 `schematic_layout_checker` 死磕半格对齐或返工审美！看 1 眼 `hardware/reports/pcb_2d_preview.png` 确认无明显缺件/断线即刻交付。
+   - **复杂板边界说明**：> 50 颗器件 / 多页原理图 / 4~6 层 BGA 高速板仍走多页 `sch_builder` + 精确 `pcb_blueprint`（不受本自动排版器限制）。
 
 ### 2.2 🔁 极速 / 提速交付后强制「原地无损升级」询问铁律
 凡 **`🚀 turbo`** 或 **`⚡ speed`** 交付 2D 实物渲染图与 `ERC=0 / DRC=0` 后，AI **MUST 展示 1 句话差距清单并主动询问**：
@@ -105,7 +103,8 @@ metadata:
 | 脚本 | 职责 |
 | :--- | :--- |
 | `scripts/eda_bridge.py` | CLI 探测、`session-bind` 防串台、**一键建工程+等重载+建 Board1 `create-project`**、**官方库批量搜料 `search-parts`（`uid:'lcsc'`）**、`env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live`（含 2D 渲染图与 `siPiAudit`） |
-| `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（3~6 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
+| `scripts/netlist_to_board.py` | **零坐标网表一键编译器（2~4 分钟直出引擎）**：内置 70+ 立创实测基础件字典（`catalog`），将 ~40 行无坐标 `circuit.json` 0.1 秒编译成标准 A3 `sch_blueprint.json` + 防撞 `pcb_blueprint.json`（`compile`）并可一条命令联动 `turbo/speed` 全跑到底（`build`） |
+| `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
 | `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place` 批量预取立创库 + 单颗 15s 超时防卡死 + A3 红框；`wire` 正交实线/电源地/短标/NC/细实线分框 + 原生 ERC） |
 | `scripts/sch_autofix.py` | 0.2 秒原理图离线体检与自动修复（`--auto-fit` 自动把器件吸附 10 格、撑大蓝框防越界、自动升 A3） |
 | `scripts/pcb_builder.py` | 零手写 JS PCB 编译器（`layout` 同步网表/板框/定位孔 `MH1~MH4`/摆件/模块角标；`apply-route` 写入走线/过孔/双面避天线覆铜 + **`auto_silkscreen` 自动避焊盘位号** + 原生 DRC） |

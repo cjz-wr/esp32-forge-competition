@@ -58,7 +58,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（64 项确定性规则、布线、丝印、快速构建器、三档流水线、高速 SI/PI、原理图/PCB/DFM 与基准测试）
+# 1. 运行全量单元测试（67 项确定性规则、零坐标网表编译、布线、丝印、快速构建器、三档流水线、高速 SI/PI、原理图/PCB/DFM 与基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）
