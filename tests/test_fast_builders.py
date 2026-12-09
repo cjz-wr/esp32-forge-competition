@@ -105,13 +105,52 @@ class TestFastBuilders(unittest.TestCase):
         self.assertGreaterEqual(len(plan["wires"]), 8)  # signal + power + GND + label stubs all wired!
         self.assertEqual(len(plan["flags"]), 6)  # 4 Power + 2 Ground
         self.assertEqual(len(plan["labels"]), 2)
+        self.assertEqual(plan["title_block"]["Size"], "A3")
+
+        # Verify horizontal side-pin Power/GND escape outward before turning vertically (no neighbor pin shorts!)
+        usb_vbus_wires = [w["seg"] for w in plan["wires"] if w["net"] == "VBUS_5V" and w["seg"][0] == 200.0 and w["seg"][1] == 960.0]
+        self.assertTrue(any(seg[2] > 200.0 and seg[3] == 960.0 for seg in usb_vbus_wires), usb_vbus_wires)
 
         wire_js = build_wire_js(plan)
-        self.assertIn("sch_PrimitiveWire.create", wire_js)
+        # MUST NOT call nonexistent eda.sch_PrimitiveNetLabel and MUST NOT pass w.net to sch_PrimitiveWire.create (prevents 81 ERC warnings & doubled text!)
+        self.assertNotIn("sch_PrimitiveNetLabel", wire_js)
+        self.assertIn("eda.sch_PrimitiveWire.create([w.seg]);", wire_js)
+        self.assertNotIn("eda.sch_PrimitiveWire.create([w.seg], w.net)", wire_js)
         self.assertIn("createNetFlag", wire_js)
         self.assertIn("setState_NoConnected(true)", wire_js)
         self.assertIn("1, 0, 'none'", wire_js)  # SOLID thin lineType=0!
         self.assertIn("showValue: false", wire_js)
+
+        # Verify inverted header order (Pin 1 = GND at top, Pin 2 = +3V3 below) escapes without crossing!
+        inv_bp = {
+            "sheet_size": "A3",
+            "components": [{"ref": "J1", "lcsc": "C492401", "x": 500, "y": 500}],
+            "power_rails": [{"net": "+3V3", "pins": [["J1", "2"]]}],
+            "gnd_pins": [["J1", "1"]],
+            "cross_labels": [{"net": "LCD_SCL", "pins": [["J1", "3"]]}],
+        }
+        inv_pins = {
+            "pageUuid": "p1",
+            "components": [
+                {
+                    "ref": "J1",
+                    "pins": [
+                        {"num": "1", "name": "GND", "x": 460, "y": 300, "rot": 180},
+                        {"num": "2", "name": "3V3", "x": 460, "y": 290, "rot": 180},
+                        {"num": "3", "name": "SCL", "x": 460, "y": 280, "rot": 180},
+                    ],
+                }
+            ],
+        }
+        inv_plan = compile_wire_plan(inv_bp, inv_pins)
+        self.assertEqual(inv_plan["unresolved"], [])
+        gnd_flag = next(f for f in inv_plan["flags"] if f["kind"] == "Ground")
+        pwr_flag = next(f for f in inv_plan["flags"] if f["kind"] == "Power")
+        # Top GND escapes at d=40 (x=420), Power escapes outside at d=60 (x=400) -> zero crossing!
+        self.assertEqual(gnd_flag["x"], 420.0)
+        self.assertEqual(pwr_flag["x"], 400.0)
+        self.assertGreater(gnd_flag["y"], 300.0)
+        self.assertGreater(pwr_flag["y"], gnd_flag["y"])
 
         with tempfile.TemporaryDirectory() as tmp:
             bp_p = Path(tmp) / "bp.json"

@@ -36,16 +36,17 @@ metadata:
 1. **限定 ESP32 主控家族 & 小白默认自动烧录**：所有主控推荐与选型 MUST 属于 ESP32 系列（优先官方认证模组，参考 `references/esp32_matrix.md`）。**面向小白或默认托管模式时，MUST 默认配备「免按键一键自动烧录」电路**：
    - 经典 `ESP32`（无原生 USB）：强制默认配置 `CH340C（基础库免晶振）+ 双 NPN 三极管（DTR/RTS）` 自动下载电路（接 `UART0` + `EN` + `GPIO0`）；
    - `ESP32-C3 / S3 / C6`（自带原生 USB-JTAG）：默认启用原生 USB-JTAG 自动下载 + EN RC 延时（10kΩ+100nF）+ 物理 `BOOT/RST` 救砖按键，并向纯小白提供“加配 `CH340C + DTR/RTS` 独立串口防假死一键烧录”推荐选项（注意核对真实 BOOT 脚：**C3/C6 为 `GPIO9`，S3/经典 ESP32 为 `GPIO0`**）。
-2. **元件立创商城为主 · 成品模块淘/京/拼为主（四平台零幻觉）**：
+2. **元件立创商城为主 · 成品模块淘/京/拼为主 · 主动联网自主选型（四平台零幻觉 + 防反复追问铁律）**：
    - **板上元器件（`discrete_smt` / `discrete_hand`，含 ESP32 模组、IC、阻容、三极管、按键、Type-C 及板上排母/排针连接器）MUST 以立创商城（LCSC）为主**：强制优先锚定立创现货 `Cxxxxxx` 料号与 SMT 基础库，直接在嘉立创 EDA 中通过 `batchSearchDevices` 调取官方标准符号、精确封装与 3D 模型，方便画原理图/PCB 与一键贴片；严禁将普通板上散件绕去淘宝/拼多多/京东选型。
    - **外接成品模块（`module_header` / `module_solder`，如屏幕模块、传感器小板、光学件、现成开发板）以淘宝、京东、拼多多为主检索渠道**（立创商城作补充备选），在 PCB 上统一落为「立创商城标准排母/排针 + 实体模块投影占位框（`R017`/`PCB-Q09`）」。
-   - **零幻觉红线**：任何成品模块缺少准确引脚/线序/电压/物理尺寸资料时，MUST NOT 凭空捏造，MUST 给出淘宝/京东/拼多多真实商品链接并转入 `WAIT_USER` 请用户补充资料（或切换至资料完备的立创标准件并记入 `.workflow/decision.md`）。
+   - **主动联网搜索优先 & 严禁反复追问常规选型（Web Search First & Anti-Nagging）**：当前大多数智能体具备联网检索能力；遇到**常规板上元器件**（0603/0805 阻容、LED、AMS1117、CH340C、SS8050、Type-C 16P、轻触开关）或**常见公开成品模块**（如 `ST7789 1.54"/1.3" IPS`、`MH-Sensor-Series 3P/4P 光敏/避障模块`、`AHT20/DHT11`、`SSD1306 OLED`、`WS2812B`、`SG90`），**MUST 优先主动调用联网搜索（Web Search / Web Fetch）+ `scripts/lcsc_lookup.py` + `eda.lib_Device.batchSearchDevices` + `references/module_footprints.json` 自主核实引脚线序、供电电压与封装尺寸后直接拍板选型**（并在 `.workflow/decision.md` 留存联网检索依据与来源链接），**严禁动辄暂停追问用户“电阻/LDO/光敏模块/屏幕该选哪款、线序是什么”！**
+   - **零幻觉红线**：仅在**主动联网搜索 + 立创库 + 本地目录均确实查不到准确资料的冷门/定制模块**（或 220V 强电/L4 破坏性改版）时，才允许转入 `WAIT_USER` 并给出淘宝/京东/拼多多真实商品链接请用户补充资料，绝不凭空捏造。
 3. **文档严格分离与完整交付包**：工作流文档（`readme/`、`plan/`、`AGENTS.md`、`tree.md`、`decision.md`）仅放 `.workflow/`；面向用户的 **5 件套交付文档**仅放 `docs/`（`final-report.md` 最终决策验收报告、`procurement-list.md` 分平台采购清单、`jlcpcb-order-guide.md` 嘉立创打样/SMT 抄作业指南、`bringup-flashing-guide.md` 首测烧录手册、`user-manual.md` 产品使用说明书）。读取 `readme`/`plan` 时先读入口与 `index.md`，再按需读单章。
 4. **单一事实源（SSOT）**：所有原理图网表、PCB 约束、固件 `board_pins.h` 与交付报告 MUST 同源于 `spec/architecture.json`、`spec/pinmap.json`、`spec/bom.json`、`spec/board_config.json`。
 5. **三轨闭环验证（硬校验 + 原生 ERC/DRC + 多模态视觉测试，遵循 `references/eda_design_standards.md` 乐鑫+嘉立创权威规范）**：
    - **硬校验轨**：调用 EDA 前 MUST 先运行 `scripts/validate_esp32_rules.py`（`R001~R017`，含插件模块物理长宽/板框容纳校验）；原理图完成后 MUST 运行 `scripts/schematic_layout_checker.py --strict-zoning`（`SCH-L01~L10` 达 0 Error / 0 Warning，含器件间距 ≥10/20 格、禁无红框画布、细实线分框禁虚线与互叠、禁文本冒充 GND/电源符号与碎片化孤立散件）；导出制造包前 MUST 运行 `scripts/pcb_layout_checker.py`（`PCB-Q01~Q10` 达 0 Error / 0 Warning，含插件模块 3D 物理体型投影 `PCB-Q09` 与器件/定位孔/板边 DFM 间距硬限制 `PCB-Q10`）与 `scripts/silkscreen_checker.py`（`S001~S005` 达 0 Error / 0 Warning）；
    - **EDA 原生引擎轨**：写入 `.eprj3` 后 MUST 调用嘉立创 EDA CLI 验证 **ERC = 0、DRC = 0、飞线 = 0、原理图↔PCB 网表 100% 一致**；
-   - **多模态视觉测试轨（Visual Testing Gate）**：坐标与规则脚本只能捕获几何数学违规，无法察觉文字压引脚号/器件本体、标题栏双层重影/截断、位号压焊盘或超板边、多行丝印排布散乱等视觉观感瑕疵。因此原理图与 PCB 各自达到 0 ERC/0 DRC 后，**MUST 导出渲染截图并由多模态视觉能力亲自“看图验收”**（发现任何视觉瑕疵立刻自愈修正并重新出图复检；纯文本无视觉能力的模型 MUST 将截图保存至 `reports/` 并明确提示用户肉眼复核，严禁未看图就宣称视觉通过）；严禁用预设假输出代替真实运行。
+   - **多模态视觉多轮自愈测试轨（Mandatory 2~5 Rounds Visual Self-Healing Gate）**：坐标与规则脚本只能捕获几何数学违规，无法察觉文字重叠（如 `GNDGND` / 标签压引脚）、器件越出蓝框、标题栏仍停在 A4 或重影、位号压焊盘或超板边等观感瑕疵。**当前主流 AI 均已具备视觉能力，强烈建议并强制在原理图与 PCB 阶段积极动用视觉工具进行「2~5 轮看图自愈迭代」**（**特别是推理偏弱的中小型模型，更必须依赖“导出 PNG → 看图定位具体重叠/越界/拥挤坐标 → 调蓝图 JSON → 重跑 `sch_builder.py` / `pcb_builder.py` → 重新出图复检”的多轮视觉反馈闭环把版面修到整洁，严禁看 1 张瑕疵图就直接放弃交差！**）；仅真正纯文本无视觉能力的模型才允许降级为导出截图并提示用户肉眼复核，严禁未看图即宣称视觉通过；严禁用预设假输出代替真实运行。
 6. **原理图与 PCB 标注语言自适应**：所有面向人类阅读的标注（原理图分区标题、红色警示批注、左下角设计说明框、标题栏、PCB 按键/接口/品牌/天线净空丝印）MUST 跟随用户对话语言（中文对话用中文、英文对话用英文）；电气网络名与密集排针短缩写保留通用 ASCII 以兼容网表与固件代码。
 7. **Git 小步提交与可回溯**：每完成一个逻辑单元记录 Before Snapshot、执行验证与知识增量同步，并使用 Conventional Commits 提交。
 
@@ -110,7 +111,7 @@ metadata:
 1. **强制单智能体**：保持 `execution_mode = single`，不开启多子智能体并发，不一次加载多份参考文档；
 2. **单一阶段门禁入口**：每过一个大阶段只需调用 **1 条命令** `python <skill_dir>/scripts/run_gate.py --stage pre-eda|post-sch|post-pcb|pre-delivery --project <dir>`，严格照 JSON 中的 `blocking_fixes[].fix_hint` 与 `next_action` 逐项修改（同一错误最多重试 **3 轮**，超限即停在 `WAIT_USER` 避免死循环）；
 3. **零手写 JS 优先**：画图优先直接用 **`scripts/sch_builder.py`（`place` + `wire` 2 步成原理图）** 与 **`scripts/pcb_builder.py`（`layout` + `apply-route` 2 步成 PCB）**，验收直接用 `scripts/eda_bridge.py env-info | snapshot-sch | snapshot-pcb | audit-live`，并套用 `templates/subcircuits/` 已验证子电路积木；
-4. **无视觉诚实降级**：纯文本模型仍须用 `audit-live` 导出 `schematic_preview.png` / `pcb_preview.png` 后明确提示用户肉眼复核，严禁伪称视觉通过。
+4. **弱模型更要善用视觉多轮迭代（2~5 轮，不轻易放弃）**：现代模型普遍具备视觉看图能力；轻量/弱模型单次空间想象力有限，**MUST 积极依赖 `audit-live` 导出的 `schematic_preview.png` / `pcb_preview.png` 进行 2~5 轮“看图找茬 → 调大蓝图 `x/y` 间距与分框宽高 → 重跑 `sch_builder`/`pcb_builder` → 重新看图”自愈修复**，切忌只出 1 轮粗糙截图就停手汇报失败！仅纯文本无视觉模型才降级为导出 PNG 请用户肉眼复核。
 
 ---
 
@@ -129,8 +130,8 @@ metadata:
    - `auto`（无脑推荐：AI 推荐 1 个首选方案或多套组装形态对比方案）
 3. **Step 2 — ESP32 选型与分流溯源检索（`PLAN_READY`）**：
    - 对照 `references/esp32_matrix.md` 与 `references/esp32_pin_constraints.json` 对比 ESP32 系列与引脚禁忌；
-   - **板上单颗元器件（含主控模组/IC/阻容/连接器/排母）**：直接以**立创商城（LCSC）**为主，运行 `scripts/lcsc_lookup.py` 与 EDA CLI `batchSearchDevices` 优先锁定立创现货 `Cxxxxxx` 料号与 SMT 基础库，确保在嘉立创 EDA 中一键获得标准符号与封装；
-   - **外接成品模块（屏幕/传感器/扩展小板等）**：运行 `scripts/module_sourcing.py` 以**淘宝、京东、拼多多**为主合规检索（立创商城作补充），记录商品链接与资料完整性；缺关键引脚/尺寸资料即触发 `WAIT_USER` 并输出商品链接索要资料；收到用户补充规格后用 `scripts/datasheet_extractor.py` 抽取落盘至 `datasheets/modules/<id>.md`；
+   - **板上单颗元器件（含主控模组/IC/阻容/连接器/排母）**：直接以**立创商城（LCSC）**为主，主动结合**联网搜索** + `scripts/lcsc_lookup.py` + EDA CLI `batchSearchDevices` 自主锁定立创现货 `Cxxxxxx` 料号与 SMT 基础库并直接决策（不反复追问用户选常规阻容/LDO/芯片），确保在嘉立创 EDA 中一键获得标准符号与封装；
+   - **外接成品模块（屏幕/传感器/扩展小板等）**：**先主动调用联网搜索（Web Search / Fetch）** + `references/module_footprints.json` + `scripts/module_sourcing.py` 在**淘宝、京东、拼多多**核实常见模块型号、引脚顺序、供电电压与长宽尺寸，将查到的规格直接用 `scripts/datasheet_extractor.py` 抽取落盘至 `datasheets/modules/<id>.md` 并记入 `.workflow/decision.md`；**仅在联网检索后仍无法确认准确线序/尺寸的冷门或定制模块时**，才触发 `WAIT_USER` 输出商品链接请用户核实；
    - 生成 2~3 套方案（保守 / 性价比 / 创新 + 唯一推荐 + 可解释成功率分级），支持单选或最多双选隔离并行（`variants/plan-a`、`variants/plan-b`）。
 4. **Step 3 — 脚手架、架构锁定与 ESP32 硬校验（`PREPARE → IMPLEMENTING`）**：
    - 运行 `scripts/workflow_init.py` 建仓与初始化 `.workflow/`，并运行 `scripts/knowledge_index.py full-index` 建立首次项目知识索引；
@@ -148,7 +149,7 @@ metadata:
      - **10 格对齐、器件最小间距限制、100% 正交、禁 4 线十字交叉与完整标题栏（`SCH-L01/L02/L07/L08`）**：器件对齐 10 格标准网格，**相邻器件本体净距硬底线 `≥ 10 单位（1 格）`、推荐 `≥ 20 单位（2 格）`**（严禁器件贴脸挤在一起导致引脚号/位号互撞），严禁斜线、严禁走线穿越无关器件本体、**严禁 4 线 `+` 十字电气交叉**（必须拆为错位 T 型连接）、未使用引脚显式标 `NC (X)`、完整填写右下角标题栏（项目/版本/绘制/审阅）与左下角通用设计说明框，且全部人类可读标注跟随用户对话语言；
      - **门禁脚本**：画完原理图后 MUST 运行 `scripts/schematic_layout_checker.py --strict-zoning`（`SCH-L01~L10` 达到 **0 Error / 0 Warning**）与 `eda.sch_Document.checkComponentOverlaps()`（`overlaps: []`）；
    - 回读网表比对 `spec/pinmap.json`，调用 EDA CLI 跑 **ERC = 0**（严禁留有任何红色 ERC `×` 报错标记，失败最多自动修复 3 轮）；
-   - **原理图多模态视觉测试闭环（强制）**：调用 `eda.sch_ManufactureData.getPngFile('schematic_preview.png')` 导出整页高清渲染图并保存至 `reports/schematic_preview.png`，随后用视觉工具查看图片并逐项核验 6 点清单：① 标准红色图框与右下角标题栏真实可见且无双层重影/文字截断；② **所有功能分框与设计说明框均为整洁细实线（无虚线）、整齐对齐且互不交叉重叠**；③ **同一子电路（如 LDO+电容、EN RC+按键、R+LED、三极管+电阻）均为实线直连，无“满屏漂浮孤立散件”现象**；④ 网络标号与引脚号、器件本体、长型号文字（如三极管长型号名）零遮挡重叠且无红色 ERC 报错 `×`；⑤ 电源向上/地向下符号朝向直观，无文本冒充 GND；⑥ 所有人类可读标注与用户对话语言一致且无乱码。若检出任何视觉瑕疵，MUST 调整坐标/连线/属性显隐并重新渲染验证，直至肉眼无瑕（纯文本模型导出截图后显式提示用户复核）；
+   - **原理图多模态视觉多轮自愈闭环（强制 2~5 轮，拒绝一轮放弃）**：运行 `eda_bridge.py audit-live --kind sch` 导出整页高清渲染图 `reports/schematic_preview.png`，随后用视觉工具亲自查看图片并逐项核验 6 点清单：① 标准红色图框与右下角标题栏真实可见（大工程确为 `A3` 而非停留在 `A4`）且无双层重影/文字截断；② **所有功能分框与设计说明框均为整洁细实线（无虚线）、完整包住内部器件（无 U1 顶出蓝框等越界）且互不交叉重叠**；③ **同一子电路（如 LDO+电容、EN RC+按键、R+LED、三极管+电阻）均为实线直连，无“满屏漂浮孤立散件”现象**；④ 网络标号与引脚号、器件本体、长型号文字零重叠（无 `GNDGND` / `+3V3+3V3` 叠字或密集引脚撞字）且无红色 ERC 报错 `×`；⑤ 电源向上/地向下符号朝向直观，无文本冒充 GND；⑥ 所有人类可读标注与用户对话语言一致且无乱码。**若检出任何视觉瑕疵，MUST 修改 `sch_blueprint.json` 坐标/分框宽高/器件间距并重跑 `sch_builder.py place/wire` → 重新 `audit-live` 看图，连续迭代 2~5 轮直至肉眼整洁无瑕**（严禁看到第 1 轮丑图就放弃；纯文本无视觉模型导出截图后显式提示用户复核）；
    - 执行异构双角色审查（① Datasheet 手册核对员 + ② ESP32 资深工程师；无多子智能体平台自动按顺序分角色自检）。
 6. **Step 5 — PCB 工艺、免费打样窗口与彩色丝印确认（`IMPLEMENTING`）**：
    - 结合 `references/jlcpcb_rules.md` 优先锁定 **`≤ 100×100mm`（推荐 `≤ 99×99mm` 留公差）2 层板免费打样窗口**（`R015` 护栏，确需大板须显式置 `free_prototype_eligible: false`），并确认阻焊色与是否开启彩色丝印；
@@ -170,7 +171,7 @@ metadata:
    - **极速零手写 JS 落盘与 45° 自动布线（首选，2 步成板）**：写一份极简 `pcb_blueprint.json` 直接调 **`scripts/pcb_builder.py layout`**（自动 `importChanges` + 圆角板框 + 四角 M2.5 孔 + 器件定位 + 模块丝印角标框 + 导出焊盘），再用 **`scripts/pcb_router.py`** 计算 45° 钝角倒角走线与天线边界 GND 缝合孔，最后调 **`scripts/pcb_builder.py apply-route`** 一键写入过孔/45° 走线/双面避天线 GND 铺铜并跑原生 DRC；所有铜箔拐角 MUST 为 **135°（45° 倒角）或圆弧走线**，主 5V/3.3V 电源干线宽度 ≥15~20mil（本工具默认 `16mil`），全部导线与过孔距板边 ≥12mil（0.3mm），运行 **`scripts/pcb_layout_checker.py`**（`PCB-Q01~Q10`）与 **`scripts/check_jlcpcb_dfm.py`**（统一 DFM 汇总）校验达到 **0 Error / 0 Warning**；
    - **丝印防重叠与语言自适应强制门禁**：功能丝印与底层品牌/防呆丝印跟随用户语言（中文用户用中文如 `复位`/`下载`/`状态灯`/`天线净空区 禁铺铜`），多针排母保留 1 对 1 引脚对齐短丝印（`GND/3V3/SCL/...`），运行 `scripts/silkscreen_checker.py --auto-fix` 校验达到 **0 丝印互叠、0 压焊盘、0 器件遮挡、0 超板框、字高 ≥30mil / 线宽 ≥6mil / 禁 180° 倒置**；
    - 调用 EDA CLI 跑 **DRC = 0 & 飞线 = 0**；
-   - **PCB 多模态视觉测试闭环（强制）**：调用 `eda.dmt_EditorControl.getCurrentRenderedAreaImage(tabId)` 导出高清 PCB 渲染图并保存至 `reports/pcb_preview.png`，随后用视觉工具查看图片并逐项核验 6 点清单：① 所有元器件位号（如 `U1`/`USB1`/`R3`/`R4`）均严格位于板框内，且不压焊盘、过孔或器件外框；② 顶层功能丝印与排母/按键清晰对应，底层多行品牌/防呆丝印成块整齐对齐、不散乱；③ 全板 45° 钝角走线自然流畅、无杂乱绕线或孤立死铜；④ 天线净空区、边界 GND 缝合过孔与四角定位孔一目了然；⑤ **所有插件模块的实体投影体型**（屏幕/传感器机身）清晰避开按键、Type-C 拔插、定位孔、RF 天线与其他模块，无现实装不上的撞件风险；⑥ 顶/底层语言标注与用户语言一致且无裁切。若检出视觉瑕疵，MUST 通过 `pcb_PrimitiveAttribute`/`pcb_PrimitiveString` 或调整模块排母位置修正并重新渲染复核（纯文本模型导出截图后显式提示用户复核）；
+   - **PCB 多模态视觉多轮自愈闭环（强制 2~5 轮）**：运行 `eda_bridge.py audit-live --kind pcb` 导出高清 PCB 渲染图 `reports/pcb_preview.png`，随后用视觉工具查看图片并逐项核验 6 点清单：① 所有元器件位号（如 `U1`/`USB1`/`R3`/`R4`）均严格位于板框内，且不压焊盘、过孔或器件外框；② 顶层功能丝印与排母/按键清晰对应，底层多行品牌/防呆丝印成块整齐对齐、不散乱；③ 全板 45° 钝角走线自然流畅、无杂乱绕线或孤立死铜；④ 天线净空区、边界 GND 缝合过孔与四角定位孔一目了然；⑤ **所有插件模块的实体投影体型**（屏幕/传感器机身）清晰避开按键、Type-C 拔插、定位孔、RF 天线与其他模块，无现实装不上的撞件风险；⑥ 顶/底层语言标注与用户语言一致且无裁切。**若检出任何视觉瑕疵，MUST 调整 `pcb_blueprint.json` / 丝印位号并重跑 `pcb_builder.py` → 重新出图复检（迭代 2~5 轮直至整洁）**（纯文本模型导出截图后显式提示用户复核）；
    - 执行异构三视角审查（信号电源 / 结构装配 / 顶底层丝印），导出 `Gerber.zip`、`BOM_LCSC.csv`、`PickAndPlace.csv`。
 8. **Step 7 & 8 — 固件联动编译（优先推荐乐鑫官方 ESP-IDF）与最终交付报告（`VERIFYING → REVIEW → COMMITTING → DONE`）**：
    - 运行 `scripts/firmware_gen.py`（骨架参考 `templates/firmware/`）从 `spec/pinmap.json` 生成 `board_pins.h`、Bring-up 上电自检固件与业务工程：**默认优先推荐并生成乐鑫官方 `ESP-IDF` 工程**（VS Code ESP-IDF 插件 / `idf.py`，含匹配 Flash 与 Octal/Quad PSRAM 的 `sdkconfig.defaults`、`CMakeLists.txt` 与 `main/main.c`）；同时按需提供 `Arduino IDE` / `PlatformIO` 作为可选轻量备选，并执行真实编译检查；

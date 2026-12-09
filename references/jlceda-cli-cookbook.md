@@ -187,40 +187,26 @@ const pnpFile    = await eda.pcb_ManufactureData.getPickAndPlaceFile('PickAndPla
 ```
 
 ### 配方 J：导出原理图几何快照 JSON（直接喂给 `scripts/schematic_layout_checker.py`）
-> **🚀 零手写 JS 快捷命令（强烈推荐弱模型直接使用）**：
+> **🚀 零手写 JS 快捷命令（强烈推荐所有模型直接使用，内置 `sheet_bbox` / `title_block` / 安全 NetLabel 解析）**：
 > ```bash
 > python <skill_dir>/scripts/eda_bridge.py snapshot-sch --session <SESSION_UUID> --out hardware/reports/sch_snapshot.json
 > python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
 > python <skill_dir>/scripts/run_gate.py --stage post-sch --project <project_dir>
 > ```
+> **⚠️ V4.1.126 API 避坑（已内建于 `eda_bridge.py` 与 `sch_builder.py`）**：
+> - JLCEDA Pro **不存在** `eda.sch_PrimitiveNetLabel` 类！查询或清理网络标签必须用 `eda.sch_PrimitiveAttribute.getAll()` 过滤独立 `NetLabel` 属性，创建网络标签用 `eda.sch_PrimitiveAttribute.createNetLabel(x, y, net)`；
+> - 调用 `eda.sch_PrimitiveWire.create([seg])` 时 **MUST 省略第 2 参数 `net`**（让导线自动从所连 `NetFlag`/`NetLabel` 继承网络），否则每段导线都会叠出可见网络字导致 `GNDGND`/`+3V3+3V3` 重影并触发几十条 ERC 命名警告！
 ```js
-// 如需自定义字段，也可在已打开的 Schematic1 / P1 上执行：
-// python <skill_dir>/scripts/schematic_layout_checker.py -i sch_snapshot.json --strict-zoning
-const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, false);
-const components = [];
-const net_flags = [];
-let sheet_count = 0;
-for (const c of rawComps) {
-  const ct = String(c.getState_ComponentType() || '');
-  const des = String(c.getState_Designator() || '');
-  if (ct === 'Sheet' || des.startsWith('Drawing-')) { sheet_count++; continue; }
-  if (ct === 'NetFlag' || ct === 'NetPort') {
-    net_flags.push({ identification: ct, net: c.getState_Net(), x: c.getState_X(), y: c.getState_Y(), rot: c.getState_Rotation() || 0 });
-    continue;
-  }
-  const pins = (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId()))
-    .map(p => ({ num: String(p.getState_PinNumber()), x: p.getState_X(), y: p.getState_Y() }));
-  const xs = pins.length ? pins.map(p => p.x) : [c.getState_X()];
-  const ys = pins.length ? pins.map(p => p.y) : [c.getState_Y()];
-  components.push({ designator: des, x: c.getState_X(), y: c.getState_Y(), bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], pins });
-}
-const wires = (await eda.sch_PrimitiveWire.getAll()).map(w => ({ id: w.getState_PrimitiveId(), net: w.getState_Net() || '', line: w.getState_Line() }));
-const rectangles = (await eda.sch_PrimitiveRectangle.getAll()).map(r => ({
-  x: r.getState_TopLeftX(), y: r.getState_TopLeftY(), width: r.getState_Width(), height: r.getState_Height(), lineType: r.getState_LineType()
-}));
-const texts = (await eda.sch_PrimitiveText.getAll()).map(t => ({ x: t.getState_X(), y: t.getState_Y(), content: t.getState_Content() }));
-const net_labels = (await eda.sch_PrimitiveNetLabel.getAll()).map(l => ({ net: l.getState_Net(), x: l.getState_X(), y: l.getState_Y() }));
-return { wire_format: 'segments', sheet_count, components, net_flags, wires, rectangles, texts, net_labels };
+// 如需自定义提取，务必使用 eda.sch_PrimitiveAttribute.getAll()（切勿调用不存在的 sch_PrimitiveNetLabel）：
+const rawAttrs = await eda.sch_PrimitiveAttribute.getAll().catch(() => []);
+const net_labels = (rawAttrs || [])
+  .filter(a => {
+    const pt = String(a.getState_PrimitiveType?.() || '').toLowerCase();
+    const pid = a.getState_ParentPrimitiveId?.() || null;
+    const key = String(a.getState_Key?.() || '');
+    return (pt.includes('netlabel') || (!pid && (key === 'Net' || key === 'Name' || key === ''))) && a.getState_Value?.();
+  })
+  .map(a => ({ net: String(a.getState_Value()), x: a.getState_X(), y: a.getState_Y() }));
 ```
 
 ### 配方 K：导出 PCB 焊盘/器件/走线/过孔快照 JSON（供 `pcb_router.py` & `pcb_layout_checker.py` 使用）

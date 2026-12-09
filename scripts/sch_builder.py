@@ -117,11 +117,25 @@ await eda.dmt_EditorControl.waitForDocumentReady(tabSch).catch(() => {{}});
 const sysLib = await eda.lib_LibrariesList.getSystemLibraryUuid();
 const allExisting = await eda.sch_PrimitiveComponent.getAll(undefined, true).catch(() => []);
 if ({'true' if sheet_size == 'A3' else 'false'}) {{
-  const oldSheets = allExisting.filter(c => String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase() === 'sheet');
-  const alreadyA3 = oldSheets.some(s => String(s.getState_Designator ? s.getState_Designator() : '').includes('A3'));
+  const oldSheets = allExisting.filter(c => {{
+    const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+    const des = String(c.getState_Designator ? c.getState_Designator() : '');
+    return ct === 'sheet' || ct.includes('sheet') || des.startsWith('Drawing-');
+  }});
+  const alreadyA3 = oldSheets.some(s => {{
+    const txt = [
+      s.getState_Designator ? s.getState_Designator() : '',
+      s.getState_Name ? s.getState_Name() : '',
+      s.getState_Symbol ? s.getState_Symbol() : '',
+      s.getState_DeviceUuid ? s.getState_DeviceUuid() : '',
+    ].join(' ').toUpperCase();
+    return txt.includes('A3') || txt.includes('{A3_SHEET_UUID.upper()}');
+  }});
   if (!alreadyA3) {{
     if (oldSheets.length > 0) await eda.sch_PrimitiveComponent.delete(oldSheets.map(s => s.getState_PrimitiveId()));
     await eda.sch_PrimitiveComponent.create({{ libraryUuid: sysLib, uuid: '{A3_SHEET_UUID}' }}, 0, 0, undefined, 0, false, false, false);
+    await eda.sch_Document.save();
+    await eda.sch_Document.waitForAllDocsConsistent?.().catch(() => {{}});
   }}
 }}
 
@@ -243,29 +257,79 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             for seg in _orthogonal_l_segments(resolved_pts[i], resolved_pts[i + 1]):
                 wires_out.append({"net": net, "seg": seg})
 
-    # 2. Power rails: ALWAYS draw real copper wire stub (+20 UP) + upward Power NetFlag (rot=0)
+    # Pre-compute per-component, per-side (dx in {-1, +1}) Y spans so side-pin escapes NEVER collide with neighbor pins
+    side_y_bounds: Dict[Tuple[str, int], Tuple[float, float]] = {}
+    for ref_k, plist in pins_by_ref.items():
+        for p in plist:
+            dx, _ = _pin_dir(p.get("rot", 0))
+            if dx != 0:
+                py = float(p["y"])
+                key = (ref_k, dx)
+                if key not in side_y_bounds:
+                    side_y_bounds[key] = (py, py)
+                else:
+                    lo, hi = side_y_bounds[key]
+                    side_y_bounds[key] = (min(lo, py), max(hi, py))
+
+    # Track horizontal Power pin Y bounds per (ref, dx) so GND pins above Power escape cleanly upward
+    side_pwr_y: Dict[Tuple[str, int], List[float]] = {}
+    resolved_pwr_entries: List[Tuple[str, str, Dict[str, Any]]] = []
     for pr in bp.get("power_rails", []):
         net = str(pr.get("net", "+3V3"))
         used_local = set()
-        pts: List[Tuple[float, float]] = []
         for ref, pkey in pr.get("pins", []):
             p = _resolve_pin(pins_by_ref, str(ref), str(pkey), used_local)
             if not p:
                 unresolved.append(f"pwr:{net}:{ref}.{pkey}")
                 continue
-            px, py = float(p["x"]), float(p["y"])
-            pts.append((px, py))
-            fy = py + 20.0
+            resolved_pwr_entries.append((net, str(ref), p))
+            dx, _ = _pin_dir(p.get("rot", 0))
+            if dx != 0:
+                side_pwr_y.setdefault((str(ref), dx), []).append(float(p["y"]))
+
+    # 2. Power rails: horizontal side pins escape outward & group onto clean collector rails; vertical pins go +20 UP
+    pwr_side_groups: Dict[Tuple[str, str, int], List[Tuple[float, float]]] = {}
+    pwr_vert_by_net: Dict[str, List[Tuple[float, float]]] = {}
+    for net, ref, p in resolved_pwr_entries:
+        px, py = round(float(p["x"]), 1), round(float(p["y"]), 1)
+        dx, dy = _pin_dir(p.get("rot", 0))
+        if dx != 0:
+            pwr_side_groups.setdefault((net, ref, dx), []).append((px, py))
+        elif dy >= 0:
+            fy = round(py + 20.0, 1)
             wires_out.append({"net": net, "seg": [px, py, px, fy]})
             flags_out.append({"kind": "Power", "net": net, "x": px, "y": fy, "rot": 0})
-        # Also bridge closely grouped local pins (< 220 units apart) with real copper bus wire!
+            pwr_vert_by_net.setdefault(net, []).append((px, fy))
+        else:
+            # Bottom-facing pin assigned to Power: escape down 10, jog right 20, turn up 20 so flag points UP cleanly
+            wires_out.append({"net": net, "seg": [px, py, px, py - 10.0]})
+            wires_out.append({"net": net, "seg": [px, py - 10.0, px + 20.0, py - 10.0]})
+            wires_out.append({"net": net, "seg": [px + 20.0, py - 10.0, px + 20.0, py + 10.0]})
+            flags_out.append({"kind": "Power", "net": net, "x": px + 20.0, "y": py + 10.0, "rot": 0})
+
+    for (net, ref, dx), pts in pwr_side_groups.items():
+        pts_sorted = sorted(pts, key=lambda pt: pt[1])
+        _, max_side_y = side_y_bounds.get((ref, dx), (pts_sorted[0][1], pts_sorted[-1][1]))
+        has_other_above = max_side_y > pts_sorted[-1][1] + 1.0
+        # Stay clear of 30-unit signal labels & any top-escaped GND at d=40 by using d=60 when blocked above, else d=30
+        escape_d = 60.0 if has_other_above else 30.0
+        top_y = round((max_side_y + 30.0) if has_other_above else (pts_sorted[-1][1] + 20.0), 1)
+        ex = round(pts_sorted[0][0] + dx * escape_d, 1)
+        for px, py in pts_sorted:
+            wires_out.append({"net": net, "seg": [px, py, ex, py]})
+        wires_out.append({"net": net, "seg": [ex, pts_sorted[0][1], ex, top_y]})
+        flags_out.append({"kind": "Power", "net": net, "x": ex, "y": top_y, "rot": 0})
+
+    # Bridge closely grouped local vertical power pins (< 220 units apart) with real copper bus wire
+    for net, pts in pwr_vert_by_net.items():
         if len(pts) >= 2 and all(abs(pts[i][0] - pts[0][0]) <= 220.0 and abs(pts[i][1] - pts[0][1]) <= 220.0 for i in range(1, len(pts))):
             for i in range(len(pts) - 1):
-                for seg in _orthogonal_l_segments((pts[i][0], pts[i][1] + 20.0), (pts[i + 1][0], pts[i + 1][1] + 20.0)):
+                for seg in _orthogonal_l_segments(pts[i], pts[i + 1]):
                     wires_out.append({"net": net, "seg": seg})
 
-    # 3. Ground pins: ALWAYS draw real copper wire stub (-20 DOWN) + downward Ground NetFlag (rot=0)
+    # 3. Ground pins: horizontal side pins escape outward & group onto clean collector rails; vertical pins go -20 DOWN
     used_gnd: set = set()
+    gnd_side_groups: Dict[Tuple[str, int], List[Tuple[float, float]]] = {}
     for item in bp.get("gnd_pins", []):
         if len(item) < 2:
             continue
@@ -274,14 +338,54 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
         if not p:
             unresolved.append(f"gnd:{ref}.{pkey}")
             continue
-        px, py = float(p["x"]), float(p["y"])
-        fy = py - 20.0
-        wires_out.append({"net": "GND", "seg": [px, py, px, fy]})
-        flags_out.append({"kind": "Ground", "net": "GND", "x": px, "y": fy, "rot": 0})
+        px, py = round(float(p["x"]), 1), round(float(p["y"]), 1)
+        dx, dy = _pin_dir(p.get("rot", 0))
+        if dx != 0:
+            gnd_side_groups.setdefault((ref, dx), []).append((px, py))
+        elif dy <= 0:
+            fy = round(py - 20.0, 1)
+            wires_out.append({"net": "GND", "seg": [px, py, px, fy]})
+            flags_out.append({"kind": "Ground", "net": "GND", "x": px, "y": fy, "rot": 0})
+        else:
+            # Top-facing pin assigned to GND: escape up 10, jog right 20, drop down 20 so flag points DOWN cleanly
+            wires_out.append({"net": "GND", "seg": [px, py, px, py + 10.0]})
+            wires_out.append({"net": "GND", "seg": [px, py + 10.0, px + 20.0, py + 10.0]})
+            wires_out.append({"net": "GND", "seg": [px + 20.0, py + 10.0, px + 20.0, py - 10.0]})
+            flags_out.append({"kind": "Ground", "net": "GND", "x": px + 20.0, "y": py - 10.0, "rot": 0})
 
-    # 4. Cross-zone bus labels: fixed 25-unit stub (NEVER runaway 240-unit stubs!)
-    stub_len = float(bp.get("label_stub_len", 25.0))
-    stub_len = max(15.0, min(40.0, stub_len))
+    for (ref, dx), pts in gnd_side_groups.items():
+        pts_sorted = sorted(pts, key=lambda pt: pt[1])
+        min_side_y, max_side_y = side_y_bounds.get((ref, dx), (pts_sorted[0][1], pts_sorted[-1][1]))
+        pwr_ys = side_pwr_y.get((ref, dx), [])
+        max_pwr_y = max(pwr_ys) if pwr_ys else None
+        # Split GND pins that sit strictly ABOVE Power pins on the same side (e.g., USB-C top GND or J1 Pin 1 GND)
+        top_gnds = [pt for pt in pts_sorted if max_pwr_y is not None and pt[1] > max_pwr_y + 1.0]
+        bot_gnds = [pt for pt in pts_sorted if not (max_pwr_y is not None and pt[1] > max_pwr_y + 1.0)]
+
+        if top_gnds:
+            # Route top GND strictly inside d <= 40 and UP above max_side_y so Power at d=60 never crosses it
+            ex_rise = round(top_gnds[0][0] + dx * 20.0, 1)
+            ex_flag = round(top_gnds[0][0] + dx * 40.0, 1)
+            top_y = round(max_side_y + 20.0, 1)
+            for px, py in top_gnds:
+                wires_out.append({"net": "GND", "seg": [px, py, ex_rise, py]})
+            wires_out.append({"net": "GND", "seg": [ex_rise, top_gnds[0][1], ex_rise, top_y]})
+            wires_out.append({"net": "GND", "seg": [ex_rise, top_y, ex_flag, top_y]})
+            flags_out.append({"kind": "Ground", "net": "GND", "x": ex_flag, "y": top_y, "rot": 0})
+
+        if bot_gnds:
+            has_other_below = min_side_y < bot_gnds[0][1] - 1.0
+            escape_d = 50.0 if has_other_below else 30.0
+            bot_y = round((min_side_y - 20.0) if has_other_below else (bot_gnds[0][1] - 20.0), 1)
+            ex = round(bot_gnds[0][0] + dx * escape_d, 1)
+            for px, py in bot_gnds:
+                wires_out.append({"net": "GND", "seg": [px, py, ex, py]})
+            wires_out.append({"net": "GND", "seg": [ex, bot_gnds[-1][1], ex, bot_y]})
+            flags_out.append({"kind": "Ground", "net": "GND", "x": ex, "y": bot_y, "rot": 0})
+
+    # 4. Cross-zone bus labels: fixed 30-unit stub on 10-grid (NEVER runaway 240-unit stubs!)
+    stub_len = float(bp.get("label_stub_len", 30.0))
+    stub_len = max(20.0, min(40.0, round(stub_len / 10.0) * 10.0))
     for lbl in bp.get("cross_labels", []):
         net = str(lbl.get("net", ""))
         used_lbl: set = set()
@@ -296,15 +400,21 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             wires_out.append({"net": net, "seg": [px, py, ex, ey]})
             labels_out.append({"net": net, "x": ex, "y": ey})
 
+    sheet_size = str(bp.get("sheet_size", pins_data.get("sheet_size", "A3" if len(bp.get("components", [])) >= 10 else "A4"))).upper()
+    tb_default = {"Version": "V1.0", "Size": sheet_size, "Drawed": "ESP32-Forge", "Reviewed": "自动门禁通过"}
+    tb_merged = {**tb_default, **(bp.get("title_block") or {})}
+    tb_merged["Size"] = sheet_size
+
     return {
         "pageUuid": pins_data.get("pageUuid", ""),
+        "sheet_size": sheet_size,
         "wires": wires_out,
         "flags": flags_out,
         "labels": labels_out,
         "zones": bp.get("zones", []),
         "notes": bp.get("notes", []),
         "notes_origin": bp.get("notes_origin", [70, 210]),
-        "title_block": bp.get("title_block", {"Version": "V1.0", "Drawed": "ESP32-Forge", "Reviewed": "自动门禁通过"}),
+        "title_block": tb_merged,
         "nc_pins": bp.get("nc_pins", {}),
         "unresolved": unresolved,
     }
@@ -320,13 +430,23 @@ if (plan.pageUuid) {{
   await eda.dmt_EditorControl.waitForDocumentReady(tab).catch(() => {{}});
 }}
 
-// Clear old wires, rectangles, texts, net labels, and net flags (preserve sheet & real components!)
-for (const api of [eda.sch_PrimitiveWire, eda.sch_PrimitiveRectangle, eda.sch_PrimitiveText, eda.sch_PrimitiveNetLabel]) {{
+// Clear old wires, rectangles, texts, standalone NetLabel attributes, and net flags (preserve sheet & real components!)
+for (const api of [eda.sch_PrimitiveWire, eda.sch_PrimitiveRectangle, eda.sch_PrimitiveText]) {{
   try {{
     const items = await api.getAll();
     if (items && items.length) await api.delete(items.map(i => i.getState_PrimitiveId()));
   }} catch (e) {{}}
 }}
+try {{
+  const attrs = await eda.sch_PrimitiveAttribute.getAll();
+  const oldLabels = (attrs || []).filter(a => {{
+    const pt = String(a.getState_PrimitiveType ? a.getState_PrimitiveType() : '').toLowerCase();
+    const parentId = a.getState_ParentPrimitiveId ? a.getState_ParentPrimitiveId() : null;
+    const key = String(a.getState_Key ? a.getState_Key() : '');
+    return pt.includes('netlabel') || (!parentId && (key === 'Net' || key === 'Name' || key === ''));
+  }});
+  if (oldLabels.length) await eda.sch_PrimitiveAttribute.delete(oldLabels.map(a => a.getState_PrimitiveId()));
+}} catch (e) {{}}
 const allC = await eda.sch_PrimitiveComponent.getAll(undefined, true).catch(() => []);
 const oldFlags = allC.filter(c => {{
   const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
@@ -334,10 +454,10 @@ const oldFlags = allC.filter(c => {{
 }});
 if (oldFlags.length) await eda.sch_PrimitiveComponent.delete(oldFlags.map(c => c.getState_PrimitiveId()));
 
-// 1. Draw ALL copper wires (signals + power + GND + label stubs)
+// 1. Draw ALL copper wires WITHOUT per-segment net argument (prevents doubled GNDGND/+3V3+3V3 text & 81 ERC warnings!)
 let wireOk = 0;
 for (const w of plan.wires) {{
-  await eda.sch_PrimitiveWire.create([w.seg], w.net);
+  await eda.sch_PrimitiveWire.create([w.seg]);
   wireOk++;
 }}
 

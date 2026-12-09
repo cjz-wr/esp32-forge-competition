@@ -55,53 +55,119 @@ return {
 """.strip()
 
 BUILTIN_SNAPSHOT_SCH_JS = """
-const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, false);
+const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, true).catch(() => []);
 const components = [];
 const net_flags = [];
 let sheet_count = 0;
+let detected_sheet_size = 'A4';
 for (const c of rawComps) {
-  const ct = String(c.getState_ComponentType() || '');
-  const des = String(c.getState_Designator() || '');
-  if (ct === 'Sheet' || des.startsWith('Drawing-')) { sheet_count++; continue; }
-  if (ct === 'NetFlag' || ct === 'NetPort') {
-    net_flags.push({ identification: ct, net: c.getState_Net(), x: c.getState_X(), y: c.getState_Y(), rot: c.getState_Rotation() || 0 });
+  const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '');
+  const ctLow = ct.toLowerCase();
+  const des = String(c.getState_Designator ? c.getState_Designator() : '');
+  const cname = String(c.getState_Name ? c.getState_Name() : '');
+  if (ctLow === 'sheet' || ctLow.includes('sheet') || des.startsWith('Drawing-')) {
+    sheet_count++;
+    if ((des + ' ' + cname).toUpperCase().includes('A3')) detected_sheet_size = 'A3';
     continue;
   }
-  const pins = (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId()))
-    .map(p => ({ num: String(p.getState_PinNumber()), name: String(p.getState_PinName ? p.getState_PinName() : ''), x: p.getState_X(), y: p.getState_Y() }));
-  const xs = pins.length ? pins.map(p => p.x) : [c.getState_X()];
-  const ys = pins.length ? pins.map(p => p.y) : [c.getState_Y()];
+  if (ctLow === 'netflag' || ctLow === 'netport') {
+    const netVal = String((c.getState_Net ? c.getState_Net() : '') || cname || '');
+    net_flags.push({
+      identification: ct || 'NetFlag',
+      net: netVal,
+      x: c.getState_X ? c.getState_X() : 0,
+      y: c.getState_Y ? c.getState_Y() : 0,
+      rot: (c.getState_Rotation ? c.getState_Rotation() : 0) || 0,
+    });
+    continue;
+  }
+  const pid = c.getState_PrimitiveId ? c.getState_PrimitiveId() : null;
+  const rawPins = pid ? (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(pid).catch(() => [])) : [];
+  const pins = (rawPins || []).map(p => ({
+    num: String(p.getState_PinNumber ? p.getState_PinNumber() : ''),
+    name: String(p.getState_PinName ? p.getState_PinName() : ''),
+    x: p.getState_X ? p.getState_X() : 0,
+    y: p.getState_Y ? p.getState_Y() : 0,
+  }));
+  const cx = c.getState_X ? c.getState_X() : 0;
+  const cy = c.getState_Y ? c.getState_Y() : 0;
+  const xs = pins.length ? pins.map(p => p.x) : [cx];
+  const ys = pins.length ? pins.map(p => p.y) : [cy];
   components.push({
     designator: des,
-    x: c.getState_X(),
-    y: c.getState_Y(),
+    x: cx,
+    y: cy,
     bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
     pins,
   });
 }
-const wires = (await eda.sch_PrimitiveWire.getAll()).map(w => ({
-  id: w.getState_PrimitiveId(),
-  net: w.getState_Net() || '',
-  line: w.getState_Line(),
+const wires = (await eda.sch_PrimitiveWire.getAll().catch(() => [])).map(w => ({
+  id: w.getState_PrimitiveId ? w.getState_PrimitiveId() : '',
+  net: (w.getState_Net ? w.getState_Net() : '') || '',
+  line: w.getState_Line ? w.getState_Line() : [],
 }));
-const rectangles = (await eda.sch_PrimitiveRectangle.getAll()).map(r => ({
-  x: r.getState_TopLeftX(),
-  y: r.getState_TopLeftY(),
-  width: r.getState_Width(),
-  height: r.getState_Height(),
-  lineType: r.getState_LineType(),
+const rectangles = (await eda.sch_PrimitiveRectangle.getAll().catch(() => [])).map(r => ({
+  x: r.getState_TopLeftX ? r.getState_TopLeftX() : 0,
+  y: r.getState_TopLeftY ? r.getState_TopLeftY() : 0,
+  width: r.getState_Width ? r.getState_Width() : 0,
+  height: r.getState_Height ? r.getState_Height() : 0,
+  lineType: r.getState_LineType ? r.getState_LineType() : 0,
 }));
-const texts = (await eda.sch_PrimitiveText.getAll()).map(t => ({
-  x: t.getState_X(),
-  y: t.getState_Y(),
-  content: t.getState_Content(),
+const texts = (await eda.sch_PrimitiveText.getAll().catch(() => [])).map(t => ({
+  x: t.getState_X ? t.getState_X() : 0,
+  y: t.getState_Y ? t.getState_Y() : 0,
+  content: t.getState_Content ? t.getState_Content() : '',
 }));
-const net_labels = (await eda.sch_PrimitiveNetLabel.getAll()).map(l => ({
-  net: l.getState_Net(),
-  x: l.getState_X(),
-  y: l.getState_Y(),
-}));
-return { wire_format: 'segments', sheet_count, components, net_flags, wires, rectangles, texts, net_labels };
+const rawAttrs = await eda.sch_PrimitiveAttribute.getAll().catch(() => []);
+const net_labels = [];
+for (const a of (rawAttrs || [])) {
+  const pt = String(a.getState_PrimitiveType ? a.getState_PrimitiveType() : '').toLowerCase();
+  const key = String(a.getState_Key ? a.getState_Key() : '');
+  const val = String(a.getState_Value ? a.getState_Value() : '');
+  const parentId = a.getState_ParentPrimitiveId ? a.getState_ParentPrimitiveId() : null;
+  if ((pt.includes('netlabel') || (!parentId && (key === 'Net' || key === 'Name' || key === ''))) && val) {
+    net_labels.push({
+      net: val,
+      x: a.getState_X ? a.getState_X() : 0,
+      y: a.getState_Y ? a.getState_Y() : 0,
+    });
+  }
+}
+let projInfo = null;
+let pageInfo = null;
+try { projInfo = await eda.dmt_Project.getCurrentProjectInfo(); } catch (e) {}
+try { pageInfo = await eda.dmt_Schematic.getCurrentSchematicPageInfo(); } catch (e) {}
+const tbMap = (pageInfo && pageInfo.titleBlock) || {};
+const tbGet = (k) => {
+  const item = tbMap[k];
+  if (item === undefined || item === null) return '';
+  return typeof item === 'object' ? String(item.value || '') : String(item);
+};
+const sizeFromTb = tbGet('Size').toUpperCase();
+if (sizeFromTb.includes('A3')) detected_sheet_size = 'A3';
+const isA3 = detected_sheet_size === 'A3';
+const sheet_bbox = isA3 ? [25, 25, 1630, 1145] : [25, 25, 1145, 800];
+const title_block_bbox = isA3 ? [1155, 25, 1630, 175] : [670, 25, 1145, 175];
+const title_block = {
+  project_name: tbGet('Title') || (projInfo ? (projInfo.friendlyName || projInfo.name || '') : ''),
+  version: tbGet('Version') || 'V1.0',
+  page_size: detected_sheet_size,
+  drawn_by: tbGet('Drawed') || tbGet('DrawnBy') || 'ESP32-Forge',
+};
+return {
+  wire_format: 'segments',
+  sheet_count,
+  sheet_size: detected_sheet_size,
+  sheet_bbox,
+  title_block_bbox,
+  title_block,
+  components,
+  net_flags,
+  wires,
+  rectangles,
+  texts,
+  net_labels,
+};
 """.strip()
 
 BUILTIN_SNAPSHOT_PCB_JS = """
