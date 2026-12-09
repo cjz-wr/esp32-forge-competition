@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Export real manufacturing deliverables (Gerber ZIP, BOM CSV, CPL CSV, Interactive BOM HTML) directly from JLCEDA Pro."""
+import base64
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from eda_bridge import invoke_js_body
+
+SESSION = "189f95dd-211f-4eed-a1a0-8963ab38d382"
+MFG_DIR = Path(__file__).resolve().parent / "manufacturing"
+MFG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def export_one(label: str, js_expr: str, out_name: str) -> dict:
+    js = f"""
+const f = await ({js_expr});
+if (!f) return {{ ok: false, err: 'null file returned' }};
+const buf = new Uint8Array(await f.arrayBuffer());
+let bin = '';
+const chunk = 0x8000;
+for (let i = 0; i < buf.length; i += chunk) {{
+  bin += String.fromCharCode.apply(null, buf.subarray(i, i + chunk));
+}}
+return {{ ok: true, name: f.name || '', size: buf.length, b64: btoa(bin) }};
+""".strip()
+    r = invoke_js_body(SESSION, js, timeout_ms=120000)
+    if not r.get("ok"):
+        return {"label": label, "ok": False, "error": r.get("stderr") or str(r)}
+    val = r["parsed"]["value"]
+    if not val.get("ok"):
+        return {"label": label, "ok": False, "error": val}
+    raw = base64.b64decode(val["b64"])
+    out_path = MFG_DIR / out_name
+    out_path.write_bytes(raw)
+    extra = {}
+    if out_path.suffix.lower() == ".zip" and zipfile.is_zipfile(out_path):
+        with zipfile.ZipFile(out_path) as zf:
+            extra["zip_entries"] = zf.namelist()
+    return {"label": label, "ok": True, "path": str(out_path), "size_bytes": len(raw), "orig_name": val.get("name"), **extra}
+
+
+def main() -> int:
+    results = []
+    results.append(export_one("Gerber", "eda.pcb_ManufactureData.getGerberFile('Gerber_H618_Full_Discrete_SBC')", "Gerber_H618_Full_Discrete_SBC.zip"))
+    results.append(export_one("BOM", "eda.pcb_ManufactureData.getBomFile('BOM_H618_Full_Discrete_SBC', 'csv')", "BOM_H618_Full_Discrete_SBC.csv"))
+    results.append(export_one("CPL", "eda.pcb_ManufactureData.getPickAndPlaceFile('CPL_H618_Full_Discrete_SBC', 'csv')", "CPL_H618_Full_Discrete_SBC.csv"))
+    results.append(export_one("InteractiveBOM", "eda.pcb_ManufactureData.getInteractiveBomFile('iBOM_H618_Full_Discrete_SBC')", "iBOM_H618_Full_Discrete_SBC.html"))
+    (MFG_DIR / "export_manifest.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(results, ensure_ascii=False, indent=2), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,49 @@
+[
+  {
+    "label": "Gerber",
+    "ok": true,
+    "path": "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\manufacturing\\Gerber_H618_Full_Discrete_SBC.zip",
+    "size_bytes": 525487,
+    "orig_name": "Gerber_H618_Full_Discrete_SBC",
+    "zip_entries": [
+      "Gerber_TopLayer.GTL",
+      "Gerber_BottomLayer.GBL",
+      "Gerber_TopSilkscreenLayer.GTO",
+      "Gerber_BottomSilkscreenLayer.GBO",
+      "Gerber_TopSolderMaskLayer.GTS",
+      "Gerber_BottomSolderMaskLayer.GBS",
+      "Gerber_TopPasteMaskLayer.GTP",
+      "Gerber_BoardOutlineLayer.GKO",
+      "Gerber_DocumentLayer.GDL",
+      "Gerber_InnerLayer1.G1",
+      "Gerber_InnerLayer2.G2",
+      "Gerber_InnerLayer3.G3",
+      "Gerber_InnerLayer4.G4",
+      "Gerber_DrillDrawingLayer.GDD",
+      "Drill_PTH_Through.DRL",
+      "Drill_NPTH_Through.DRL",
+      "Drill_PTH_Through_Via.DRL",
+      "FlyingProbeTesting.json",
+      "PCB下单必读.txt"
+    ]
+  },
+  {
+    "label": "BOM",
+    "ok": true,
+    "path": "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\manufacturing\\BOM_H618_Full_Discrete_SBC.csv",
+    "size_bytes": 5784,
+    "orig_name": "BOM_H618_Full_Discrete_SBC.csv"
+  },
+  {
+    "label": "CPL",
+    "ok": true,
+    "path": "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\manufacturing\\CPL_H618_Full_Discrete_SBC.csv",
+    "size_bytes": 34282,
+    "orig_name": "CPL_H618_Full_Discrete_SBC"
+  },
+  {
+    "label": "InteractiveBOM",
+    "ok": false,
+    "error": "RESULT_TOO_LARGE: result exceeds 8388608 bytes\n"
+  }
+]

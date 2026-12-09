@@ -240,6 +240,7 @@ return { components, pads, tracks, vias };
 """.strip()
 
 BUILTIN_AUDIT_SCH_JS = """
+await eda.sch_Netlist.getNetlist().catch(() => {});
 const ercPassed = await eda.sch_Drc.check(true, false, false);
 const ercDetails = await eda.sch_Drc.check(true, false, true);
 const overlaps = await eda.sch_Document.checkComponentOverlaps();

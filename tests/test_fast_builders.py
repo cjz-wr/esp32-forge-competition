@@ -112,17 +112,20 @@ class TestFastBuilders(unittest.TestCase):
         self.assertTrue(any(seg[2] > 200.0 and seg[3] == 960.0 for seg in usb_vbus_wires), usb_vbus_wires)
 
         wire_js = build_wire_js(plan)
-        # MUST NOT call nonexistent eda.sch_PrimitiveNetLabel and MUST NOT pass w.net to sch_PrimitiveWire.create (prevents 81 ERC warnings & doubled text!)
+        # MUST NOT call nonexistent eda.sch_PrimitiveNetLabel, MUST NOT mix SCH_SourcePrimitiveAttribute (async reload wipes Canvas wires!),
+        # MUST scope component listing to current sheet (getAll(undefined, false)) for multi-sheet safety, and MUST NOT pass w.net to create()!
         self.assertNotIn("sch_PrimitiveNetLabel", wire_js)
-        self.assertNotIn("sch_PrimitiveAttribute.delete", wire_js)
-        self.assertIn("sch_SourcePrimitiveAttribute.removeNetLabel", wire_js)
-        self.assertIn("eda.sch_PrimitiveWire.create([w.seg]);", wire_js)
+        self.assertNotIn("sch_SourcePrimitiveAttribute", wire_js)
+        self.assertIn("getAll(undefined, false)", wire_js)
+        self.assertIn("oldNetLabels", wire_js)
+        self.assertIn("eda.sch_PrimitiveWire.create([s]);", wire_js)
         self.assertNotIn("eda.sch_PrimitiveWire.create([w.seg], w.net)", wire_js)
         self.assertIn("createNetFlag", wire_js)
         self.assertIn("setState_NoConnected(true)", wire_js)
         self.assertIn("1, 0, 'none'", wire_js)  # SOLID thin lineType=0!
         self.assertIn("showValue: false", wire_js)
         self.assertIn("modifySchematicPageTitleBlock(true, tbObj)", wire_js)
+        self.assertIn("tbObj['Width']", wire_js)
         self.assertNotIn("modifySchematicPageTitleBlock(plan.pageUuid", wire_js)
         self.assertEqual(plan.get("collisions"), [])
 
@@ -186,9 +189,9 @@ class TestFastBuilders(unittest.TestCase):
         self.assertEqual(inv_plan["unresolved"], [])
         gnd_flag = next(f for f in inv_plan["flags"] if f["kind"] == "Ground")
         pwr_flag = next(f for f in inv_plan["flags"] if f["kind"] == "Power")
-        # Top GND escapes at d=40 (x=420), Power escapes outside at d=60 (x=400) -> zero crossing!
+        # Top GND escapes at d=40 (x=420), Power escapes outside at d=80 (x=380) -> zero crossing even with multi-rail/GND lanes!
         self.assertEqual(gnd_flag["x"], 420.0)
-        self.assertEqual(pwr_flag["x"], 400.0)
+        self.assertEqual(pwr_flag["x"], 380.0)
         self.assertGreater(gnd_flag["y"], 300.0)
         self.assertGreater(pwr_flag["y"], gnd_flag["y"])
 
@@ -222,6 +225,9 @@ class TestFastBuilders(unittest.TestCase):
         # MUST NOT call nonexistent getAllPadsByPrimitiveId; MUST use getState_Pads() + pcb_PrimitivePad.getAll()
         self.assertNotIn("getAllPadsByPrimitiveId", lay_js)
         self.assertIn("getState_Pads", lay_js)
+        # MUST protect component pads (e.g. BGA balls H1..H4) via compPadIds and default mounting holes to MH1..MH4
+        self.assertIn("compPadIds.has(pid)", lay_js)
+        self.assertIn('"MH1"', lay_js)
         self.assertIn("pad_bbox_mil", lay_js)
         self.assertIn("center_offset_mil", lay_js)
         self.assertIn("board_overflow", lay_js)

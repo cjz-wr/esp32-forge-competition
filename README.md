@@ -20,6 +20,16 @@
 
 > 完整实机示范产物见 [`examples/cybertank_antigravity/`](examples/cybertank_antigravity/)：含 [最终验收报告](examples/cybertank_antigravity/docs/final-report.md)、[分平台采购清单](examples/cybertank_antigravity/docs/procurement-list.md)、[嘉立创打样/SMT 指南](examples/cybertank_antigravity/docs/jlcpcb-order-guide.md)、[首测烧录手册](examples/cybertank_antigravity/docs/bringup-flashing-guide.md)、[产品使用说明书](examples/cybertank_antigravity/docs/user-manual.md) 与 [官方 ESP-IDF / PlatformIO 联动固件](examples/cybertank_antigravity/firmware/)。
 
+### 极限复杂板实机压力测试：全志 H618 全分立 6 层 BGA 卡片电脑（`H618-Full-Discrete-SBC`）
+
+为验证本 Skill 在复杂高速多页工程上的上限，我们在嘉立创 EDA 专业版全在线模式下完成了一块 **零核心板 / 零外挂模块（仅保留 `RTL8189ES-M` Wi-Fi 模组）的全分立裸片单板计算机**：全志 `H618`（`BGA-284`）+ 美光 2GB 32-bit `LPDDR4X`（`WFBGA-200`）+ `AXP313A`（QFN-20 PMIC）+ `YT8531C` 千兆 PHY + `HR911130A` RJ45 + `SL2.1A` 与 2× 双层堆叠 USB-A（共 4 口）+ 双 Type-C + `W25Q128` + TF + SPI 屏 + `NS8002` 功放喇叭。**4 张 A3 多页原理图原生全局 `ERC = 0`；`98×85mm` 6 层 BGA PCB（82 器件 / 854 焊盘 / 179 网络 / 2,692 走线 / 618 过孔 / 5 层实心覆铜）原生 `DRC = 0`（`179/179` 全连通），已导出完整 6 层 `Gerber.zip` / `BOM.csv` / `CPL.csv` 生产资料**：
+
+| 6 层 BGA PCB 2D 阻焊实物渲染（98×85mm） | 6 层走线与 5 层覆铜视图（原生 `DRC = 0`） |
+| :---: | :---: |
+| ![H618 2D 渲染图](examples/h618_card_computer/hardware/previews/pcb_2d_preview.png) | ![H618 PCB 走线图](examples/h618_card_computer/hardware/previews/pcb_preview.png) |
+
+> 完整 4 张 A3 原理图、原生 ERC/DRC 报告、6 层 Gerber/BOM/CPL 制造包与嘉立创盘中孔打板指南见 [`examples/h618_card_computer/`](examples/h618_card_computer/)。
+
 ---
 
 ## 二、相对官方 `easyeda-cli-skill` 的核心工程升级
@@ -47,7 +57,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（43 项确定性规则、布线、丝印、原理图/PCB/DFM 与基准测试）
+# 1. 运行全量单元测试（57 项确定性规则、布线、丝印、快速构建器、原理图/PCB/DFM 与基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）

@@ -50,10 +50,10 @@ def build_layout_js(bp: Dict[str, Any], *, skip_import: bool = False) -> str:
     holes = bp.get(
         "mounting_holes",
         [
-            {"ref": "H1", "x": 140, "y": 140, "drill_mil": 98.4, "pad_mil": 110},
-            {"ref": "H2", "x": round(w_mil - 140, 1), "y": 140, "drill_mil": 98.4, "pad_mil": 110},
-            {"ref": "H3", "x": 140, "y": round(h_mil - 140, 1), "drill_mil": 98.4, "pad_mil": 110},
-            {"ref": "H4", "x": round(w_mil - 140, 1), "y": round(h_mil - 140, 1), "drill_mil": 98.4, "pad_mil": 110},
+            {"ref": "MH1", "x": 140, "y": 140, "drill_mil": 98.4, "pad_mil": 110},
+            {"ref": "MH2", "x": round(w_mil - 140, 1), "y": 140, "drill_mil": 98.4, "pad_mil": 110},
+            {"ref": "MH3", "x": 140, "y": round(h_mil - 140, 1), "drill_mil": 98.4, "pad_mil": 110},
+            {"ref": "MH4", "x": round(w_mil - 140, 1), "y": round(h_mil - 140, 1), "drill_mil": 98.4, "pad_mil": 110},
         ],
     )
     holes_json = json.dumps(holes, ensure_ascii=False)
@@ -76,8 +76,22 @@ for (const api of [eda.pcb_PrimitivePolyline, eda.pcb_PrimitiveLine, eda.pcb_Pri
 }}
 const holesSpec = {holes_json};
 const holeRefs = new Set(holesSpec.map(h => String(h.ref)));
+const compPadIds = new Set();
+for (const c of (await eda.pcb_PrimitiveComponent.getAll().catch(() => []))) {{
+  const cid = String(c.getState_PrimitiveId ? c.getState_PrimitiveId() : '');
+  for (const r of (c.getState_Pads ? (c.getState_Pads() || []) : [])) {{
+    const sid = String(r && r.primitiveId !== undefined ? r.primitiveId : r);
+    compPadIds.add(cid + sid);
+    compPadIds.add(sid);
+  }}
+}}
 const allPadsBefore = await eda.pcb_PrimitivePad.getAll().catch(() => []);
-const oldHoles = allPadsBefore.filter(p => holeRefs.has(String(p.getState_PadNumber ? p.getState_PadNumber() : '')));
+// NEVER delete component BGA balls named H1..H4! Only delete standalone mounting-hole pads NOT owned by any component!
+const oldHoles = allPadsBefore.filter(p => {{
+  const pid = String(p.getState_PrimitiveId ? p.getState_PrimitiveId() : '');
+  if (compPadIds.has(pid)) return false;
+  return p.getState_Layer() === 12 && holeRefs.has(String(p.getState_PadNumber ? p.getState_PadNumber() : ''));
+}});
 if (oldHoles.length) await eda.pcb_PrimitivePad.delete(oldHoles.map(p => p.getState_PrimitiveId()));
 
 // 1. Draw rounded board outline on Layer 11 (BoardOutline)
