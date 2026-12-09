@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.eda_bridge import BUILTIN_AUDIT_PCB_JS
 from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as pcb_main, validate_pcb_blueprint
 from scripts.sch_builder import (
     A3_SHEET_UUID,
@@ -228,6 +229,8 @@ class TestFastBuilders(unittest.TestCase):
         # MUST protect component pads (e.g. BGA balls H1..H4) via compPadIds and default mounting holes to MH1..MH4
         self.assertIn("compPadIds.has(pid)", lay_js)
         self.assertIn('"MH1"', lay_js)
+        self.assertIn("siPiAudit", BUILTIN_AUDIT_PCB_JS)
+        self.assertIn("gndPlaneViolations", BUILTIN_AUDIT_PCB_JS)
         self.assertIn("pad_bbox_mil", lay_js)
         self.assertIn("center_offset_mil", lay_js)
         self.assertIn("board_overflow", lay_js)

@@ -282,7 +282,54 @@ try {
     if (tabId) await eda.dmt_EditorControl.activateDocument(tabId).catch(() => {});
   }
 } catch (e) {}
-return { kind: 'pcb', drcPassed, drcCount: (drcDetails || []).length, drcDetails: (drcDetails || []).slice(0, 20), pngBase64, png2dBase64 };
+// Live SI/PI guardrail telemetry (PCB-Q11..Q13): GND-plane carving, crystal length/vias, diff-pair skew
+const siPiAudit = { gndPlaneViolations: [], xtalMetrics: {}, diffPairSkew: {}, powerPlanes: [] };
+try {
+  const allL = await eda.pcb_PrimitiveLine.getAll().catch(() => []);
+  const allV = await eda.pcb_PrimitiveVia.getAll().catch(() => []);
+  const allPours = await eda.pcb_PrimitivePour.getAll().catch(() => []);
+  const gndInnerLayers = new Set();
+  for (const pr of allPours) {
+    const pnet = String(pr.getState_Net ? pr.getState_Net() : '').toUpperCase();
+    const play = pr.getState_Layer ? pr.getState_Layer() : 0;
+    siPiAudit.powerPlanes.push({ net: pnet, layer: play });
+    if (pnet === 'GND' && play >= 15 && play <= 18) gndInnerLayers.add(play);
+  }
+  const carved = {};
+  const netLen = {};
+  const netVias = {};
+  for (const l of allL) {
+    const ln = String(l.getState_Net ? l.getState_Net() : '');
+    const ly = l.getState_Layer ? l.getState_Layer() : 1;
+    const mm = Math.hypot(l.getState_EndX() - l.getState_StartX(), l.getState_EndY() - l.getState_StartY()) * 0.0254;
+    if (ln) netLen[ln] = (netLen[ln] || 0) + mm;
+    if (gndInnerLayers.has(ly) && ln && !['GND', 'PGND', 'AGND'].includes(ln.toUpperCase())) {
+      carved[ly] = carved[ly] || new Set();
+      carved[ly].add(ln);
+    }
+  }
+  for (const v of allV) {
+    const vn = String(v.getState_Net ? v.getState_Net() : '');
+    if (vn) netVias[vn] = (netVias[vn] || 0) + 1;
+  }
+  for (const [ly, nset] of Object.entries(carved)) {
+    siPiAudit.gndPlaneViolations.push({ layer: Number(ly), count: nset.size, nets: [...nset].slice(0, 12) });
+  }
+  for (const [n, mm] of Object.entries(netLen)) {
+    const up = n.toUpperCase();
+    if (up.includes('XTAL') || up.includes('OSC_IN') || up.includes('OSC_OUT')) {
+      siPiAudit.xtalMetrics[n] = { len_mm: Math.round(mm * 100) / 100, vias: netVias[n] || 0 };
+    }
+    if (up.endsWith('_P') && netLen[n.slice(0, -2) + '_N'] !== undefined) {
+      const m = n.slice(0, -2) + '_N';
+      siPiAudit.diffPairSkew[n + '/' + m] = Math.round(Math.abs(mm - netLen[m]) * 100) / 100;
+    } else if (up.endsWith('_DP') && netLen[n.slice(0, -3) + '_DM'] !== undefined) {
+      const m = n.slice(0, -3) + '_DM';
+      siPiAudit.diffPairSkew[n + '/' + m] = Math.round(Math.abs(mm - netLen[m]) * 100) / 100;
+    }
+  }
+} catch (e) {}
+return { kind: 'pcb', drcPassed, drcCount: (drcDetails || []).length, drcDetails: (drcDetails || []).slice(0, 20), siPiAudit, pngBase64, png2dBase64 };
 """.strip()
 
 

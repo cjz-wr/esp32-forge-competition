@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic PCB Layout & Routing Quality Checker for ESP32-Forge.
 
-Enforces 10 hard PCB engineering craftsmanship rules (Espressif + JLCPCB + IPC-2221/IPC-7351B, coordinates in mil):
+Enforces 13 hard PCB engineering craftsmanship rules (Espressif + JLCPCB + IPC-2221/IPC-7351B + High-Speed SI/PI, coordinates in mil):
 - PCB-Q01: Zero 90-degree right-angle and <90-degree acute acid-trap track bends (require 45-degree / 135-degree obtuse bends)
 - PCB-Q02: ESP32 RF Antenna keep-out zone enforcement (no foreign copper tracks/vias/components inside antenna clearance)
 - PCB-Q03: Decoupling capacitor proximity to target IC / regulator
@@ -12,6 +12,9 @@ Enforces 10 hard PCB engineering craftsmanship rules (Espressif + JLCPCB + IPC-2
 - PCB-Q08: JLCPCB copper-to-board-edge clearance (>= 12mil / 0.3mm for all tracks and vias)
 - PCB-Q09: Plug-in / soldered module 3D physical body envelope check (prevent overhang, RF antenna obstruction, tall-component/button/USB/hole collision, and module-to-module overlap)
 - PCB-Q10: Component-to-component, component-to-mounting-hole & component-to-board-edge DFM spacing limits (IPC-7351B + JLCPCB SMT / hand-solder tiers)
+- PCB-Q11: Multilayer reference GND plane integrity (forbid non-GND signal tracks carving dedicated inner GND planes + flag isolated dead-copper islands)
+- PCB-Q12: High-speed / BGA / DDR power delivery & decoupling density gate (enforce solid power planes or >=15mil power trunks + sufficient close-in BGA decoupling capacitors)
+- PCB-Q13: Crystal loop length/via/under-crystal keepout, high-speed differential pair skew (DDR CK/DQS <=0.25/0.50mm, USB/ETH), and 50-ohm RF feedline width gate
 """
 
 from __future__ import annotations
@@ -768,6 +771,350 @@ def check_pcb_layout(
                 }
             )
 
+    # ------------------------------------------------------------------
+    # PCB-Q11: Multilayer Reference GND Plane Integrity & Dead-Copper Guard
+    # ------------------------------------------------------------------
+    def _norm_layer(lv: Any) -> str:
+        s = str(lv).strip()
+        low = s.lower()
+        mapping = {
+            "1": "Top", "top": "Top", "toplayer": "Top", "top layer": "Top",
+            "2": "Bottom", "bottom": "Bottom", "bottomlayer": "Bottom", "bottom layer": "Bottom",
+            "15": "Inner1", "inner1": "Inner1", "in1": "Inner1",
+            "16": "Inner2", "inner2": "Inner2", "in2": "Inner2",
+            "17": "Inner3", "inner3": "Inner3", "in3": "Inner3",
+            "18": "Inner4", "inner4": "Inner4", "in4": "Inner4",
+        }
+        return mapping.get(low, s)
+
+    pours = data.get("pours") or []
+    layer_count = int(data.get("layer_count", 2))
+    explicit_gnd_planes = {_norm_layer(x) for x in (data.get("gnd_plane_layers") or [])}
+    inferred_gnd_planes: Set[str] = set()
+    power_pour_nets: Set[str] = set()
+    for pr in pours:
+        pnet = str(pr.get("net", "")).upper()
+        play = _norm_layer(pr.get("layer", ""))
+        if pnet:
+            power_pour_nets.add(pnet)
+        if pnet == "GND" and play.startswith("Inner"):
+            inferred_gnd_planes.add(play)
+    gnd_planes = explicit_gnd_planes | inferred_gnd_planes
+
+    gnd_plane_violations = 0
+    if gnd_planes:
+        carving_by_layer: Dict[str, Set[str]] = defaultdict(set)
+        for tr in tracks:
+            tlay = _norm_layer(tr.get("layer", "Top"))
+            tnet = str(tr.get("net", "")).strip()
+            if tlay in gnd_planes and tnet.upper() not in ("", "GND", "PGND", "AGND"):
+                carving_by_layer[tlay].add(tnet)
+        for glay, bad_nets in sorted(carving_by_layer.items()):
+            gnd_plane_violations += len(bad_nets)
+            errors.append(
+                {
+                    "code": "PCB-Q11",
+                    "layer": glay,
+                    "offending_nets": sorted(bad_nets)[:15],
+                    "offending_net_count": len(bad_nets),
+                    "message": (
+                        f"Reference GND plane layer '{glay}' is carved by {len(bad_nets)} non-GND signal net(s): "
+                        f"{', '.join(sorted(bad_nets)[:8])}. Keep dedicated inner GND reference planes solid; "
+                        f"move signal tracks to dedicated signal layers to preserve high-speed return paths."
+                    ),
+                }
+            )
+    dead_islands = int(data.get("dead_copper_islands", 0))
+    if dead_islands > 0:
+        warnings.append(
+            {
+                "code": "PCB-Q11",
+                "dead_copper_islands": dead_islands,
+                "message": f"Detected {dead_islands} isolated dead-copper island(s); enable 'Remove Islands' or stitch to GND with vias.",
+            }
+        )
+
+    # ------------------------------------------------------------------
+    # PCB-Q12: High-Speed / BGA / DDR Power Delivery & Decoupling Density Gate
+    # ------------------------------------------------------------------
+    bga_comps = [
+        c for c in components
+        if bool(c.get("is_bga", False))
+        or int(c.get("pin_count", 0)) >= 100
+        or "BGA" in str(c.get("package", c.get("footprint", ""))).upper()
+    ]
+    ddr_net_names = {
+        str(t.get("net", "")) for t in tracks
+        if str(t.get("net", "")).upper().startswith(("DDR_", "LPDDR_", "DRAM_"))
+    }
+    is_high_speed_bga = bool(data.get("has_ddr", False)) or bool(bga_comps) or bool(ddr_net_names)
+
+    bga_pi_violations = 0
+    if is_high_speed_bga:
+        # 1. Check decoupling capacitor density & proximity around each BGA IC
+        cap_comps = [c for c in components if str(c.get("des", c.get("ref", ""))).upper().startswith("C")]
+        for bc in bga_comps:
+            bdes = str(bc.get("des", bc.get("ref", "U1")))
+            bx, by = float(bc.get("x", 0.0)), float(bc.get("y", 0.0))
+            bw_mil = float(bc.get("width_mm", 12.0)) * MM_TO_MIL
+            bh_mil = float(bc.get("height_mm", 12.0)) * MM_TO_MIL
+            bbox = (bx - bw_mil / 2.0, by - bh_mil / 2.0, bx + bw_mil / 2.0, by + bh_mil / 2.0)
+
+            near_caps = []
+            bottom_caps = 0
+            for cc in cap_comps:
+                cx, cy = float(cc.get("x", 0.0)), float(cc.get("y", 0.0))
+                dist_edge_mil = math.hypot(
+                    max(bbox[0] - cx, 0.0, cx - bbox[2]),
+                    max(bbox[1] - cy, 0.0, cy - bbox[3]),
+                )
+                dist_edge_mm = dist_edge_mil / MM_TO_MIL
+                if dist_edge_mm <= 6.0:
+                    near_caps.append((str(cc.get("des", cc.get("ref", "C"))), dist_edge_mm))
+                    if str(cc.get("side", "top")).lower().startswith("bot"):
+                        bottom_caps += 1
+            min_caps = int(data.get("min_bga_decoupling_caps", 8))
+            if len(near_caps) < min_caps:
+                bga_pi_violations += 1
+                errors.append(
+                    {
+                        "code": "PCB-Q12",
+                        "component": bdes,
+                        "near_decoupling_caps": len(near_caps),
+                        "required_min": min_caps,
+                        "message": (
+                            f"High-speed BGA IC {bdes} has only {len(near_caps)} decoupling cap(s) within 6mm "
+                            f"(< {min_caps} hard minimum). Place dense 0402/0201 100nF capacitors directly under/beside BGA power balls."
+                        ),
+                    }
+                )
+            elif bottom_caps == 0 and (bool(ddr_net_names) or bool(data.get("has_ddr", False))):
+                warnings.append(
+                    {
+                        "code": "PCB-Q12",
+                        "component": bdes,
+                        "near_decoupling_caps": len(near_caps),
+                        "bottom_caps": 0,
+                        "message": (
+                            f"BGA/DDR IC {bdes} has {len(near_caps)} top-side decoupling cap(s) but 0 bottom-side BGA-underneath caps; "
+                            f"for high-frequency LPDDR4X/DDR4 stability, add bottom-side 0402/0201 100nF array (<1.5mm loop)."
+                        ),
+                    }
+                )
+            far_caps = [(cd, round(dm, 2)) for cd, dm in near_caps if dm > 3.5]
+            if far_caps and len([1 for _, dm in near_caps if dm <= 3.5]) < min_caps:
+                warnings.append(
+                    {
+                        "code": "PCB-Q12",
+                        "component": bdes,
+                        "far_caps": far_caps[:10],
+                        "message": (
+                            f"BGA IC {bdes} relies on distant decoupling cap(s) (>3.5mm from package edge): {far_caps[:6]}. "
+                            f"Move core decoupling caps within <=2.0mm to minimize ESL."
+                        ),
+                    }
+                )
+
+        # 2. Check high-current core/bus power rails have either a solid power pour OR >= 15mil trunk width
+        high_curr_prefixes = ("VBUS", "VDD_CPU", "VDD_GPU", "VDD_CORE", "VCC_DRAM", "+3V3", "+5V")
+        net_max_w: Dict[str, float] = {}
+        for tr in tracks:
+            tn = str(tr.get("net", "")).upper()
+            tw = float(tr.get("width", tr.get("width_mil", 0.0)))
+            if tn:
+                net_max_w[tn] = max(net_max_w.get(tn, 0.0), tw)
+        for tn, mw in sorted(net_max_w.items()):
+            if any(tn.startswith(p) for p in high_curr_prefixes):
+                if tn not in power_pour_nets and mw < 15.0 - 1e-6:
+                    bga_pi_violations += 1
+                    errors.append(
+                        {
+                            "code": "PCB-Q12",
+                            "net": tn,
+                            "max_width_mil": round(mw, 2),
+                            "has_power_plane": False,
+                            "message": (
+                                f"High-current rail '{tn}' has NO dedicated power pour plane and max trace width is only {round(mw, 2)}mil (<15mil). "
+                                f"Add a solid inner power plane island + parallel stitching vias or widen trunk to >=20mil."
+                            ),
+                        }
+                    )
+
+    # ------------------------------------------------------------------
+    # PCB-Q13: Crystal Loop, Differential Pair Skew & RF Microstrip Gate
+    # ------------------------------------------------------------------
+    si_violations = 0
+    net_len_mm: Dict[str, float] = defaultdict(float)
+    net_via_cnt: Dict[str, int] = defaultdict(int)
+    net_widths: Dict[str, List[float]] = defaultdict(list)
+    for tr in tracks:
+        tn = str(tr.get("net", "")).strip()
+        if not tn:
+            continue
+        seg_mm = math.hypot(float(tr["x2"]) - float(tr["x1"]), float(tr["y2"]) - float(tr["y1"])) * 0.0254
+        net_len_mm[tn] += seg_mm
+        net_widths[tn].append(float(tr.get("width", tr.get("width_mil", 0.0))))
+    for v in vias:
+        vn = str(v.get("net", "")).strip()
+        if vn:
+            net_via_cnt[vn] += 1
+
+    # 1. Crystal trace length (<=12mm rec, <=20mm hard) & via limit (0 rec, <=2 hard) + top-layer under-crystal keepout
+    xtal_tokens = ("XTAL", "OSC_IN", "OSC_OUT", "PHY_XI", "PHY_XO")
+    for tn, lmm in sorted(net_len_mm.items()):
+        up = tn.upper()
+        if any(tok in up for tok in xtal_tokens):
+            vc = net_via_cnt.get(tn, 0)
+            if lmm > 20.0:
+                si_violations += 1
+                errors.append(
+                    {
+                        "code": "PCB-Q13",
+                        "net": tn,
+                        "length_mm": round(lmm, 2),
+                        "vias": vc,
+                        "message": f"Crystal trace '{tn}' is {round(lmm, 2)}mm (>20mm hard limit; keep crystal loop <=10-12mm with GND guard ring).",
+                    }
+                )
+            elif lmm > 12.0:
+                warnings.append(
+                    {
+                        "code": "PCB-Q13",
+                        "net": tn,
+                        "length_mm": round(lmm, 2),
+                        "vias": vc,
+                        "message": f"Crystal trace '{tn}' is {round(lmm, 2)}mm (>12mm recommended; shorten and guard with GND).",
+                    }
+                )
+            if vc >= 3:
+                si_violations += 1
+                errors.append(
+                    {
+                        "code": "PCB-Q13",
+                        "net": tn,
+                        "vias": vc,
+                        "message": f"Crystal trace '{tn}' uses {vc} vias (>=3 hard limit); keep crystal traces on Top Layer with 0 vias.",
+                    }
+                )
+            elif vc >= 1:
+                warnings.append(
+                    {
+                        "code": "PCB-Q13",
+                        "net": tn,
+                        "vias": vc,
+                        "message": f"Crystal trace '{tn}' uses {vc} via(s); 0-via same-layer routing is strongly recommended.",
+                    }
+                )
+
+    for comp in components:
+        cdes = str(comp.get("des", comp.get("ref", ""))).upper()
+        if cdes.startswith("Y") and cdes[1:].isdigit():
+            yx, yy = float(comp.get("x", 0.0)), float(comp.get("y", 0.0))
+            yrx = float(comp.get("width_mm", 3.2)) * MM_TO_MIL / 2.0
+            yry = float(comp.get("height_mm", 2.5)) * MM_TO_MIL / 2.0
+            for tr in tracks:
+                if _norm_layer(tr.get("layer", "Top")) != "Top":
+                    continue
+                tnet = str(tr.get("net", "")).upper()
+                if any(tok in tnet for tok in xtal_tokens) or tnet in ("", "GND"):
+                    continue
+                mx = (float(tr["x1"]) + float(tr["x2"])) / 2.0
+                my = (float(tr["y1"]) + float(tr["y2"])) / 2.0
+                if abs(mx - yx) < yrx and abs(my - yy) < yry:
+                    si_violations += 1
+                    errors.append(
+                        {
+                            "code": "PCB-Q13",
+                            "crystal": cdes,
+                            "net": tr.get("net", ""),
+                            "message": f"Foreign Top-Layer signal '{tr.get('net', '')}' passes directly underneath crystal {cdes}; keep Top Layer under crystal clear.",
+                        }
+                    )
+
+    # 2. High-speed differential pair intra-pair skew (auto-paired _P/_N and _DP/_DM)
+    checked_pairs: Set[str] = set()
+    for tn in sorted(net_len_mm.keys()):
+        up = tn.upper()
+        mate = None
+        base = None
+        if up.endswith("_P"):
+            base = tn[:-2]
+            for cand in (base + "_N", base + "_n"):
+                if cand in net_len_mm:
+                    mate = cand
+                    break
+        elif up.endswith("_DP"):
+            base = tn[:-3]
+            for cand in (base + "_DM", base + "_dm"):
+                if cand in net_len_mm:
+                    mate = cand
+                    break
+        if not mate or not base or base.upper() in checked_pairs:
+            continue
+        checked_pairs.add(base.upper())
+        lp_mm, ln_mm = net_len_mm[tn], net_len_mm[mate]
+        skew_mm = abs(lp_mm - ln_mm)
+        b_up = base.upper()
+        if b_up.startswith(("DDR_CK", "DDR_DQS", "LPDDR_CK", "LPDDR_DQS")):
+            if skew_mm > 0.50:
+                si_violations += 1
+                errors.append(
+                    {
+                        "code": "PCB-Q13",
+                        "pair": [tn, mate],
+                        "skew_mm": round(skew_mm, 2),
+                        "lengths_mm": [round(lp_mm, 2), round(ln_mm, 2)],
+                        "message": f"DDR differential pair {tn}/{mate} intra-pair skew is {round(skew_mm, 2)}mm (>0.50mm hard limit; JEDEC target <=0.25mm). Apply 45-degree serpentine length tuning.",
+                    }
+                )
+            elif skew_mm > 0.25:
+                warnings.append(
+                    {
+                        "code": "PCB-Q13",
+                        "pair": [tn, mate],
+                        "skew_mm": round(skew_mm, 2),
+                        "lengths_mm": [round(lp_mm, 2), round(ln_mm, 2)],
+                        "message": f"DDR differential pair {tn}/{mate} intra-pair skew is {round(skew_mm, 2)}mm (>0.25mm JEDEC target).",
+                    }
+                )
+        elif b_up.startswith(("USB", "ETH_MDI")):
+            if skew_mm > 5.0:
+                si_violations += 1
+                errors.append(
+                    {
+                        "code": "PCB-Q13",
+                        "pair": [tn, mate],
+                        "skew_mm": round(skew_mm, 2),
+                        "lengths_mm": [round(lp_mm, 2), round(ln_mm, 2)],
+                        "message": f"High-speed differential pair {tn}/{mate} skew is {round(skew_mm, 2)}mm (>5.0mm hard limit).",
+                    }
+                )
+            elif skew_mm > 2.5:
+                warnings.append(
+                    {
+                        "code": "PCB-Q13",
+                        "pair": [tn, mate],
+                        "skew_mm": round(skew_mm, 2),
+                        "lengths_mm": [round(lp_mm, 2), round(ln_mm, 2)],
+                        "message": f"Differential pair {tn}/{mate} skew is {round(skew_mm, 2)}mm (>2.5mm recommended; add matched 90/100-ohm coupling).",
+                    }
+                )
+
+    # 3. RF feedline 50-ohm width warning
+    for tn, ws in sorted(net_widths.items()):
+        up = tn.upper()
+        if any(k in up for k in ("RF_ANT", "WIFI_ANT", "ANT_RF", "ANT_50R")):
+            min_w = min(ws) if ws else 0.0
+            if min_w < 6.0 - 1e-6:
+                warnings.append(
+                    {
+                        "code": "PCB-Q13",
+                        "net": tn,
+                        "min_width_mil": round(min_w, 2),
+                        "message": f"RF antenna feedline '{tn}' width is {round(min_w, 2)}mil (<6mil); calculate exact 50-ohm coplanar microstrip width for stackup.",
+                    }
+                )
+
     passed = len(errors) == 0
     return {
         "passed": passed,
@@ -783,6 +1130,9 @@ def check_pcb_layout(
             "module_envelope_count": len(resolved_envelopes),
             "module_collision_violations": module_collision_count,
             "component_spacing_violations": component_spacing_violations,
+            "gnd_plane_violations": gnd_plane_violations,
+            "bga_pi_violations": bga_pi_violations,
+            "si_violations": si_violations,
             "min_component_gap_mm": round(min_component_gap_mm, 2) if min_component_gap_mm is not None else None,
             "error_count": len(errors),
             "warning_count": len(warnings),

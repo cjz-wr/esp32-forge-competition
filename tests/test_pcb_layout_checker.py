@@ -213,6 +213,77 @@ class TestPcbLayoutChecker(unittest.TestCase):
             rep_real["errors"],
         )
 
+    def test_q11_gnd_reference_plane_integrity_and_dead_copper(self) -> None:
+        # Multilayer board with dedicated GND pours on Inner1 (15) & Inner4 (18): signal track on Inner1 MUST fail PCB-Q11!
+        d = _clean_pcb()
+        d["layer_count"] = 6
+        d["pours"] = [
+            {"net": "GND", "layer": 15},
+            {"net": "GND", "layer": 18},
+            {"net": "VCC_DRAM", "layer": 17},
+        ]
+        d["dead_copper_islands"] = 2
+        d["tracks"].append({"net": "DDR_DQ5", "layer": 15, "width": 6, "x1": 600, "y1": 500, "x2": 900, "y2": 500})
+        rep = check_pcb_layout(d)
+        self.assertFalse(rep["passed"])
+        self.assertTrue(any(e["code"] == "PCB-Q11" and "Inner1" in e["message"] and "DDR_DQ5" in e["message"] for e in rep["errors"]), rep["errors"])
+        self.assertTrue(any(w["code"] == "PCB-Q11" and "dead-copper" in w["message"] for w in rep["warnings"]), rep["warnings"])
+
+        # Moving DDR_DQ5 to dedicated signal layer Inner2 (16) and removing dead islands passes PCB-Q11 cleanly!
+        d["tracks"][-1]["layer"] = 16
+        d["dead_copper_islands"] = 0
+        rep_ok = check_pcb_layout(d)
+        self.assertEqual([e for e in rep_ok["errors"] if e["code"] == "PCB-Q11"], [])
+
+    def test_q12_bga_decoupling_density_and_high_current_power_plane_gate(self) -> None:
+        # High-speed BGA + DDR board with only 2 decoupling caps & thin 4mil VDD_CPU (no power plane) -> MUST fail PCB-Q12!
+        d = _clean_pcb()
+        d["layer_count"] = 6
+        d["has_ddr"] = True
+        d["pours"] = [{"net": "GND", "layer": 15}, {"net": "GND", "layer": 18}]
+        d["components"].append({"des": "U_SOC", "x": 1500, "y": 1000, "width_mm": 12.0, "height_mm": 12.0, "is_bga": True, "pin_count": 284})
+        d["tracks"].append({"net": "VDD_CPU", "layer": 16, "width": 4.0, "x1": 1000, "y1": 1000, "x2": 1400, "y2": 1000})
+        rep = check_pcb_layout(d)
+        self.assertFalse(rep["passed"])
+        q12_msgs = [e["message"] for e in rep["errors"] if e["code"] == "PCB-Q12"]
+        self.assertTrue(any("U_SOC" in m and "decoupling cap" in m for m in q12_msgs), q12_msgs)
+        self.assertTrue(any("VDD_CPU" in m and "NO dedicated power pour" in m for m in q12_msgs), q12_msgs)
+
+        # Adding solid VDD_CPU power pour + 8 close-in bottom-side 0402 decoupling caps resolves all PCB-Q12 errors!
+        d["pours"].append({"net": "VDD_CPU", "layer": 17})
+        for idx in range(8):
+            d["components"].append({"des": f"C_BGA{idx}", "x": 1350 + idx * 45, "y": 1000, "width_mm": 1.0, "height_mm": 0.5, "side": "bottom"})
+        rep_ok = check_pcb_layout(d)
+        self.assertEqual([e for e in rep_ok["errors"] if e["code"] == "PCB-Q12"], [])
+
+    def test_q13_crystal_loop_diff_pair_skew_and_rf_microstrip_gate(self) -> None:
+        d = _clean_pcb()
+        d["components"].append({"des": "Y1", "x": 1200, "y": 900, "width_mm": 3.2, "height_mm": 2.5})
+        # 1. Long 24MHz crystal trace (25.4mm = 1000mil) with 3 vias + foreign Top trace right under Y1
+        d["tracks"].extend([
+            {"net": "XTAL24_OUT", "layer": 1, "width": 6, "x1": 600, "y1": 900, "x2": 1600, "y2": 900},
+            {"net": "SPI_MOSI", "layer": 1, "width": 6, "x1": 1150, "y1": 900, "x2": 1250, "y2": 900},
+            # 2. DDR_DQS3 pair with 4.0mm skew (> 0.50mm hard limit)
+            {"net": "DDR_DQS3_P", "layer": 16, "width": 6, "x1": 800, "y1": 600, "x2": 1200, "y2": 600},   # 10.16mm
+            {"net": "DDR_DQS3_N", "layer": 16, "width": 6, "x1": 800, "y1": 620, "x2": 1360, "y2": 620},   # 14.22mm -> skew 4.06mm
+            # 3. Narrow 3.6mil RF feedline (< 6mil warning)
+            {"net": "WIFI_ANT", "layer": 1, "width": 3.6, "x1": 1500, "y1": 1200, "x2": 1650, "y2": 1200},
+        ])
+        d["vias"].extend([
+            {"net": "XTAL24_OUT", "x": 700, "y": 900, "drill_mil": 12, "outer_mil": 24},
+            {"net": "XTAL24_OUT", "x": 900, "y": 900, "drill_mil": 12, "outer_mil": 24},
+            {"net": "XTAL24_OUT", "x": 1100, "y": 900, "drill_mil": 12, "outer_mil": 24},
+        ])
+        rep = check_pcb_layout(d)
+        self.assertFalse(rep["passed"])
+        q13_errs = [e["message"] for e in rep["errors"] if e["code"] == "PCB-Q13"]
+        q13_warns = [w["message"] for w in rep["warnings"] if w["code"] == "PCB-Q13"]
+        self.assertTrue(any("XTAL24_OUT" in m and ">20mm" in m for m in q13_errs), q13_errs)
+        self.assertTrue(any("XTAL24_OUT" in m and "3 vias" in m for m in q13_errs), q13_errs)
+        self.assertTrue(any("SPI_MOSI" in m and "underneath crystal Y1" in m for m in q13_errs), q13_errs)
+        self.assertTrue(any("DDR_DQS3_P/DDR_DQS3_N" in m and ">0.50mm" in m for m in q13_errs), q13_errs)
+        self.assertTrue(any("WIFI_ANT" in m and "50-ohm" in m for m in q13_warns), q13_warns)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,11 +5,11 @@ description: >
   JLCEDA Pro / EasyEDA Pro CLI (lceda-pro / easyeda-pro) and .eprj3 projects
   (嘉立创EDA专业版 / ESP32许愿画板 / 原理图与PCB自动布线 / 10x10cm免费打样 / 增量改版ECO / ESP-IDF固件联动).
   Supports one-sentence wish-to-product hardware creation (Bootstrap mode) and safe
-  engineering change revisions (Feature Change ECO mode) with 42 deterministic hardware
-  rules (R001-R017, SCH-L01-L10, PCB-Q01-Q10, S001-S005), LCSC-primary onboard parts &
+  engineering change revisions (Feature Change ECO mode) with 45 deterministic hardware
+  rules (R001-R017, SCH-L01-L10, PCB-Q01-Q13, S001-S005), LCSC-primary onboard parts &
   Taobao/JD/PDD zero-hallucination module sourcing, ERC/DRC + visual inspection loop,
   and pinmap-synced firmware generation (ESP-IDF official primary, Arduino/PlatformIO optional).
-version: "1.1.0"
+version: "1.3.0"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -46,8 +46,8 @@ metadata:
 3. **文档严格分离与完整交付包**：工作流文档（`readme/`、`plan/`、`AGENTS.md`、`tree.md`、`decision.md`）仅放 `.workflow/`；面向用户的 **5 件套交付文档**仅放 `docs/`（`final-report.md` 最终决策验收报告、`procurement-list.md` 分平台采购清单、`jlcpcb-order-guide.md` 嘉立创打样/SMT 抄作业指南、`bringup-flashing-guide.md` 首测烧录手册、`user-manual.md` 产品使用说明书）。读取 `readme`/`plan` 时先读入口与 `index.md`，再按需读单章。
 4. **单一事实源（SSOT）**：所有原理图网表、PCB 约束、固件 `board_pins.h` 与交付报告 MUST 同源于 `spec/architecture.json`、`spec/pinmap.json`、`spec/bom.json`、`spec/board_config.json`。
 5. **三轨闭环验证（硬校验 + 原生 ERC/DRC + 多模态视觉测试，遵循 `references/eda_design_standards.md` 乐鑫+嘉立创权威规范）**：
-   - **硬校验轨**：调用 EDA 前 MUST 先运行 `scripts/validate_esp32_rules.py`（`R001~R017`，含插件模块物理长宽/板框容纳校验）；原理图完成后 MUST 运行 `scripts/schematic_layout_checker.py --strict-zoning`（`SCH-L01~L10` 达 0 Error / 0 Warning，含器件间距 ≥10/20 格、禁无红框画布、细实线分框禁虚线与互叠、禁文本冒充 GND/电源符号与碎片化孤立散件）；导出制造包前 MUST 运行 `scripts/pcb_layout_checker.py`（`PCB-Q01~Q10` 达 0 Error / 0 Warning，含插件模块 3D 物理体型投影 `PCB-Q09` 与器件/定位孔/板边 DFM 间距硬限制 `PCB-Q10`）与 `scripts/silkscreen_checker.py`（`S001~S005` 达 0 Error / 0 Warning）；
-   - **EDA 原生引擎轨**：写入 `.eprj3` 后 MUST 调用嘉立创 EDA CLI 验证 **ERC = 0、DRC = 0、飞线 = 0、原理图↔PCB 网表 100% 一致**；
+   - **硬校验轨**：调用 EDA 前 MUST 先运行 `scripts/validate_esp32_rules.py`（`R001~R017`，含插件模块物理长宽/板框容纳校验）；原理图完成后 MUST 运行 `scripts/schematic_layout_checker.py --strict-zoning`（`SCH-L01~L10` 达 0 Error / 0 Warning，含器件间距 ≥10/20 格、禁无红框画布、细实线分框禁虚线与互叠、禁文本冒充 GND/电源符号与碎片化孤立散件）；导出制造包前 MUST 运行 `scripts/pcb_layout_checker.py`（`PCB-Q01~Q13` 达 0 Error，含插件模块 3D 物理体型投影 `PCB-Q09`、元件/定位孔/板边 DFM 间距 `PCB-Q10`，以及多层/BGA/高速板专属 SI/PI 硬门禁：**`PCB-Q11` 严禁信号线割裂内层 GND 参考地平面与孤立死铜、`PCB-Q12` 高速 BGA 去耦电容密度/距离与大电流电源平面检查、`PCB-Q13` 晶振回路长度/过孔/下方禁布 + 高速差分对偏斜 + 50Ω RF 馈线宽度**）与 `scripts/silkscreen_checker.py`（`S001~S005` 达 0 Error / 0 Warning，严禁位号重叠与压焊盘）；
+   - **EDA 原生引擎轨**：写入 `.eprj3` 后 MUST 调用嘉立创 EDA CLI（`eda_bridge.py audit-live`）验证 **ERC = 0、DRC = 0、飞线 = 0、原理图↔PCB 网表 100% 一致**，并同步审查 `audit-live` 返回的实时 **`siPiAudit`**（`gndPlaneViolations`、`xtalMetrics`、`diffPairSkew`）；若检测到裸片 BGA / LPDDR 高速板存在地平面割裂、缺少背面 BGA 去耦阵列或未完成原厂参考设计逐脚审图，MUST 向用户诚实标注风险分级，严禁夸大为“可直接量产一键点亮”；
    - **多模态视觉多轮自愈测试轨（Mandatory 2~5 Rounds Visual Self-Healing Gate）**：坐标与规则脚本只能捕获几何数学违规，无法察觉文字重叠（如 `GNDGND` / 标签压引脚）、器件越出蓝框、标题栏仍停在 A4 或重影、位号压焊盘或超板边等观感瑕疵。**当前主流 AI 均已具备视觉能力，强烈建议并强制在原理图与 PCB 阶段积极动用视觉工具进行「2~5 轮看图自愈迭代」**（**特别是推理偏弱的中小型模型，更必须依赖“导出 PNG → 看图定位具体重叠/越界/拥挤坐标 → 调蓝图 JSON → 重跑 `sch_builder.py` / `pcb_builder.py` → 重新出图复检”的多轮视觉反馈闭环把版面修到整洁，严禁看 1 张瑕疵图就直接放弃交差！**）；仅真正纯文本无视觉能力的模型才允许降级为导出截图并提示用户肉眼复核，严禁未看图即宣称视觉通过；严禁用预设假输出代替真实运行。
 6. **原理图与 PCB 标注语言自适应**：所有面向人类阅读的标注（原理图分区标题、红色警示批注、左下角设计说明框、标题栏、PCB 按键/接口/品牌/天线净空丝印）MUST 跟随用户对话语言（中文对话用中文、英文对话用英文）；电气网络名与密集排针短缩写保留通用 ASCII 以兼容网表与固件代码。
 7. **Git 小步提交与可回溯**：每完成一个逻辑单元记录 Before Snapshot、执行验证与知识增量同步，并使用 Conventional Commits 提交。
