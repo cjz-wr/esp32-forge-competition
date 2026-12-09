@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Unit tests for fast zero-JS builders: scripts/sch_builder.py and scripts/pcb_builder.py."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as pcb_main, validate_pcb_blueprint
+from scripts.sch_builder import (
+    A3_SHEET_UUID,
+    build_place_js,
+    build_wire_js,
+    compile_wire_plan,
+    main as sch_main,
+    validate_sch_blueprint,
+)
+
+
+def _sample_sch_bp() -> dict:
+    return {
+        "sheet_size": "A3",
+        "components": [
+            {"ref": "USB1", "lcsc": "C165948", "x": 180, "y": 940, "rot": 0, "mirror": True},
+            {"ref": "U2", "lcsc": "C6186", "x": 340, "y": 940, "rot": 0},
+            {"ref": "Q1", "lcsc": "C2149", "x": 340, "y": 600, "rot": 0},
+            {"ref": "U1", "lcsc": "C2913202", "x": 820, "y": 880, "rot": 0},
+            {"ref": "J1", "lcsc": "C492401", "x": 1400, "y": 880, "rot": 0},
+        ],
+        "zones": [
+            {"x": 60, "y": 1120, "w": 460, "h": 850, "title": "1. USB-C 与 3.3V 供电"},
+            {"x": 560, "y": 1120, "w": 500, "h": 850, "title": "2. ESP32-S3 主控"},
+        ],
+        "notes": ["1. 屏幕 3.3V 供电，严禁接 5V。"],
+        "wires": [{"net": "USB_CC1", "pins": [["USB1", "CC1"], ["Q1", "B"]]}],
+        "power_rails": [
+            {"net": "VBUS_5V", "pins": [["USB1", "VBUS"], ["U2", "VIN"]]},
+            {"net": "+3V3", "pins": [["U2", "VOUT"], ["U1", "3V3"]]},
+        ],
+        "gnd_pins": [["USB1", "GND"], ["U2", "GND"]],
+        "cross_labels": [{"net": "TFT_SCK", "pins": [["U1", "IO12"], ["J1", "3"]]}],
+        "nc_pins": {"U1": ["IO1"]},
+    }
+
+
+def _sample_pins() -> dict:
+    return {
+        "pageUuid": "page-uuid-1",
+        "components": [
+            {
+                "ref": "USB1",
+                "pins": [
+                    {"num": "A4", "name": "VBUS", "x": 200, "y": 960, "rot": 0},
+                    {"num": "A5", "name": "CC1", "x": 200, "y": 920, "rot": 0},
+                    {"num": "A1", "name": "GND", "x": 200, "y": 880, "rot": 0},
+                ],
+            },
+            {
+                "ref": "U2",
+                "pins": [
+                    {"num": "3", "name": "VIN", "x": 300, "y": 960, "rot": 180},
+                    {"num": "2", "name": "VOUT", "x": 380, "y": 960, "rot": 0},
+                    {"num": "1", "name": "GND", "x": 340, "y": 900, "rot": 270},
+                ],
+            },
+            {"ref": "Q1", "pins": [{"num": "1", "name": "B", "x": 300, "y": 600, "rot": 180}]},
+            {
+                "ref": "U1",
+                "pins": [
+                    {"num": "2", "name": "3V3", "x": 760, "y": 960, "rot": 180},
+                    {"num": "20", "name": "IO12", "x": 880, "y": 880, "rot": 0},
+                    {"num": "39", "name": "IO1", "x": 880, "y": 840, "rot": 0},
+                ],
+            },
+            {"ref": "J1", "pins": [{"num": "3", "name": "3", "x": 1360, "y": 880, "rot": 180}]},
+        ],
+    }
+
+
+class TestFastBuilders(unittest.TestCase):
+    def test_sch_preflight_blocks_pnp_c2150_power_short_and_zone_overlap(self) -> None:
+        bp = _sample_sch_bp()
+        self.assertEqual(validate_sch_blueprint(bp), [])
+
+        bp_bad = _sample_sch_bp()
+        bp_bad["components"][2]["lcsc"] = "C2150"  # PNP SS8550!
+        bp_bad["power_rails"][1]["pins"].append(["USB1", "VBUS"])  # 5V <-> 3.3V short!
+        bp_bad["zones"].append({"x": 400, "y": 900, "w": 300, "h": 300, "title": "Overlap"})
+        errs = validate_sch_blueprint(bp_bad)
+        self.assertTrue(any("C2149" in e for e in errs), errs)
+        self.assertTrue(any("POWER SHORT" in e for e in errs), errs)
+        self.assertTrue(any("overlap" in e for e in errs), errs)
+
+    def test_sch_builder_place_and_wire_dry_run(self) -> None:
+        bp = _sample_sch_bp()
+        place_js = build_place_js(bp)
+        self.assertIn(A3_SHEET_UUID, place_js)
+        self.assertIn("getSystemLibraryUuid", place_js)
+        self.assertIn("getAllBoardsInfo", place_js)
+
+        plan = compile_wire_plan(bp, _sample_pins())
+        self.assertEqual(plan["unresolved"], [])
+        self.assertGreaterEqual(len(plan["wires"]), 8)  # signal + power + GND + label stubs all wired!
+        self.assertEqual(len(plan["flags"]), 6)  # 4 Power + 2 Ground
+        self.assertEqual(len(plan["labels"]), 2)
+
+        wire_js = build_wire_js(plan)
+        self.assertIn("sch_PrimitiveWire.create", wire_js)
+        self.assertIn("createNetFlag", wire_js)
+        self.assertIn("setState_NoConnected(true)", wire_js)
+        self.assertIn("1, 0, 'none'", wire_js)  # SOLID thin lineType=0!
+        self.assertIn("showValue: false", wire_js)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bp_p = Path(tmp) / "bp.json"
+            pins_p = Path(tmp) / "pins.json"
+            out_pl = Path(tmp) / "place.js"
+            out_wr = Path(tmp) / "wire.js"
+            bp_p.write_text(json.dumps(bp), encoding="utf-8")
+            pins_p.write_text(json.dumps(_sample_pins()), encoding="utf-8")
+            self.assertEqual(sch_main(["place", "--blueprint", str(bp_p), "--dry-run", str(out_pl)]), 0)
+            self.assertEqual(sch_main(["wire", "--blueprint", str(bp_p), "--pins", str(pins_p), "--dry-run", str(out_wr)]), 0)
+            self.assertTrue(out_pl.exists() and out_wr.exists())
+
+    def test_pcb_builder_layout_and_apply_route_dry_run(self) -> None:
+        bp_bad = {"width_mm": 120, "height_mm": 80, "free_prototype_eligible": True, "components": {"U1": {"x": 500, "y": 500}}}
+        self.assertTrue(any("100x100mm" in e for e in validate_pcb_blueprint(bp_bad)))
+
+        bp_ok = {
+            "width_mm": 84,
+            "height_mm": 60,
+            "components": {"U1": {"x": 1500, "y": 1710, "rot": 0}, "USB1": {"x": 500, "y": 165, "rot": 0}},
+            "module_courtyards": [{"ref": "MOD1", "x1": 870, "y1": 202, "x2": 2130, "y2": 1934}],
+        }
+        self.assertEqual(validate_pcb_blueprint(bp_ok), [])
+        lay_js = build_layout_js(bp_ok)
+        self.assertIn("importChanges(undefined, true)", lay_js)
+        self.assertIn("pcb_PrimitivePolyline.create('', 11", lay_js)
+        self.assertIn("pcb_PrimitivePolyline.create('', 3", lay_js)
+        self.assertIn("pcb_PrimitivePad.create(12", lay_js)
+
+        route_plan = {
+            "vias": [{"net": "GND", "x": 1000, "y": 1000, "hole": 12, "diameter": 24}],
+            "tracks": [{"net": "+3V3", "layer": 1, "x1": 500, "y1": 500, "x2": 800, "y2": 800, "width": 16}],
+            "gnd_pour_rect": ["R", 15, 2000, 3277, 1985],
+        }
+        rt_js = build_apply_route_js(route_plan)
+        self.assertIn("pcb_PrimitiveVia.create", rt_js)
+        self.assertIn("pcb_PrimitiveLine.create", rt_js)
+        self.assertIn("pcb_PrimitivePour.create('GND', 1", rt_js)
+        self.assertIn("rebuildAllCopperRegions", rt_js)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bp_p = Path(tmp) / "pcb_bp.json"
+            rp_p = Path(tmp) / "route_plan.json"
+            out_lay = Path(tmp) / "lay.js"
+            out_rt = Path(tmp) / "rt.js"
+            bp_p.write_text(json.dumps(bp_ok), encoding="utf-8")
+            rp_p.write_text(json.dumps(route_plan), encoding="utf-8")
+            self.assertEqual(pcb_main(["layout", "--blueprint", str(bp_p), "--dry-run", str(out_lay)]), 0)
+            self.assertEqual(pcb_main(["apply-route", "--plan", str(rp_p), "--dry-run", str(out_rt)]), 0)
+            self.assertTrue(out_lay.exists() and out_rt.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

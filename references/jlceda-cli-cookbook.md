@@ -9,7 +9,28 @@
 
 ---
 
-## 1. 标准 3 步 CLI 调用模板（任何模型可直接照抄）
+## 1. 极速零手写 JS 绘图 4 步总控（首选推荐 · 2 分钟画完原理图 + PCB）
+
+> **强烈建议所有模型（尤其是 DeepSeek / Qwen / GLM 等）优先使用内置快速编译器**，全程 **0 行手写嘉立创 JS**，只需生成极简 JSON 蓝图：
+>
+> **⛔ 反探测螺旋铁律**：严禁写 `probe_*` / `geom_*` / `calibrate_*` / `png_probe` 等脚本去反复放删器件测坐标！`sch_builder.py place` 会一次性放完所有器件并吐出精确 `pins.json`，**原理图首版 ≤ 3 条命令、PCB 首版 ≤ 3 条命令必须出图**！
+```bash
+# 0. 探测 CLI、Session 与在线/半离线模式
+python <skill_dir>/scripts/eda_bridge.py detect
+python <skill_dir>/scripts/eda_bridge.py session-list
+python <skill_dir>/scripts/eda_bridge.py env-info --session <SESSION_UUID>
+
+# 1. 原理图 2 步极速成图（批量放件+A3红框+回读引脚 -> 全部正交实线/电源地/短标/NC/细实线分框+原生ERC）
+python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json --session <SESSION_UUID> --pins-out pins.json
+python <skill_dir>/scripts/sch_builder.py wire  --blueprint sch_blueprint.json --pins pins.json --session <SESSION_UUID>
+
+# 2. PCB 2 步极速成板（同步网表+圆角板框+定位孔+摆件+模块角标 -> A* 45°布线 -> 写过孔/走线/铺铜+原生DRC）
+python <skill_dir>/scripts/pcb_builder.py layout --blueprint pcb_blueprint.json --session <SESSION_UUID> --pads-out pcb_pads.json
+python <skill_dir>/scripts/pcb_router.py --input pcb_pads.json --output route_plan.json
+python <skill_dir>/scripts/pcb_builder.py apply-route --plan route_plan.json --session <SESSION_UUID>
+```
+
+### 底层自定义 3 步 CLI 调用模板（仅需高级定制时使用）
 
 ```bash
 # 第 1 步：自动探测本机 lceda-pro / easyeda-pro 路径（严禁手猜路径）

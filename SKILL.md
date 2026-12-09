@@ -54,6 +54,11 @@ metadata:
 - **MUST NOT** 凭记忆编造芯片引脚号、排针线序、封装尺寸、价格或伪造 ERC/DRC/编译日志。
 - **MUST NOT** 使用 `prompt.md`，删除用户原始需求文件，或执行 `git reset --hard` / `git push --force` / 非必要 `git rebase`。
 - **MUST NOT** 一次性倾倒 `lceda-pro doc api` 全量输出至上下文（必须渐进式查询：`--search` → `--class-name` → `--method-name`）。
+- **MUST NOT 陷入“API 逆向探测螺旋（Anti-Probe-Spiral 铁律）”**：
+  - **严禁**编写 `probe_*` / `geom_*` / `calibrate_*` / `png_probe.py` 等试探脚本去逐个放删元件、逆向测 A3 像素坐标或测旋转偏移！
+  - **强制 3 命令出首版预算**：
+    - 原理图首版 MUST 在 **3 条命令内完成**：`eda_bridge.py env-info` → `sch_builder.py place`（一次性批量放件+升级 A3 红框+吐出全部真实引脚 `pins.json`）→ `sch_builder.py wire`；
+    - PCB 首版 MUST 在 **3 条命令内完成**：`pcb_builder.py layout` → `pcb_router.py` → `pcb_builder.py apply-route`。
 - **MUST NOT 使用 `computer-use` / 桌面模拟键鼠点击 / 桌面截屏操作嘉立创 EDA！**
   - **100% 纯 CLI 执行铁律**：建工程、搜立创器件、画原理图、连线标 NC、跑 ERC、同步 PCB、画板框/定位孔/模块占位框、布线铺铜、跑 DRC、**导出高清视觉验收 PNG 截图**、导出 Gerber/BOM/PnP，全部通过 `scripts/eda_bridge.py` / `lceda-pro` CLI 执行（完整实测代码配方见 **`references/jlceda-cli-cookbook.md`**）：
     ```bash
@@ -104,7 +109,7 @@ metadata:
 当运行在参数较小、工具调用易错或纯文本无视觉能力的模型上时，**MUST 启用确定性防翻车护栏**（把流程记忆、API 写法与坐标排错交给脚本，严禁模型盲猜）：
 1. **强制单智能体**：保持 `execution_mode = single`，不开启多子智能体并发，不一次加载多份参考文档；
 2. **单一阶段门禁入口**：每过一个大阶段只需调用 **1 条命令** `python <skill_dir>/scripts/run_gate.py --stage pre-eda|post-sch|post-pcb|pre-delivery --project <dir>`，严格照 JSON 中的 `blocking_fixes[].fix_hint` 与 `next_action` 逐项修改（同一错误最多重试 **3 轮**，超限即停在 `WAIT_USER` 避免死循环）；
-3. **零手写 JS 优先**：优先直接用 `scripts/eda_bridge.py snapshot-sch | snapshot-pcb | audit-live` 完成快照导出、ERC/DRC 体检与 PNG 出图，并优先套用 `templates/subcircuits/` 已验证子电路积木；
+3. **零手写 JS 优先**：画图优先直接用 **`scripts/sch_builder.py`（`place` + `wire` 2 步成原理图）** 与 **`scripts/pcb_builder.py`（`layout` + `apply-route` 2 步成 PCB）**，验收直接用 `scripts/eda_bridge.py env-info | snapshot-sch | snapshot-pcb | audit-live`，并套用 `templates/subcircuits/` 已验证子电路积木；
 4. **无视觉诚实降级**：纯文本模型仍须用 `audit-live` 导出 `schematic_preview.png` / `pcb_preview.png` 后明确提示用户肉眼复核，严禁伪称视觉通过。
 
 ---
@@ -133,7 +138,7 @@ metadata:
    - 运行 `scripts/validate_esp32_rules.py --arch spec/architecture.json --pinmap spec/pinmap.json --bom spec/bom.json --board spec/board_config.json`（`R001~R017`，含 10×10cm 免费打样窗口与插件模块实体长宽校验），必须 0 Error 方可画图；输出 Mermaid 架构与电源树确认。
    - **并行发车点（仅 `multi_agent` 模式）**：SSOT 锁定且规则 0 Error 后，Coordinator 可立即并行派发 **固件子智能体**（提前推进 Step 7 ESP-IDF 固件开发与编译）和 **多模块原理图脚本子智能体**（并行产出布局/连线脚本，再由 Coordinator 持 EDA 单写锁顺序写入嘉立创 EDA）。
 5. **Step 4 — 原理图工程规范布局、生成与 ERC 闭环（`IMPLEMENTING`）**：
-   - 遵循 `references/jlceda-cli-cookbook.md` 通过 `scripts/eda_bridge.py detect` → `session-list` → `invoke --code-file` 驱动实机 `lceda-pro` / `easyeda-pro` CLI（严禁使用 `computer-use` 点击界面），并优先复用 `templates/subcircuits/` 中已验证子电路积木（Type-C 供电 / CH340C 自动烧录 / ESP32 最小系统）；
+   - **极速零手写 JS 绘图（首选，2 步成图）**：遵循 `references/jlceda-cli-cookbook.md` 先跑 `eda_bridge.py detect` → `session-list` → `env-info`，优先写一份极简 `sch_blueprint.json`（复用 `templates/subcircuits/` 积木）直接调 **`scripts/sch_builder.py place` → `scripts/sch_builder.py wire`** 2 次完成全部器件放置、A3 红框升级、正交实线/电源地符号/跨区短标/NC/细实线分框与原生 ERC（严禁使用 `computer-use` 或手写几百行自定义原理图 A* 脚本）；
    - **原理图整齐合规硬规范（禁止“画上去就算完”）**：
      - **A4/A3 标准红框图纸、标题栏避让与左→右信号流（`SCH-L05`）**：MUST 使用嘉立创标准红色图框与右下角标题栏（`sheet_count >= 1`，**严禁在无图框的空白无限网格上画图**；单页 ≥10 颗器件或 3+ 功能区推荐升级标准 A3 `Drawing-Symbol_A3` `1655×1170`），所有器件、实线功能分框与走线 MUST 严格落在红框内且避开右下角实测标题栏区域（A4 约 `X∈[460,1155], Y∈[15,195]`；A3 约 `X∈[940,1635], Y∈[15,205]`）；整体遵循「左侧 USB/供电 → 中央 ESP32 最小系统与复位/烧录 → 右侧显示/传感器/执行外设」的清晰阅读流向；
      - **模块化细实线分框且严格不相交（`SCH-L03` 硬报错）**：≥4 颗器件时 MUST 用 `SCH_PrimitiveRectangle`（**标准细实线 `ESCH_PrimitiveLineType.SOLID` / `lineType=0`、`lineWidth=1`、透明填充 `'none'`，严禁使用杂乱虚线框**）与 `SCH_PrimitiveText` 划分功能区，**所有实线功能分框与左下角设计说明框 MUST 严格互不重叠（框间留 ≥20~30 格走廊间隙）**，严禁说明框或相邻分框互相穿插切割；并在关键接口旁标注电压/线序警示（如 `3.3V ONLY! GND-VCC-SCL-...`）；
@@ -162,7 +167,7 @@ metadata:
        - **IC / 模组 / 高大件 / 按键 / 接口周边**：SMT 模式硬底线 **`≥ 0.50 mm`**（推荐 `≥ 1.00 mm`）；手焊模式硬底线 **`≥ 1.00 mm`**（推荐 `≥ 1.50 mm`），防止回流焊阴影效应、风枪返修干涉与按键/插头阻挡；
        - **螺丝定位孔禁布圈**：M2.5 定位孔（`H1~H4`）周边半径 **`≥ 3.0 mm`（`118 mil`）** 内严禁摆放任何元器件，防拧螺丝压碎电容或短路；
        - **常规贴片器件距板边**：非靠边连接器/按键/天线模组的常规贴片器件外框距板边硬底线 **`≥ 0.50 mm`**（推荐 `≥ 1.00 mm`，V-Cut 拼板 `≥ 1.50 mm`）；
-   - **严禁 90° 直角、主电源加粗 ≥15mil 与板边净距 ≥12mil**：使用支持 45° 钝角自动倒角的布线器（`scripts/pcb_router.py`），所有铜箔拐角 MUST 为 **135°（45° 倒角）或圆弧走线**，主 5V/3.3V 电源干线宽度 ≥15~20mil（本工具默认 `16mil`），全部导线与过孔距板边 ≥12mil（0.3mm），运行 **`scripts/pcb_layout_checker.py`**（`PCB-Q01~Q10`）与 **`scripts/check_jlcpcb_dfm.py`**（统一 DFM 汇总）校验达到 **0 Error / 0 Warning**；
+   - **极速零手写 JS 落盘与 45° 自动布线（首选，2 步成板）**：写一份极简 `pcb_blueprint.json` 直接调 **`scripts/pcb_builder.py layout`**（自动 `importChanges` + 圆角板框 + 四角 M2.5 孔 + 器件定位 + 模块丝印角标框 + 导出焊盘），再用 **`scripts/pcb_router.py`** 计算 45° 钝角倒角走线与天线边界 GND 缝合孔，最后调 **`scripts/pcb_builder.py apply-route`** 一键写入过孔/45° 走线/双面避天线 GND 铺铜并跑原生 DRC；所有铜箔拐角 MUST 为 **135°（45° 倒角）或圆弧走线**，主 5V/3.3V 电源干线宽度 ≥15~20mil（本工具默认 `16mil`），全部导线与过孔距板边 ≥12mil（0.3mm），运行 **`scripts/pcb_layout_checker.py`**（`PCB-Q01~Q10`）与 **`scripts/check_jlcpcb_dfm.py`**（统一 DFM 汇总）校验达到 **0 Error / 0 Warning**；
    - **丝印防重叠与语言自适应强制门禁**：功能丝印与底层品牌/防呆丝印跟随用户语言（中文用户用中文如 `复位`/`下载`/`状态灯`/`天线净空区 禁铺铜`），多针排母保留 1 对 1 引脚对齐短丝印（`GND/3V3/SCL/...`），运行 `scripts/silkscreen_checker.py --auto-fix` 校验达到 **0 丝印互叠、0 压焊盘、0 器件遮挡、0 超板框、字高 ≥30mil / 线宽 ≥6mil / 禁 180° 倒置**；
    - 调用 EDA CLI 跑 **DRC = 0 & 飞线 = 0**；
    - **PCB 多模态视觉测试闭环（强制）**：调用 `eda.dmt_EditorControl.getCurrentRenderedAreaImage(tabId)` 导出高清 PCB 渲染图并保存至 `reports/pcb_preview.png`，随后用视觉工具查看图片并逐项核验 6 点清单：① 所有元器件位号（如 `U1`/`USB1`/`R3`/`R4`）均严格位于板框内，且不压焊盘、过孔或器件外框；② 顶层功能丝印与排母/按键清晰对应，底层多行品牌/防呆丝印成块整齐对齐、不散乱；③ 全板 45° 钝角走线自然流畅、无杂乱绕线或孤立死铜；④ 天线净空区、边界 GND 缝合过孔与四角定位孔一目了然；⑤ **所有插件模块的实体投影体型**（屏幕/传感器机身）清晰避开按键、Type-C 拔插、定位孔、RF 天线与其他模块，无现实装不上的撞件风险；⑥ 顶/底层语言标注与用户语言一致且无裁切。若检出视觉瑕疵，MUST 通过 `pcb_PrimitiveAttribute`/`pcb_PrimitiveString` 或调整模块排母位置修正并重新渲染复核（纯文本模型导出截图后显式提示用户复核）；
@@ -205,6 +210,8 @@ metadata:
 | `scripts/validate_esp32_rules.py` | 确定性硬校验（`R001~R017`）：ESP32 引脚冲突、电源余量、Type-C CC、强电红线、10×10cm 免费窗、自动烧录、模块 3D 尺寸与防双 LDO/重复上拉 |
 | `scripts/hw_impact_graph.py` | 构建软硬件依赖图谱，计算改版 Blast Radius（引脚/电源/总线/BOM/固件）并生成 ECO 变更单 |
 | `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、运行 `session-list`/`doc-search`/`invoke`、零手写 JS 内置 `env-info`（识别在线/半离线/全离线）/`snapshot-sch`/`snapshot-pcb`/`audit-live` 及校验 `.eprj3` 工程结构 |
+| `scripts/sch_builder.py` | **极速零手写 JS 原理图编译器**（`place` + `wire` 2 步完成批量查料放置、A3 红框、全部正交电源/地/信号实线、固定短标、NC、细实线分框与原生 ERC，内置防 PNP/防 5V↔3.3V 短路预检） |
+| `scripts/pcb_builder.py` | **极速零手写 JS PCB 编译器**（`layout` + `apply-route` 2 步完成同步网表、圆角板框、四角定位孔、器件摆位、模块丝印角标、写入 45° 走线/过孔/双面避天线铺铜与原生 DRC） |
 | `scripts/run_gate.py` | 轻量/弱模型防翻车单一门禁总控（`pre-eda`/`post-sch`/`post-pcb`/`pre-delivery`），每条报错均附精确 `fix_hint` 与 `next_action` |
 | `scripts/schematic_layout_checker.py` | 确定性原理图布局规范校验器（`SCH-L01~L10`：网格与 ≥10/20 格间距、正交防穿体、细实线分框禁虚线与互叠、电源地朝向、必带红框、禁 4 线十字、禁文本 GND、反碎片化直连） |
 | `scripts/pcb_router.py` | 确定性双层 A* PCB 自动布线器（45° 钝角自动倒角禁直角、拆线重布、细间距 Type-C 扇出、通孔禁重孔、天线净空与 GND 缝合过孔） |
