@@ -34,7 +34,7 @@ python <skill_dir>/scripts/hw_impact_graph.py \
 - 增删改的功能模块与 BOM 料号变动；
 - 电源电流预算增量与 LDO 余量是否仍满足 `R009`；
 - 引脚分配变化、是否触碰 `locked_pins` 或引入 Strapping/ADC2/I2C 地址冲突；
-- 板框/插件模块实体体型变化是否破坏 `locked_outline` / `locked_connectors` 或 `R017`/`PCB-Q09`；
+- 板框/插件模块实体体型与间距变化是否破坏 `locked_outline` / `locked_connectors` 或 `R017`/`PCB-Q09`/`PCB-Q10`；
 - 固件 `board_pins.h` 同步受影响的宏清单。
 
 ---
@@ -45,7 +45,7 @@ python <skill_dir>/scripts/hw_impact_graph.py \
 | :--- | :--- | :--- |
 | **1. Analyze** | `INIT → ANALYZE → PLAN_READY` | 读 `.workflow/readme.md`、`AGENTS.md` 与现有 `spec/`；运行 `hw_impact_graph.py` 算 Blast Radius 与风险等级（L0–L4）；更新 `.workflow/plan/task-list.md` 与 `.workflow/plan/acceptance-criteria.md` |
 | **2. Prepare** | `PLAN_READY → PREPARE` | 执行 `git status`/`git diff` 工作区保护；切 `feature/rev-<简称>` 分支；写 `before-snapshot.md`；复用已有知识库（`knowledge_index.py health`） |
-| **3. Implement** | `PREPARE → IMPLEMENTING` | 按逻辑单元推进：**更新 SSOT (`spec/`) → 跑 `validate_esp32_rules.py` → CLI 改原理图 & 跑 `SCH-L01~L08` + ERC=0 + 视觉检查 → `pcb_Document.importChanges(undefined, true)` 同步 PCB & 重布/改丝印 + `PCB-Q01~Q09` + `S001~S005` + DRC=0 + 视觉检查 → 同步生成固件 `firmware_gen.py` → `knowledge_index.py incremental-sync` → 小步提交** |
+| **3. Implement** | `PREPARE → IMPLEMENTING` | 按逻辑单元推进：**更新 SSOT (`spec/`) → 跑 `validate_esp32_rules.py` → CLI 改原理图 & 跑 `SCH-L01~L10` + ERC=0 + 视觉检查 → `pcb_Document.importChanges(undefined, true)` 同步 PCB & 重布/改丝印 + `PCB-Q01~Q10` + `S001~S005` + DRC=0 + 视觉检查 → 同步生成固件 `firmware_gen.py` → `knowledge_index.py incremental-sync` → 小步提交** |
 | **4. Validate** | `IMPLEMENTING → VERIFYING` | 跑齐三轨验证（硬校验 + 实机原生 ERC/DRC + 视觉验收）+ 逐项核验 `acceptance-criteria.md` + 改版前后网表/引脚零漂移 |
 | **5. Review** | `VERIFYING → REVIEW` | 执行 `git diff` 审查与敏感信息检查；**仅按影响范围同步更新** `docs/`、`.workflow/tree.md`、`decision.md`（不无脑重写无关文档） |
 | **6. Finalize** | `REVIEW → COMMITTING → DONE` | 勾选 `task-list.md` 与 `acceptance-criteria.md`，确认变更已提交至 `feature/rev-*` 分支，输出含 **Acceptance Criteria 逐项通过结果** 与 **改版前后对比** 的交付报告，状态置 `DONE` |

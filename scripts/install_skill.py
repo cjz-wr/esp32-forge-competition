@@ -29,8 +29,19 @@ def default_targets(home: Path) -> Dict[str, Path]:
     }
 
 
-def _ignore_junk(_dir: str, names: List[str]) -> List[str]:
-    return [n for n in names if n == "__pycache__" or n.endswith(".pyc") or n.endswith(".pyo")]
+EXCLUDED_SCRIPTS = {"sync_competition_repo.py"}
+
+
+def _ignore_junk(dirpath: str, names: List[str]) -> List[str]:
+    dp = Path(dirpath)
+    return [
+        n
+        for n in names
+        if n == "__pycache__"
+        or n.endswith(".pyc")
+        or n.endswith(".pyo")
+        or (dp.name == "scripts" and n in EXCLUDED_SCRIPTS)
+    ]
 
 
 def install_to_target(repo_root: Path, dst: Path) -> int:

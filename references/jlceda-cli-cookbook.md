@@ -141,3 +141,54 @@ const gerberFile = await eda.pcb_ManufactureData.getGerberFile('Gerber_Project')
 const bomFile    = await eda.pcb_ManufactureData.getBomFile('BOM_Project');
 const pnpFile    = await eda.pcb_ManufactureData.getPickAndPlaceFile('PickAndPlace_Project');
 ```
+
+### 配方 J：导出原理图几何快照 JSON（直接喂给 `scripts/schematic_layout_checker.py`）
+```js
+// 在已打开的 Schematic1 / P1 上执行，把返回 JSON 落盘后跑：
+// python <skill_dir>/scripts/schematic_layout_checker.py -i sch_snapshot.json --strict-zoning
+const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, false);
+const components = [];
+const net_flags = [];
+let sheet_count = 0;
+for (const c of rawComps) {
+  const ct = String(c.getState_ComponentType() || '');
+  const des = String(c.getState_Designator() || '');
+  if (ct === 'Sheet' || des.startsWith('Drawing-')) { sheet_count++; continue; }
+  if (ct === 'NetFlag' || ct === 'NetPort') {
+    net_flags.push({ identification: ct, net: c.getState_Net(), x: c.getState_X(), y: c.getState_Y(), rot: c.getState_Rotation() || 0 });
+    continue;
+  }
+  const pins = (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId()))
+    .map(p => ({ num: String(p.getState_PinNumber()), x: p.getState_X(), y: p.getState_Y() }));
+  const xs = pins.length ? pins.map(p => p.x) : [c.getState_X()];
+  const ys = pins.length ? pins.map(p => p.y) : [c.getState_Y()];
+  components.push({ designator: des, x: c.getState_X(), y: c.getState_Y(), bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], pins });
+}
+const wires = (await eda.sch_PrimitiveWire.getAll()).map(w => ({ id: w.getState_PrimitiveId(), net: w.getState_Net() || '', line: w.getState_Line() }));
+const rectangles = (await eda.sch_PrimitiveRectangle.getAll()).map(r => ({
+  x: r.getState_TopLeftX(), y: r.getState_TopLeftY(), width: r.getState_Width(), height: r.getState_Height(), lineType: r.getState_LineType()
+}));
+const texts = (await eda.sch_PrimitiveText.getAll()).map(t => ({ x: t.getState_X(), y: t.getState_Y(), content: t.getState_Content() }));
+const net_labels = (await eda.sch_PrimitiveNetLabel.getAll()).map(l => ({ net: l.getState_Net(), x: l.getState_X(), y: l.getState_Y() }));
+return { wire_format: 'segments', sheet_count, components, net_flags, wires, rectangles, texts, net_labels };
+```
+
+### 配方 K：导出 PCB 焊盘/器件/走线/过孔快照 JSON（供 `pcb_router.py` & `pcb_layout_checker.py` 使用）
+```js
+// 在已打开的 PCB1 上执行，返回 JSON 落盘后直接传给 pcb_router.py / pcb_layout_checker.py
+const components = (await eda.pcb_PrimitiveComponent.getAll()).map(c => ({
+  des: c.getState_Designator(), x: c.getState_X(), y: c.getState_Y(), rot: c.getState_Rotation() || 0, layer: c.getState_Layer()
+}));
+const pads = (await eda.pcb_PrimitivePad.getAll()).map(p => ({
+  des: p.getState_ComponentDesignator?.() || '', num: p.getState_PadNumber(), net: p.getState_Net() || '',
+  x: p.getState_X(), y: p.getState_Y(), layer: p.getState_Layer(), size: p.getState_Pad()
+}));
+const tracks = (await eda.pcb_PrimitiveLine.getAll()).map(t => ({
+  net: t.getState_Net() || '', layer: t.getState_Layer(),
+  x1: t.getState_StartX(), y1: t.getState_StartY(), x2: t.getState_EndX(), y2: t.getState_EndY(), width: t.getState_LineWidth()
+}));
+const vias = (await eda.pcb_PrimitiveVia.getAll()).map(v => ({
+  net: v.getState_Net() || '', x: v.getState_X(), y: v.getState_Y(), hole: v.getState_HoleDiameter(), diameter: v.getState_Diameter()
+}));
+return { components, pads, tracks, vias };
+```

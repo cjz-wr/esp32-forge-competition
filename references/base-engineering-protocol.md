@@ -109,7 +109,7 @@ INIT → ANALYZE → PLAN_READY → PREPARE → IMPLEMENTING → VERIFYING → R
 ---
 
 ## 8. Validation 流水线与提交前自检
-- **软硬件统一验证顺序**：`语法/Schema → 硬件硬校验（R001~R017 / SCH-L01~L08 / PCB-Q01~Q09 / S001~S005）→ 实机原生 ERC=0 / DRC=0 / 网表一致 → 多模态视觉测试自检 → 单元测试 / 固件编译`。
+- **软硬件统一验证顺序**：`语法/Schema → 硬件硬校验（R001~R017 / SCH-L01~L10 / PCB-Q01~Q10 / S001~S005）→ 实机原生 ERC=0 / DRC=0 / 网表一致 → 多模态视觉测试自检 → 单元测试 / 固件编译`。
 - **每次 `git commit` 前自检**：构建/校验全绿、`.workflow/tree.md` 与 `plan/` 已同步、无死代码与调试残留、无敏感信息、不误提无关文件。
 
 ---
@@ -128,4 +128,4 @@ INIT → ANALYZE → PLAN_READY → PREPARE → IMPLEMENTING → VERIFYING → R
 - 启用 `multi_agent` 时 MUST 遵守 3 条防撞锁：
   1. **SSOT 先锁后发车**：仅在 `spec/` 通过 `validate_esp32_rules.py`（0 Error）后并行派发固件、多模块原理图脚本、审图与文档子智能体；
   2. **EDA Single-Writer Lock**：任何时刻仅 Coordinator 独占 `eda_bridge.py invoke` 写锁；多个子智能体可并行编写各自图页/模块脚本文件，但由 Coordinator 串行注入嘉立创 EDA 并统一跑全局 ERC/DRC；
-  3. **文件边界隔离**：每个子智能体拥有互不重叠的写入目录（如 `firmware/` vs `hardware/scripts/sheet_p1.js` vs `docs/`），禁止两智能体并发修改同一文件。
+  3. **文件边界隔离**：每个子智能体拥有互不重叠的写入目录（如 `firmware/` vs `<workspace>/tmp/sheet_p1.js` vs `docs/`），禁止两智能体并发修改同一文件。
