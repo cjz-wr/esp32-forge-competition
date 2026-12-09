@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ESP32-Forge Architecture Spec",
+  "type": "object",
+  "required": ["project_name", "mcu", "power", "blocks"],
+  "properties": {
+    "project_name": {"type": "string", "minLength": 1},
+    "assembly_mode": {"type": "string", "enum": ["module_only", "discrete_hand", "discrete_smt", "hybrid", "auto"]},
+    "wifi_enabled": {"type": "boolean"},
+    "mcu": {
+      "type": "object",
+      "required": ["family", "model", "integration_type"],
+      "properties": {
+        "family": {"type": "string", "enum": ["ESP32-C3", "ESP32-S3", "ESP32-C6", "ESP32"]},
+        "model": {"type": "string"},
+        "integration_type": {"type": "string", "enum": ["module_header", "module_solder", "discrete_hand", "discrete_smt"]},
+        "lcsc_part": {"type": "string"},
+        "has_octal_psram": {"type": "boolean"},
+        "beginner_friendly": {"type": "boolean"},
+        "auto_download": {
+          "type": "object",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "method": {"type": "string", "enum": ["native_usb_jtag", "ch340c_dtr_rts", "dual_usb_and_uart", "manual_buttons_only"]},
+            "boot_pin": {"type": "string"},
+            "en_rc_delay_verified": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "power": {
+      "type": "object",
+      "required": ["input_type", "input_voltage_v", "rail_3v3_ldo_ma"],
+      "properties": {
+        "input_type": {"type": "string", "enum": ["usb_typec_5v", "lipo_3v7", "dc_barrel", "ac_mains_220v"]},
+        "input_voltage_v": {"type": "number"},
+        "typec_cc_pulldown_5k1": {"type": "boolean"},
+        "rail_3v3_ldo_ma": {"type": "number"},
+        "onboard_ldo_count": {"type": "integer", "minimum": 0},
+        "ldo_part": {"type": "string"}
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "integration_type", "voltage_v", "max_current_ma"],
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "integration_type": {"type": "string", "enum": ["module_header", "module_solder", "discrete_hand", "discrete_smt"]},
+          "module_key": {"type": "string"},
+          "voltage_v": {"type": "number"},
+          "max_current_ma": {"type": "number"},
+          "has_onboard_ldo_output_3v3": {"type": "boolean"},
+          "has_i2c_pullup": {"type": "boolean"},
+          "pin_order_verified": {"type": "boolean"},
+          "source_platforms": {"type": "array", "items": {"type": "string"}},
+          "product_url": {"type": "string"},
+          "datasheet_verified": {"type": "boolean"},
+          "mechanical_clearance_mm": {
+            "type": "object",
+            "properties": {
+              "width": {"type": "number"},
+              "height": {"type": "number"},
+              "clearance_z": {"type": "number"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

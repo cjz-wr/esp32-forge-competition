@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "error_count": 0,
+  "warning_count": 0,
+  "sections": {
+    "board_window": {
+      "width_mm": 84.0,
+      "height_mm": 60.0,
+      "layers": 2,
+      "free_prototype_eligible": true,
+      "within_100x100mm": true
+    }
+  },
+  "errors": [],
+  "warnings": []
+}

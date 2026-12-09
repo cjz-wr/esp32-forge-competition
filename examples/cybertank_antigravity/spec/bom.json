@@ -1,0 +1,21 @@
+{
+  "currency": "CNY",
+  "items": [
+    {"ref": "U1", "name": "ESP32-S3-WROOM-1-N16R8", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C2913202", "smt_library": "extended", "unit_price": 18.5, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "U2", "name": "AMS1117-3.3 (1A LDO)", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C6186", "smt_library": "basic", "unit_price": 0.35, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "U3", "name": "CH340C (SOP-16 免晶振 USB转串口芯片)", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C84681", "smt_library": "basic", "unit_price": 1.85, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "Q1,Q2", "name": "SS8050 (SOT-23 NPN 自动烧录三极管)", "qty": 2, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C2931717", "smt_library": "extended", "unit_price": 0.08, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "USB1", "name": "TYPE-C-31-M-12 (16P Type-C)", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C165948", "smt_library": "extended", "unit_price": 0.85, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "R1,R2", "name": "5.1kΩ 0603 ±1% (Type-C CC下拉)", "qty": 2, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C23186", "smt_library": "basic", "unit_price": 0.01, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "R3,R4,R6,R7", "name": "10kΩ 0603 ±1% (EN/BLK上拉及自动烧录基极限流)", "qty": 4, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C25804", "smt_library": "basic", "unit_price": 0.01, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "R5", "name": "1kΩ 0603 ±1% (LED限流)", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C21190", "smt_library": "basic", "unit_price": 0.01, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "C1,C2,C3,C6", "name": "100nF 0603 (MCU/CH340C去耦与EN延时)", "qty": 4, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C14663", "smt_library": "basic", "unit_price": 0.02, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "C4,C5", "name": "10uF 0805 (5V/3.3V滤波)", "qty": 2, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C15850", "smt_library": "basic", "unit_price": 0.05, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "SW1,SW2", "name": "TS-1187A-B-A-B (RESET/BOOT微动开关)", "qty": 2, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C318884", "smt_library": "basic", "unit_price": 0.12, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "LED1", "name": "0603 绿色贴片 LED", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C2290", "smt_library": "basic", "unit_price": 0.04, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "J1", "name": "2.54mm 1x8P 直插排母（插接 1.54寸 ST7789 屏）", "qty": 1, "integration_type": "module_header", "source_platform": "lcsc", "lcsc_part": "C49256", "smt_library": "none", "unit_price": 0.25, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "J2", "name": "2.54mm 1x3P 排母（预留 MH-Sensor 光敏模块）", "qty": 1, "integration_type": "module_header", "source_platform": "lcsc", "lcsc_part": "C9900016709", "smt_library": "none", "unit_price": 0.15, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "MOD1", "name": "1.54寸 IPS ST7789 240x240 8针 SPI 屏幕模块", "qty": 1, "integration_type": "module_header", "source_platform": "taobao", "smt_library": "none", "product_url": "https://s.taobao.com/search?q=1.54%E5%AF%B8+IPS+ST7789+8%E9%92%88+SPI", "unit_price": 14.5, "stock_status": "in_stock", "datasheet_verified": true},
+    {"ref": "OPT1", "name": "30x30x30mm 全息分光棱镜（光学配件，不焊板）", "qty": 1, "integration_type": "module_header", "source_platform": "pinduoduo", "smt_library": "none", "product_url": "https://mobile.yangkeduo.com/search_result.html?search_key=30mm+%E5%88%86%E5%85%89%E6%A3%B1%E9%95%9C", "unit_price": 12.0, "stock_status": "in_stock", "datasheet_verified": true}
+  ]
+}

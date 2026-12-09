@@ -1,0 +1,13 @@
+{
+  "width_mm": 84,
+  "height_mm": 60,
+  "layers": 2,
+  "thickness_mm": 1.6,
+  "solder_mask_color": "black",
+  "color_silkscreen": false,
+  "free_prototype_eligible": true,
+  "antenna_keepout_verified": true,
+  "module_envelopes_verified": true,
+  "locked_outline": false,
+  "locked_connectors": ["USB1", "J1", "J2"]
+}

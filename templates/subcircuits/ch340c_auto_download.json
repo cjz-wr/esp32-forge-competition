@@ -1,0 +1,36 @@
+{
+  "subcircuit_id": "ch340c_auto_download",
+  "title": "CH340C USB-to-UART + Dual SS8050 NPN One-Click Auto-Download Circuit",
+  "verified_standards": ["R016 Auto-Download", "JLCPCB SMT Basic Parts", "No external crystal required"],
+  "components": [
+    {"ref": "U3", "lcsc_part": "C84681", "name": "CH340C", "package": "SOP-16", "smt_basic": true},
+    {"ref": "C6", "lcsc_part": "C14663", "value": "100nF", "package": "0603", "role": "VCC_DECOUPLE", "smt_basic": true},
+    {"ref": "C7", "lcsc_part": "C14663", "value": "100nF", "package": "0603", "role": "V3_CAP", "smt_basic": true},
+    {"ref": "Q1", "lcsc_part": "C2149", "name": "SS8050-J3Y", "package": "SOT-23", "role": "EN_DRV", "smt_basic": true},
+    {"ref": "Q2", "lcsc_part": "C2149", "name": "SS8050-J3Y", "package": "SOT-23", "role": "BOOT_DRV", "smt_basic": true},
+    {"ref": "R6", "lcsc_part": "C25804", "value": "10k", "package": "0603", "role": "Q1_BASE", "smt_basic": true},
+    {"ref": "R7", "lcsc_part": "C25804", "value": "10k", "package": "0603", "role": "Q2_BASE", "smt_basic": true}
+  ],
+  "boot_pin_by_family": {
+    "ESP32": "GPIO0",
+    "ESP32-S3": "GPIO0",
+    "ESP32-C3": "GPIO9",
+    "ESP32-C6": "GPIO9"
+  },
+  "truth_table": {
+    "DTR=1,RTS=1": "EN=1, BOOT=1 (Normal Run)",
+    "DTR=0,RTS=1": "EN=0, BOOT=1 (Hard Reset)",
+    "DTR=1,RTS=0": "EN=1, BOOT=0 (Enter Download Mode)",
+    "DTR=0,RTS=0": "EN=1, BOOT=1 (Normal Run)"
+  },
+  "nets": {
+    "UART0_TXD": ["U3.RXD", "MCU.TXD0"],
+    "UART0_RXD": ["U3.TXD", "MCU.RXD0"],
+    "UART_DTR": ["U3.DTR#", "Q1.E", "R7.1"],
+    "UART_RTS": ["U3.RTS#", "Q2.E", "R6.1"],
+    "Q1_BASE": ["R6.2", "Q1.B"],
+    "Q2_BASE": ["R7.2", "Q2.B"],
+    "CHIP_EN": ["Q1.C", "MCU.EN"],
+    "MCU_BOOT": ["Q2.C", "MCU.BOOT_PIN"]
+  }
+}

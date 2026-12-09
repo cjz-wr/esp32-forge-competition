@@ -1,0 +1,192 @@
+{
+  "version": "1.1.0",
+  "note": "内置常见标准成品模块基线封装、物理体型包络与防呆参数；未知/冷门模块 MUST 走四平台检索或附商品链接转 WAIT_USER 索要长宽/排针偏置/高度资料，严禁只按排针尺寸盲摆。",
+  "modules": {
+    "OLED_096_I2C_4P": {
+      "display_name": "0.96寸 OLED I2C 4针模块 (SSD1306)",
+      "footprint": "PinHeader_1x04_P2.54mm_Vertical",
+      "pitch_mm": 2.54,
+      "voltage_v": [3.3, 5.0],
+      "typical_current_ma": 25,
+      "has_onboard_ldo": true,
+      "outputs_3v3_rail": false,
+      "has_i2c_pullup": true,
+      "pin_order_warning": "市面存在 GND-VCC-SCL-SDA 与 VCC-GND-SCL-SDA 两种相反线序，必须在丝印清晰标注并与卖家核对",
+      "pin_order_variants": [
+        ["GND", "VCC", "SCL", "SDA"],
+        ["VCC", "GND", "SCL", "SDA"]
+      ],
+      "default_i2c_addr": "0x3C",
+      "mechanical_mm": {
+        "width": 27.3,
+        "height": 27.8,
+        "clearance_z": 4.2,
+        "mount_style": "female_header",
+        "header_height_mm": 8.5,
+        "pin_offset_from_edge_mm": 2.0,
+        "body_extends_side": "bottom",
+        "allow_low_profile_smd_under": true
+      }
+    },
+    "TFT_154_SPI_8P": {
+      "display_name": "1.54寸 IPS SPI 彩屏 8针带CS模块 (ST7789 240x240, 赛博鱼缸适配30mm分光棱镜)",
+      "footprint": "PinHeader_1x08_P2.54mm_Vertical",
+      "pitch_mm": 2.54,
+      "voltage_v": [3.3, 3.3],
+      "typical_current_ma": 75,
+      "has_onboard_ldo": false,
+      "outputs_3v3_rail": false,
+      "has_i2c_pullup": false,
+      "pin_order_warning": "必须接 3.3V（切勿接 5V 烧屏）；实拍背面丝印线序为 GND-VCC-SCL-SDA-RES-DC-CS-BLK，SPI MODE3 80MHz",
+      "pin_order_variants": [
+        ["GND", "VCC", "SCL", "SDA", "RES", "DC", "CS", "BLK"]
+      ],
+      "mechanical_mm": {
+        "width": 32.0,
+        "height": 44.0,
+        "clearance_z": 4.8,
+        "mount_style": "female_header",
+        "header_height_mm": 8.5,
+        "pin_offset_from_edge_mm": 2.5,
+        "body_extends_side": "top",
+        "allow_low_profile_smd_under": true
+      }
+    },
+    "MH_SENSOR_3P": {
+      "display_name": "MH-Sensor-Series 光敏/红外传感器 3针模块",
+      "footprint": "PinHeader_1x03_P2.54mm_Vertical",
+      "pitch_mm": 2.54,
+      "voltage_v": [3.3, 5.0],
+      "typical_current_ma": 15,
+      "has_onboard_ldo": false,
+      "outputs_3v3_rail": false,
+      "has_i2c_pullup": false,
+      "pin_order_warning": "常见 VCC-GND-DO(或AO)，接 ESP32-S3 模拟读取时必须用 ADC1（避开 ADC2）",
+      "pin_order_variants": [["VCC", "GND", "DO"], ["VCC", "GND", "AO"]],
+      "mechanical_mm": {
+        "width": 14.0,
+        "height": 32.0,
+        "clearance_z": 6.0,
+        "mount_style": "female_header",
+        "header_height_mm": 8.5,
+        "pin_offset_from_edge_mm": 2.0,
+        "body_extends_side": "right",
+        "allow_low_profile_smd_under": true
+      }
+    },
+    "TFT_130_SPI_7P": {
+      "display_name": "1.3寸 IPS SPI 彩屏 7针模块 (ST7789)",
+      "footprint": "PinHeader_1x07_P2.54mm_Vertical",
+      "pitch_mm": 2.54,
+      "voltage_v": [3.3, 3.3],
+      "typical_current_ma": 60,
+      "has_onboard_ldo": false,
+      "outputs_3v3_rail": false,
+      "has_i2c_pullup": false,
+      "pin_order_warning": "确认是否带 CS 脚（7针常见 GND-VCC-SCL-SDA-RES-DC-BLK，8针多 CS），仅接 3.3V",
+      "pin_order_variants": [
+        ["GND", "VCC", "SCL", "SDA", "RES", "DC", "BLK"],
+        ["GND", "VCC", "SCL", "SDA", "RES", "DC", "CS", "BLK"]
+      ],
+      "mechanical_mm": {
+        "width": 27.8,
+        "height": 39.2,
+        "clearance_z": 4.5,
+        "mount_style": "female_header",
+        "header_height_mm": 8.5,
+        "pin_offset_from_edge_mm": 2.2,
+        "body_extends_side": "bottom",
+        "allow_low_profile_smd_under": true
+      }
+    },
+    "AHT20_MODULE_4P": {
+      "display_name": "AHT20 温湿度 I2C 4针模块",
+      "footprint": "PinHeader_1x04_P2.54mm_Vertical",
+      "pitch_mm": 2.54,
+      "voltage_v": [2.2, 5.5],
+      "typical_current_ma": 1,
+      "has_onboard_ldo": true,
+      "outputs_3v3_rail": false,
+      "has_i2c_pullup": true,
+      "pin_order_warning": "常见 VIN-GND-SCL-SDA，注意远离 ESP32 发热区放置",
+      "pin_order_variants": [["VIN", "GND", "SCL", "SDA"]],
+      "default_i2c_addr": "0x38",
+      "mechanical_mm": {
+        "width": 16.0,
+        "height": 11.0,
+        "clearance_z": 3.5,
+        "mount_style": "female_header",
+        "header_height_mm": 8.5,
+        "pin_offset_from_edge_mm": 1.8,
+        "body_extends_side": "top",
+        "allow_low_profile_smd_under": true
+      }
+    },
+    "ESP32_C3_SUPERMINI": {
+      "display_name": "ESP32-C3 SuperMini 成品核心板（双排 2x8P 2.54mm）",
+      "footprint": "Socket_ESP32_C3_SuperMini_2x8_P2.54mm",
+      "pitch_mm": 2.54,
+      "voltage_v": [5.0, 5.0],
+      "typical_current_ma": 350,
+      "has_onboard_ldo": true,
+      "outputs_3v3_rail": true,
+      "has_i2c_pullup": false,
+      "pin_order_warning": "板载 3.3V LDO，底板严禁再并联第二路 3.3V LDO 输出到同一 3V3 轨",
+      "pin_order_variants": [["5V", "GND", "3V3", "GPIO4", "GPIO3", "GPIO2", "GPIO1", "GPIO0"]],
+      "mechanical_mm": {
+        "width": 18.0,
+        "height": 22.5,
+        "clearance_z": 6.5,
+        "mount_style": "female_header",
+        "header_height_mm": 8.5,
+        "pin_offset_from_edge_mm": 1.27,
+        "body_extends_side": "centered",
+        "allow_low_profile_smd_under": true
+      }
+    },
+    "TP4056_TYPEC_MODULE": {
+      "display_name": "TP4056 锂电池 Type-C 充放电保护小板",
+      "footprint": "Module_TP4056_Protected_SolderPads",
+      "pitch_mm": 2.54,
+      "voltage_v": [5.0, 5.0],
+      "typical_current_ma": 1000,
+      "has_onboard_ldo": false,
+      "outputs_3v3_rail": false,
+      "has_i2c_pullup": false,
+      "pin_order_warning": "区分 B+/B-（接锂电）与 OUT+/OUT-（接负载），严禁反接锂电",
+      "pin_order_variants": [["IN+", "IN-", "B+", "B-", "OUT+", "OUT-"]],
+      "mechanical_mm": {
+        "width": 17.3,
+        "height": 28.0,
+        "clearance_z": 5.0,
+        "mount_style": "solder_flush",
+        "header_height_mm": 0.0,
+        "pin_offset_from_edge_mm": 1.5,
+        "body_extends_side": "centered",
+        "allow_low_profile_smd_under": false
+      }
+    },
+    "ACTIVE_BUZZER_MODULE_3P": {
+      "display_name": "有源蜂鸣器 3针模块（3.3V 低电平/高电平触发）",
+      "footprint": "PinHeader_1x03_P2.54mm_Vertical",
+      "pitch_mm": 2.54,
+      "voltage_v": [3.3, 5.0],
+      "typical_current_ma": 30,
+      "has_onboard_ldo": false,
+      "outputs_3v3_rail": false,
+      "has_i2c_pullup": false,
+      "pin_order_warning": "确认模块是高电平触发还是低电平触发，同步写入 firmware 配置",
+      "pin_order_variants": [["VCC", "I/O", "GND"], ["VCC", "GND", "I/O"]],
+      "mechanical_mm": {
+        "width": 13.5,
+        "height": 32.0,
+        "clearance_z": 10.5,
+        "mount_style": "female_header",
+        "header_height_mm": 8.5,
+        "pin_offset_from_edge_mm": 2.0,
+        "body_extends_side": "top",
+        "allow_low_profile_smd_under": true
+      }
+    }
+  }
+}

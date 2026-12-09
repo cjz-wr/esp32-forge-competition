@@ -1,0 +1,77 @@
+{
+  "project_name": "CyberTank-ESP32S3-Antigravity",
+  "assembly_mode": "hybrid",
+  "wifi_enabled": true,
+  "mcu": {
+    "family": "ESP32-S3",
+    "model": "ESP32-S3-WROOM-1-N16R8",
+    "integration_type": "discrete_smt",
+    "lcsc_part": "C2913202",
+    "has_octal_psram": true,
+    "beginner_friendly": true,
+    "auto_download": {
+      "enabled": true,
+      "method": "usb_uart_bridge_dtr_rts",
+      "bridge_ic": "CH340C",
+      "dtr_rts_transistors": true,
+      "boot_pin": "GPIO0",
+      "en_rc_delay_verified": true
+    }
+  },
+  "power": {
+    "input_type": "usb_typec_5v",
+    "input_voltage_v": 5.0,
+    "typec_cc_pulldown_5k1": true,
+    "rail_3v3_ldo_ma": 1000,
+    "onboard_ldo_count": 1,
+    "ldo_part": "AMS1117-3.3 (C6186)"
+  },
+  "blocks": [
+    {
+      "id": "tft_154",
+      "name": "1.54寸 IPS SPI 彩屏 8针模块 (ST7789 240x240)",
+      "integration_type": "module_header",
+      "module_key": "TFT_154_SPI_8P",
+      "voltage_v": 3.3,
+      "max_current_ma": 75,
+      "has_onboard_ldo_output_3v3": false,
+      "has_i2c_pullup": false,
+      "pin_order_verified": true,
+      "datasheet_verified": true,
+      "source_platforms": ["taobao", "pinduoduo", "jd", "lcsc"],
+      "product_url": "https://s.taobao.com/search?q=1.54%E5%AF%B8+IPS+ST7789+8%E9%92%88+SPI",
+      "mechanical_clearance_mm": {"width": 32.0, "height": 44.0, "clearance_z": 4.8, "mount_style": "female_header", "header_height_mm": 8.5, "pin_offset_from_edge_mm": 2.5, "body_extends_side": "top"}
+    },
+    {
+      "id": "mh_sensor",
+      "name": "MH-Sensor-Series 光敏/红外模块 (3P 扩展排母)",
+      "integration_type": "module_header",
+      "module_key": "MH_SENSOR_3P",
+      "voltage_v": 3.3,
+      "max_current_ma": 15,
+      "has_onboard_ldo_output_3v3": false,
+      "has_i2c_pullup": false,
+      "pin_order_verified": true,
+      "datasheet_verified": true,
+      "source_platforms": ["taobao", "pinduoduo", "jd", "lcsc"],
+      "product_url": "https://s.taobao.com/search?q=MH-Sensor-Series+%E5%85%89%E6%95%8F%E6%A8%A1%E5%9D%97",
+      "mechanical_clearance_mm": {"width": 14.0, "height": 32.0, "clearance_z": 6.0, "mount_style": "female_header", "header_height_mm": 8.5, "pin_offset_from_edge_mm": 2.0, "body_extends_side": "top"}
+    },
+    {
+      "id": "ch340c_autodl",
+      "name": "CH340C + 双NPN(SS8050) DTR/RTS 一键自动烧录电路",
+      "integration_type": "discrete_smt",
+      "voltage_v": 3.3,
+      "max_current_ma": 15,
+      "datasheet_verified": true
+    },
+    {
+      "id": "status_led",
+      "name": "板上绿色状态指示灯 (0603)",
+      "integration_type": "discrete_smt",
+      "voltage_v": 3.3,
+      "max_current_ma": 5,
+      "datasheet_verified": true
+    }
+  ]
+}

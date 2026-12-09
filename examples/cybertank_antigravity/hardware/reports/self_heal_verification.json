@@ -1,0 +1,20 @@
+﻿{
+  "all_passed": true,
+  "results": [
+    {
+      "case": "case_03",
+      "passed": true,
+      "subtest_a_hazard_strapping_blocked": true,
+      "subtest_a_codes": [
+        "R002",
+        "R004",
+        "R005",
+        "R009"
+      ],
+      "subtest_b_zero_hallucination_wait_user": true,
+      "subtest_c_out_of_stock_detected": true,
+      "subtest_c_auto_substitute_healed": true,
+      "subtest_d_pcb_and_silk_self_healed": true
+    }
+  ]
+}

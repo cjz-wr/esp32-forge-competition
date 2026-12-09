@@ -1,0 +1,80 @@
+{
+  "case_id": "case_01_greenfield",
+  "wish": "做一块基于ESP32的桌面迷你温湿度小站，Type-C供电，带0.96寸OLED屏和状态灯，主控和供电用板上元件、屏幕用排母插现成模块，能走嘉立创免费打样",
+  "architecture": {
+    "project_name": "esp32-weather-mini",
+    "assembly_mode": "hybrid",
+    "wifi_enabled": true,
+    "mcu": {
+      "family": "ESP32-C3",
+      "model": "ESP32-C3-MINI-1-N4",
+      "integration_type": "discrete_smt",
+      "lcsc_part": "C2838502",
+      "has_octal_psram": false
+    },
+    "power": {
+      "input_type": "usb_typec_5v",
+      "input_voltage_v": 5.0,
+      "typec_cc_pulldown_5k1": true,
+      "rail_3v3_ldo_ma": 600,
+      "onboard_ldo_count": 1,
+      "ldo_part": "ME6217C33M5G"
+    },
+    "blocks": [
+      {
+        "id": "oled",
+        "name": "0.96寸 OLED I2C 4针模块",
+        "integration_type": "module_header",
+        "module_key": "OLED_096_I2C_4P",
+        "voltage_v": 3.3,
+        "max_current_ma": 25,
+        "has_i2c_pullup": true,
+        "pin_order_verified": true,
+        "datasheet_verified": true,
+        "source_platforms": ["taobao", "pinduoduo", "jd", "lcsc"],
+        "product_url": "https://so.szlcsc.com/global.html?k=0.96%20OLED%20I2C"
+      },
+      {
+        "id": "aht20",
+        "name": "AHT20 温湿度传感器",
+        "integration_type": "discrete_smt",
+        "voltage_v": 3.3,
+        "max_current_ma": 1,
+        "datasheet_verified": true
+      }
+    ]
+  },
+  "pinmap": {
+    "mcu_family": "ESP32-C3",
+    "mcu_model": "ESP32-C3-MINI-1-N4",
+    "i2c_board_pullups_enabled": false,
+    "signals": [
+      {"name": "I2C_SDA", "gpio": "GPIO6", "block_id": "oled", "direction": "bus", "bus_type": "i2c", "i2c_addr": "0x3C"},
+      {"name": "I2C_SCL", "gpio": "GPIO7", "block_id": "oled", "direction": "bus", "bus_type": "i2c"},
+      {"name": "I2C_SDA", "gpio": "GPIO6", "block_id": "aht20", "direction": "bus", "bus_type": "i2c", "i2c_addr": "0x38", "locked": true},
+      {"name": "I2C_SCL", "gpio": "GPIO7", "block_id": "aht20", "direction": "bus", "bus_type": "i2c", "locked": true},
+      {"name": "STATUS_LED", "gpio": "GPIO3", "block_id": "led", "direction": "output", "bus_type": "gpio", "locked": true}
+    ]
+  },
+  "bom": {
+    "currency": "CNY",
+    "items": [
+      {"ref": "U1", "name": "ESP32-C3-MINI-1-N4", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C2838502", "smt_library": "extended", "unit_price": 9.8, "stock_status": "in_stock", "datasheet_verified": true},
+      {"ref": "U2", "name": "ME6217C33M5G", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C2900496", "smt_library": "basic", "unit_price": 0.45, "stock_status": "in_stock", "datasheet_verified": true},
+      {"ref": "U3", "name": "AHT20", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C2827654", "smt_library": "extended", "unit_price": 3.2, "stock_status": "in_stock", "datasheet_verified": true},
+      {"ref": "J2", "name": "0.96寸 OLED I2C 4P 排母模块", "qty": 1, "integration_type": "module_header", "source_platform": "taobao", "smt_library": "none", "unit_price": 8.5, "stock_status": "in_stock", "datasheet_verified": true}
+    ]
+  },
+  "board_config": {
+    "width_mm": 60,
+    "height_mm": 45,
+    "layers": 2,
+    "thickness_mm": 1.6,
+    "solder_mask_color": "green",
+    "color_silkscreen": false,
+    "free_prototype_eligible": true,
+    "antenna_keepout_verified": true,
+    "locked_outline": true,
+    "locked_connectors": ["USB_TYPEC"]
+  }
+}

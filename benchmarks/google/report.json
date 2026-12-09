@@ -1,0 +1,15 @@
+{
+  "vendor": "Google",
+  "vendor_slug": "google",
+  "model": "Antigravity (Gemini)",
+  "commit": "518e4fd",
+  "command": "python -m unittest discover -s tests -p 'test_*.py' -v && python tests/run_cases.py --case all",
+  "cases": {
+    "case_01": "pass",
+    "case_02": "pass",
+    "case_03": "pass"
+  },
+  "overall": "PASS",
+  "notes": "实机 JLCEDA Pro V4.1.126 CLI 端到端跑通 CyberTank-ESP32S3 (84x60mm, ERC=0, DRC=0, 飞线=0, 92/92网表一致) + 43/43单测 + 3/3黄金用例 + PlatformIO ESP32-S3 真实固件编译 SUCCESS",
+  "recorded_at": "2026-12-09T00:10:15.603103+00:00"
+}

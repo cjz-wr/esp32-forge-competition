@@ -1,0 +1,38 @@
+{
+  "case_id": "case_03_exception_self_heal",
+  "subtest_a_hazard_and_strapping": {
+    "architecture": {
+      "project_name": "hazard-test",
+      "assembly_mode": "hybrid",
+      "wifi_enabled": true,
+      "mcu": {"family": "ESP32-S3", "model": "ESP32-S3-WROOM-1-N16R8", "integration_type": "discrete_smt", "has_octal_psram": true},
+      "power": {"input_type": "ac_mains_220v", "input_voltage_v": 220, "typec_cc_pulldown_5k1": false, "rail_3v3_ldo_ma": 300, "onboard_ldo_count": 1},
+      "blocks": [
+        {"id": "relay220", "name": "220V 市电直连继电器", "integration_type": "discrete_hand", "voltage_v": 220, "max_current_ma": 80, "datasheet_verified": true}
+      ]
+    },
+    "pinmap": {
+      "mcu_family": "ESP32-S3",
+      "mcu_model": "ESP32-S3-WROOM-1-N16R8",
+      "signals": [
+        {"name": "RELAY_CTRL", "gpio": "GPIO45", "block_id": "relay220", "direction": "output", "bus_type": "gpio"},
+        {"name": "PSRAM_CONFLICT", "gpio": "GPIO36", "block_id": "extra", "direction": "output", "bus_type": "gpio"}
+      ]
+    }
+  },
+  "subtest_b_missing_module_datasheet": {
+    "name": "某电商定制毫米波雷达感应模块 LD2410X",
+    "source_platform": "pinduoduo",
+    "product_url": "https://mobile.yangkeduo.com/search_result.html?search_key=LD2410X",
+    "searched_platforms": ["taobao", "pinduoduo", "jd", "lcsc"],
+    "specs": {
+      "voltage_v": 5.0
+    }
+  },
+  "subtest_c_out_of_stock_bom": {
+    "currency": "CNY",
+    "items": [
+      {"ref": "U2", "name": "OLD_LDO_EOL", "qty": 1, "integration_type": "discrete_smt", "source_platform": "lcsc", "lcsc_part": "C000000", "unit_price": 0.5, "stock_status": "out_of_stock", "datasheet_verified": true}
+    ]
+  }
+}

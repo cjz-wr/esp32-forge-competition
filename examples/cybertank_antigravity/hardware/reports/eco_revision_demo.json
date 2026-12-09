@@ -1,0 +1,22 @@
+﻿{
+  "all_passed": true,
+  "results": [
+    {
+      "case": "case_02",
+      "passed": true,
+      "revised_rules_passed": true,
+      "risk_level": "L3",
+      "locked_constraints_preserved": true,
+      "session_resume_ready": true,
+      "blocks_added": [
+        "buzzer",
+        "charger",
+        "tft_spi"
+      ],
+      "blocks_removed": [
+        "oled"
+      ],
+      "firmware_synced": true
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "subcircuit_id": "esp32_s3_minimal_system",
+  "title": "ESP32-S3-WROOM-1-N16R8 Minimal System (EN RC + BOOT0 + Decoupling + RF Keepout)",
+  "verified_standards": ["Espressif ESP32-S3 Hardware Design Guidelines", "RF Antenna Keepout", "R001-R017"],
+  "components": [
+    {"ref": "U1", "lcsc_part": "C2913202", "name": "ESP32-S3-WROOM-1-N16R8", "package": "SMD-41P"},
+    {"ref": "R3", "lcsc_part": "C25804", "value": "10k", "package": "0603", "role": "EN_PULLUP", "smt_basic": true},
+    {"ref": "C1", "lcsc_part": "C14663", "value": "100nF", "package": "0603", "role": "EN_DELAY", "smt_basic": true},
+    {"ref": "C2", "lcsc_part": "C14663", "value": "100nF", "package": "0603", "role": "VDD_DECOUPLE", "smt_basic": true},
+    {"ref": "SW1", "lcsc_part": "C318884", "name": "RESET", "role": "EN_BTN", "smt_basic": true},
+    {"ref": "SW2", "lcsc_part": "C318884", "name": "BOOT", "role": "BOOT0_BTN", "smt_basic": true}
+  ],
+  "forbidden_gpios": ["GPIO26", "GPIO27", "GPIO28", "GPIO29", "GPIO30", "GPIO31", "GPIO32", "GPIO33", "GPIO34", "GPIO35", "GPIO36", "GPIO37"],
+  "strapping_gpios": ["GPIO0", "GPIO3", "GPIO45", "GPIO46"],
+  "rf_keepout_rule": "Keep PCB antenna area 100% free of copper/tracks/vias/parts on all layers; stitch GND vias along keepout boundary."
+}

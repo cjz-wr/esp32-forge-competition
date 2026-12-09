@@ -1,0 +1,18 @@
+{
+  "project": "CyberTank-ESP32S3-Antigravity",
+  "schematic": "Schematic1",
+  "page": "P1",
+  "sheet_size": "A3 (Drawing-Symbol_A3, 1655x1170)",
+  "auto_download": "CH340C (C84681) + Dual NPN SS8050 (Q1->EN, Q2->IO0)",
+  "component_count": 24,
+  "drcBool": true,
+  "drcErrorCount": 0,
+  "drcDetails": [],
+  "overlaps": {
+    "pageUuid": "218ce2d5827c0f83",
+    "checkedCount": 24,
+    "overlaps": [],
+    "uncheckedComponents": []
+  },
+  "netlist_consistency_vs_pcb": "92/92 pins 100% matched, 0 mismatches"
+}

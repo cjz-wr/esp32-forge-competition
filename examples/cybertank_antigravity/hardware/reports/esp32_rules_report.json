@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "error_count": 0,
+  "warning_count": 0,
+  "power_budget_summary": {
+    "mcu_family": "ESP32-S3",
+    "mcu_peak_ma": 350.0,
+    "peripherals_3v3_ma": 110.0,
+    "required_3v3_ma": 600.0,
+    "configured_ldo_ma": 1000.0
+  },
+  "errors": [],
+  "warnings": []
+}

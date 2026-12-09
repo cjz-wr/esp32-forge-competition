@@ -1,0 +1,27 @@
+name: ESP32-Forge CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bytecode compile check
+        run: python -m compileall -q scripts tests
+      - name: Run full unit test suite
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Run 3 golden competition cases
+        run: python tests/run_cases.py --case all
+      - name: Verify JLCPCB DFM aggregator & LCSC lookup CLI
+        run: |
+          python scripts/lcsc_lookup.py --part C2913202
+          python scripts/check_jlcpcb_dfm.py --board-config examples/cybertank_antigravity/spec/board_config.json

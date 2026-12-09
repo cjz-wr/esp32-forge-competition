@@ -1,0 +1,20 @@
+{
+  "passed": true,
+  "summary": {
+    "component_count": 24,
+    "wire_segment_count": 132,
+    "zone_box_count": 6,
+    "title_text_count": 11,
+    "power_flag_count": 12,
+    "ground_flag_count": 18,
+    "net_label_count": 42,
+    "four_way_cross_count": 0,
+    "error_count": 0,
+    "warning_count": 0
+  },
+  "errors": [],
+  "warnings": [],
+  "project": "CyberTank-ESP32S3-Antigravity",
+  "sheet_size": "A3 (Drawing-Symbol_A3, 1655x1170)",
+  "annotation_language": "zh-CN"
+}

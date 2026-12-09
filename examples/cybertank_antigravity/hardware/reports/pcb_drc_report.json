@@ -1,0 +1,17 @@
+{
+  "project": "CyberTank-ESP32S3-Antigravity",
+  "pcb": "PCB1",
+  "board_size_mm": "84x60mm",
+  "component_count": 24,
+  "mounting_holes": 4,
+  "module_envelopes": "MOD1 (32x44mm) & MOD2 (14x32mm) courtyard-verified, 0 collisions",
+  "routing_style": "45-degree chamfered octilinear (0 right-angle bends), 16mil power rails, RF boundary GND stitch vias",
+  "auto_download": "CH340C + Dual NPN SS8050 DTR/RTS",
+  "annotation_language": "zh-CN",
+  "trackCount": 495,
+  "viaCount": 81,
+  "pourCount": 2,
+  "drcPassed": true,
+  "drcCategoryCount": 0,
+  "drcDetails": []
+}

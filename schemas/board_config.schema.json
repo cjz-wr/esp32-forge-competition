@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ESP32-Forge Board Config Spec",
+  "type": "object",
+  "required": ["width_mm", "height_mm", "layers", "solder_mask_color", "antenna_keepout_verified"],
+  "properties": {
+    "width_mm": {"type": "number", "minimum": 10},
+    "height_mm": {"type": "number", "minimum": 10},
+    "layers": {"type": "integer", "enum": [2, 4]},
+    "thickness_mm": {"type": "number"},
+    "solder_mask_color": {"type": "string", "enum": ["green", "white", "black", "blue", "red", "yellow"]},
+    "color_silkscreen": {"type": "boolean"},
+    "custom_silkscreen_image": {"type": "string"},
+    "free_prototype_eligible": {"type": "boolean"},
+    "antenna_keepout_verified": {"type": "boolean"},
+    "locked_outline": {"type": "boolean"},
+    "locked_connectors": {"type": "array", "items": {"type": "string"}}
+  }
+}

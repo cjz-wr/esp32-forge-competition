@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ESP32-Forge PinMap Single Source of Truth",
+  "type": "object",
+  "required": ["mcu_family", "mcu_model", "signals"],
+  "properties": {
+    "mcu_family": {"type": "string", "enum": ["ESP32-C3", "ESP32-S3", "ESP32-C6", "ESP32"]},
+    "mcu_model": {"type": "string"},
+    "locked_pins": {"type": "array", "items": {"type": "string"}},
+    "i2c_board_pullups_enabled": {"type": "boolean"},
+    "signals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "gpio", "block_id", "direction", "bus_type"],
+        "properties": {
+          "name": {"type": "string"},
+          "gpio": {"type": "string", "pattern": "^GPIO[0-9]+$"},
+          "block_id": {"type": "string"},
+          "direction": {"type": "string", "enum": ["input", "output", "bidir", "adc", "pwm", "bus"]},
+          "bus_type": {"type": "string", "enum": ["i2c", "spi", "uart", "gpio", "adc", "pwm", "usb"]},
+          "i2c_addr": {"type": "string"},
+          "active_level": {"type": "string", "enum": ["high", "low"]},
+          "locked": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

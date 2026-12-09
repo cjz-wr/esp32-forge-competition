@@ -1,0 +1,22 @@
+{
+  "subcircuit_id": "typec_5v_3v3_ldo_power",
+  "title": "USB Type-C 16P 5V Input + Dual 5.1k CC + AMS1117-3.3 Regulator",
+  "verified_standards": ["USB Type-C UFP 5.1k CC", "Espressif 3.3V >= 500mA peak", "JLCPCB SMT Basic Parts"],
+  "components": [
+    {"ref": "USB1", "lcsc_part": "C165948", "name": "TYPE-C-31-M-12 (16P)", "smt_basic": true},
+    {"ref": "R1", "lcsc_part": "C23186", "value": "5.1k", "package": "0603", "role": "CC1_PD", "smt_basic": true},
+    {"ref": "R2", "lcsc_part": "C23186", "value": "5.1k", "package": "0603", "role": "CC2_PD", "smt_basic": true},
+    {"ref": "U2", "lcsc_part": "C6186", "name": "AMS1117-3.3", "package": "SOT-223", "max_current_ma": 1000, "smt_basic": true},
+    {"ref": "C3", "lcsc_part": "C19702", "value": "10uF", "package": "0805", "role": "VIN_BULK", "smt_basic": true},
+    {"ref": "C4", "lcsc_part": "C14663", "value": "100nF", "package": "0603", "role": "VOUT_HF", "smt_basic": true},
+    {"ref": "C5", "lcsc_part": "C19702", "value": "10uF", "package": "0805", "role": "VOUT_BULK", "smt_basic": true}
+  ],
+  "nets": {
+    "VBUS_5V": ["USB1.VBUS", "C3.1", "U2.IN"],
+    "+3V3": ["U2.OUT", "C4.1", "C5.1"],
+    "USB_CC1": ["USB1.CC1", "R1.1"],
+    "USB_CC2": ["USB1.CC2", "R2.1"],
+    "GND": ["USB1.GND", "R1.2", "R2.2", "U2.GND", "C3.2", "C4.2", "C5.2"]
+  },
+  "layout_notes": "Place C3/C4/C5 within 3mm of U2; power trunks >= 16mil (recommended 18-20mil); never connect CC1 and CC2 to a shared resistor."
+}

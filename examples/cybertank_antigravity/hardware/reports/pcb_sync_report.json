@@ -1,0 +1,28 @@
+{
+  "project_friendly_name": "CyberTank-ESP32S3-Antigravity",
+  "project_uuid": "9ecbcfeb01f947bcaef957646ee9fb50",
+  "eda_version": "4.1.126.e878aa07",
+  "schematic_erc": {
+    "drcBool": true,
+    "error_count": 0,
+    "warning_count": 0,
+    "component_overlaps": 0,
+    "sheet_size": "A3 (Drawing-Symbol_A3, 1655x1170)",
+    "wired_pins": 92
+  },
+  "pcb_import": {
+    "pcbName": "PCB1",
+    "imported": true,
+    "pcbComponentCount": 24,
+    "mountingHoles": ["H1", "H2", "H3", "H4"],
+    "netlistConsistency": "92/92 pins 100% matched, 0 mismatches",
+    "designators": [
+      "C1", "C2", "C3", "C4", "C5", "C6",
+      "J1", "J2", "LED1",
+      "Q1", "Q2",
+      "R1", "R2", "R3", "R4", "R5", "R6", "R7",
+      "SW1", "SW2",
+      "U1", "U2", "U3", "USB1"
+    ]
+  }
+}

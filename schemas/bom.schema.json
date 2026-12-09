@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ESP32-Forge BOM Spec",
+  "type": "object",
+  "required": ["currency", "items"],
+  "properties": {
+    "currency": {"type": "string", "enum": ["CNY", "USD"]},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ref", "name", "qty", "integration_type", "source_platform", "unit_price", "stock_status"],
+        "properties": {
+          "ref": {"type": "string"},
+          "name": {"type": "string"},
+          "qty": {"type": "integer", "minimum": 1},
+          "integration_type": {"type": "string", "enum": ["module_header", "module_solder", "discrete_hand", "discrete_smt"]},
+          "source_platform": {"type": "string", "enum": ["lcsc", "taobao", "pinduoduo", "jd"]},
+          "lcsc_part": {"type": "string"},
+          "smt_library": {"type": "string", "enum": ["basic", "extended", "none"]},
+          "product_url": {"type": "string"},
+          "unit_price": {"type": "number", "minimum": 0},
+          "stock_status": {"type": "string", "enum": ["in_stock", "low_stock", "out_of_stock", "user_supplied"]},
+          "datasheet_verified": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

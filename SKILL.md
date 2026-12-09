@@ -1,0 +1,204 @@
+---
+name: esp32-forge
+description: >
+  End-to-end ESP32 hardware development and incremental revision Agent Skill built on
+  JLCEDA Pro / EasyEDA Pro CLI (lceda-pro / easyeda-pro) and .eprj3 projects.
+  Supports one-sentence wish-to-product hardware creation (Bootstrap mode) and safe
+  engineering change revisions (Feature Change ECO mode) with ESP32 hardware rule validation,
+  4-platform zero-hallucination module sourcing (Taobao, Pinduoduo, JD, LCSC), flexible
+  module vs discrete component mixing, ERC/DRC zero-error loop, and pinmap-synced firmware
+  generation (ESP-IDF official primary, Arduino/PlatformIO optional).
+version: "1.0.0"
+license: MIT
+metadata:
+  competition: "#嘉立创EDA AI生态热身赛"
+  track: "AI Agent 赛道"
+  tags:
+    - esp32
+    - jlc-eda
+    - easyeda-cli
+    - eprj3
+    - pcb
+    - hardware-agent
+    - embedded-firmware
+---
+
+# ESP32-Forge Agent Skill
+
+> 基于嘉立创 EDA 专业版内置 CLI（`lceda-pro` / `easyeda-pro`）与 `.eprj3` 工程文件的 **ESP32 全链路自动化硬件开发与改版 Skill**，内置 `project-bootstrap-workflow`（绿地新建）与 `feature-change-workflow`（已有工程增量改版）双工作流内核。
+
+---
+
+## 1. 强制红线与工程纪律（MUST / MUST NOT）
+
+### MUST（必须执行）
+1. **限定 ESP32 主控家族 & 小白默认自动烧录**：所有主控推荐与选型 MUST 属于 ESP32 系列（优先官方认证模组，参考 `references/esp32_matrix.md`）。**面向小白或默认托管模式时，MUST 默认配备「免按键一键自动烧录」电路**：
+   - 经典 `ESP32`（无原生 USB）：强制默认配置 `CH340C（基础库免晶振）+ 双 NPN 三极管（DTR/RTS）` 自动下载电路（接 `UART0` + `EN` + `GPIO0`）；
+   - `ESP32-C3 / S3 / C6`（自带原生 USB-JTAG）：默认启用原生 USB-JTAG 自动下载 + EN RC 延时（10kΩ+100nF）+ 物理 `BOOT/RST` 救砖按键，并向纯小白提供“加配 `CH340C + DTR/RTS` 独立串口防假死一键烧录”推荐选项（注意核对真实 BOOT 脚：**C3/C6 为 `GPIO9`，S3/经典 ESP32 为 `GPIO0`**）。
+2. **元件立创商城为主 · 成品模块淘/京/拼为主（四平台零幻觉）**：
+   - **板上元器件（`discrete_smt` / `discrete_hand`，含 ESP32 模组、IC、阻容、三极管、按键、Type-C 及板上排母/排针连接器）MUST 以立创商城（LCSC）为主**：强制优先锚定立创现货 `Cxxxxxx` 料号与 SMT 基础库，直接在嘉立创 EDA 中通过 `batchSearchDevices` 调取官方标准符号、精确封装与 3D 模型，方便画原理图/PCB 与一键贴片；严禁将普通板上散件绕去淘宝/拼多多/京东选型。
+   - **外接成品模块（`module_header` / `module_solder`，如屏幕模块、传感器小板、光学件、现成开发板）以淘宝、京东、拼多多为主检索渠道**（立创商城作补充备选），在 PCB 上统一落为「立创商城标准排母/排针 + 实体模块投影占位框（`R017`/`PCB-Q09`）」。
+   - **零幻觉红线**：任何成品模块缺少准确引脚/线序/电压/物理尺寸资料时，MUST NOT 凭空捏造，MUST 给出淘宝/京东/拼多多真实商品链接并转入 `WAIT_USER` 请用户补充资料（或切换至资料完备的立创标准件并记入 `.workflow/decision.md`）。
+3. **文档严格分离与完整交付包**：工作流文档（`readme/`、`plan/`、`AGENTS.md`、`tree.md`、`decision.md`）仅放 `.workflow/`；面向用户的 **5 件套交付文档**仅放 `docs/`（`final-report.md` 最终决策验收报告、`procurement-list.md` 分平台采购清单、`jlcpcb-order-guide.md` 嘉立创打样/SMT 抄作业指南、`bringup-flashing-guide.md` 首测烧录手册、`user-manual.md` 产品使用说明书）。读取 `readme`/`plan` 时先读入口与 `index.md`，再按需读单章。
+4. **单一事实源（SSOT）**：所有原理图网表、PCB 约束、固件 `board_pins.h` 与交付报告 MUST 同源于 `spec/architecture.json`、`spec/pinmap.json`、`spec/bom.json`、`spec/board_config.json`。
+5. **三轨闭环验证（硬校验 + 原生 ERC/DRC + 多模态视觉测试，遵循 `references/eda_design_standards.md` 乐鑫+嘉立创权威规范）**：
+   - **硬校验轨**：调用 EDA 前 MUST 先运行 `scripts/validate_esp32_rules.py`（`R001~R017`，含插件模块物理长宽/板框容纳校验）；原理图完成后 MUST 运行 `scripts/schematic_layout_checker.py --strict-zoning`（`SCH-L01~L10` 达 0 Error / 0 Warning，含器件间距 ≥10/20 格、禁无红框画布、细实线分框禁虚线与互叠、禁文本冒充 GND/电源符号与碎片化孤立散件）；导出制造包前 MUST 运行 `scripts/pcb_layout_checker.py`（`PCB-Q01~Q10` 达 0 Error / 0 Warning，含插件模块 3D 物理体型投影 `PCB-Q09` 与器件/定位孔/板边 DFM 间距硬限制 `PCB-Q10`）与 `scripts/silkscreen_checker.py`（`S001~S005` 达 0 Error / 0 Warning）；
+   - **EDA 原生引擎轨**：写入 `.eprj3` 后 MUST 调用嘉立创 EDA CLI 验证 **ERC = 0、DRC = 0、飞线 = 0、原理图↔PCB 网表 100% 一致**；
+   - **多模态视觉测试轨（Visual Testing Gate）**：坐标与规则脚本只能捕获几何数学违规，无法察觉文字压引脚号/器件本体、标题栏双层重影/截断、位号压焊盘或超板边、多行丝印排布散乱等视觉观感瑕疵。因此原理图与 PCB 各自达到 0 ERC/0 DRC 后，**MUST 导出渲染截图并由多模态视觉能力亲自“看图验收”**（发现任何视觉瑕疵立刻自愈修正并重新出图复检；纯文本无视觉能力的模型 MUST 将截图保存至 `reports/` 并明确提示用户肉眼复核，严禁未看图就宣称视觉通过）；严禁用预设假输出代替真实运行。
+6. **原理图与 PCB 标注语言自适应**：所有面向人类阅读的标注（原理图分区标题、红色警示批注、左下角设计说明框、标题栏、PCB 按键/接口/品牌/天线净空丝印）MUST 跟随用户对话语言（中文对话用中文、英文对话用英文）；电气网络名与密集排针短缩写保留通用 ASCII 以兼容网表与固件代码。
+7. **Git 小步提交与可回溯**：每完成一个逻辑单元记录 Before Snapshot、执行验证与知识增量同步，并使用 Conventional Commits 提交。
+
+### MUST NOT（严格禁止）
+- **MUST NOT** 生成 **220V 市电直连 / 非隔离强电 / 高压危险电路**（检测到即拦截并引导改为低压隔离外挂方案）。
+- **MUST NOT** 凭记忆编造芯片引脚号、排针线序、封装尺寸、价格或伪造 ERC/DRC/编译日志。
+- **MUST NOT** 使用 `prompt.md`，删除用户原始需求文件，或执行 `git reset --hard` / `git push --force` / 非必要 `git rebase`。
+- **MUST NOT** 一次性倾倒 `lceda-pro doc api` 全量输出至上下文（必须渐进式查询：`--search` → `--class-name` → `--method-name`）。
+- **MUST NOT 使用 `computer-use` / 桌面模拟键鼠点击 / 桌面截屏操作嘉立创 EDA！**
+  - **100% 纯 CLI 执行铁律**：建工程、搜立创器件、画原理图、连线标 NC、跑 ERC、同步 PCB、画板框/定位孔/模块占位框、布线铺铜、跑 DRC、**导出高清视觉验收 PNG 截图**、导出 Gerber/BOM/PnP，全部通过 `scripts/eda_bridge.py` / `lceda-pro` CLI 执行（完整实测代码配方见 **`references/jlceda-cli-cookbook.md`**）：
+    ```bash
+    python <skill_dir>/scripts/eda_bridge.py detect
+    python <skill_dir>/scripts/eda_bridge.py session-list
+    python <skill_dir>/scripts/eda_bridge.py invoke --session <SESSION_UUID> --code-file <step.js>
+    ```
+  - **沙箱拦截处置（针对 Codex 等默认开沙箱的智能体）**：若在受限终端沙箱中运行 `session-list` / `invoke` 因本地 IPC 或盘符权限失败，**MUST 申请取消沙箱（unsandboxed）重跑 CLI** 或请用户先启动嘉立创 EDA 专业版客户端，**严禁绕回 `computer-use` 点界面**！
+- **实机 CLI 避坑铁律（V4.1.126 实测验证，详见 `references/jlceda-cli-cookbook.md`）**：
+  - 放置立创系统库器件时 MUST 先调用 `await eda.lib_LibrariesList.getSystemLibraryUuid()` 获取真实系统库 UUID，严禁写死 `'lcsc'`；
+  - `openProject()` 会重载窗口渲染页，MUST 独立一次 `invoke` 执行，不得与后续原理图放置写在同一 `invoke` 脚本中；
+  - **`createProject()` 后 MUST 复用默认 `Board1`**：调用 `dmt_Project.getCurrentProjectInfo()` 复用自动生成的 `Schematic1 / P1` 与 `PCB1`，严禁无条件重复调用 `createBoard()`/`createSchematic()` 产生重名双 `Board1` 与空 PCB；
+  - **标准红框图纸与标题栏校验**：画原理图前 MUST 确认 `titleBlockData` 已就绪且标准红框（A4 `1170×825` 或多模块工程自动升级系统库 `Drawing-Symbol_A3` `1655×1170`）与右下角「嘉立创EDA」标题栏真实可见，且修改标题栏时 `showValue: false` 避免双层重影；
+  - **安全标 `NC`**：未使用引脚 MUST 用 `pinObj.setState_NoConnected(true); await pinObj.done()`，严禁调用 `eda.sch_PrimitivePin.modify(pinId, ...)`；
+  - **原理图改动后强制同步 PCB**：每次修改或重排原理图并保存后，MUST 切至唯一 `PCB1` 执行 `await eda.pcb_Document.importChanges(undefined, true)`（`force=true` 跳过弹窗）并保存、复验 `PCB DRC = 0`。
+
+---
+
+## 2. 双场景自动路由与三档托管模式
+
+### 2.1 场景路由（完整自包含双工作流内核）
+> 完整基础协议见 [`references/base-engineering-protocol.md`](references/base-engineering-protocol.md)（融合自 `project-bootstrap-workflow` v2.2），增量改版差异层与硬件 ECO Override 见 [`references/feature-change-layer.md`](references/feature-change-layer.md)（融合自 `feature-change-workflow` v2.2）。
+
+启动时检查目标工作区：
+- **场景 A：绿地许愿新建（Bootstrap）** — 空目录或无 `.eprj3` 工程 → 初始化 `.workflow/`（运行 `scripts/workflow_init.py`）并按第 3.1 节 8 步闭环推进。
+- **场景 B：已有工程增量改版（Feature Change ECO）** — 工作区已有 `.eprj3` 或 `.workflow/` → 按第 3.2 节 6 阶段 ECO 改版流程推进（工作区 `git status`/`git diff` 保护 → `feature/rev-*` 分支 → Before Snapshot → `hw_impact_graph.py` Blast Radius → 分单元改图/同步/验证/验收）。
+
+### 2.2 三档托管模式（开场一次定调，每步均可一键切全自动）
+- **🪄 `auto`（一键许愿全自动）**：AI 自动选推荐方案并走完全链路，每次自动拍板 MUST 记入 `.workflow/decision.md`；遇到强电红线、模块缺准确资料、不可自愈硬错误或 Git 冲突时转 `WAIT_USER`。
+- **🧭 `gated`（关键节点确认，默认推荐）**：仅在 **3 个核心闸门**暂停确认（① 方案与组装形态选型、② 架构与引脚锁定、③ PCB 层数/尺寸/颜色与丝印），每个闸门均提供「采纳推荐」与「此后切换全自动」。
+- **🛠️ `expert`（专家自定义）**：全参数开放微调。
+
+### 2.3 执行模式选择（开场可选：单智能体 vs 多子智能体并行）
+在 **Step 0** 与托管模式一同让用户选择（默认 `single`）：
+- **👤 `single`（单智能体顺序执行 · 默认）**：最省 Token、结构简单，100% 适配所有模型与无子智能体平台。
+- **🧩 `multi_agent`（多子智能体协同并行 · 复杂板/提速可选）**：由主智能体作为 **Coordinator（总控 + 唯一 EDA Writer）** 派发专职子智能体并行开发，可显著压缩“多页原理图 + ESP-IDF 固件 + 审图/文档”总耗时：
+  - **Subagent A（ESP-IDF 固件工程师）**：Step 3 锁定 `spec/pinmap.json`（SSOT）并通过 `R001~R017` 后立即发车，与硬件画图**完全并行**编写 `board_pins.h`、驱动、Bring-up 与业务固件并编译自检；
+  - **Subagent B（多模块/多页原理图脚本员）**：可按功能区或多页（`P1` 电源与烧录 / `P2` 主控与外设）**并行设计电路拓扑 JSON、器件坐标与 `invoke` 脚本**并跑离线预检；
+  - **Subagent C（异构只读审图与交付文档员）**：并行执行手册核对/ESP32 规则审查/PNG 视觉复核，并同步起草 `docs/` 三件套交付报告。
+- **多子智能体 3 条硬防撞纪律（MUST）**：
+  1. **SSOT 先锁后发车**：`spec/architecture.json`、`spec/pinmap.json`、`spec/bom.json` 未通过 `validate_esp32_rules.py`（0 Error）前，MUST NOT 派发固件或画图子智能体；
+  2. **EDA Single-Writer Lock（单写锁铁律）**：本机 `lceda-pro` CLI 绑定单一窗口 Session，**任意时刻只允许 Coordinator（唯一 EDA Writer）执行 `eda_bridge.py invoke`**；多页原理图/双方案 MUST 采用「子智能体并行写本地脚本 → 主协调者按队列顺序注入 EDA」模式，严禁多个子智能体同时发 `invoke` 抢占激活页或触发 `openProject()` 重载冲突；
+  3. **跨平台优雅降级**：若当前运行平台不支持子智能体（或触发配额限制），MUST 自动无痛降级为 `single` 顺序执行并记录说明，严禁阻塞主流程。
+
+---
+
+## 3. 双工作流执行手册（映射至 9 态状态机）
+
+状态机：`INIT → ANALYZE → PLAN_READY → PREPARE → IMPLEMENTING → VERIFYING → REVIEW → COMMITTING → DONE`（异常态：`WAIT_USER`、`FAILED`）。
+
+### 3.1 场景 A：绿地新建 8 步标准工作流（Bootstrap）
+
+1. **Step 0 — 许愿接收、托管模式与并行模式定调（`INIT`）**：记录用户一句话想法、托管模式（`auto / gated / expert`）以及是否启用多子智能体协同并行（`single` 默认 vs `multi_agent` 并行）。
+2. **Step 1 — 需求澄清与组装形态前置（`ANALYZE`）**：确认功能、供电、尺寸偏好（**默认强优先嘉立创 `≤ 10cm × 10cm` 免费打样窗口，推荐按 `≤ 99×99mm` 预留 1mm 公差，在窗口内适度舒展布局忌硬挤**；如确需大板须用户确认并设 `free_prototype_eligible: false`），并确认**板卡组装形态**：
+   - `module_only`（纯成品模块插接/直焊底板）
+   - `discrete_hand`（纯元器件上板 · 手焊 0805/SOP）
+   - `discrete_smt`（纯元器件上板 · 嘉立创 SMT 基础库贴片）
+   - `hybrid`（**逐功能块自定义混搭**：主控/供电/屏幕/传感器等可分别指定排母插接、直焊、手焊元件或 SMT 元件）
+   - `auto`（无脑推荐：AI 推荐 1 个首选方案或多套组装形态对比方案）
+3. **Step 2 — ESP32 选型与分流溯源检索（`PLAN_READY`）**：
+   - 对照 `references/esp32_matrix.md` 对比 ESP32 系列；
+   - **板上单颗元器件（含主控模组/IC/阻容/连接器/排母）**：直接以**立创商城（LCSC）**为主，优先查立创现货 `Cxxxxxx` 料号与 SMT 基础库，确保在嘉立创 EDA 中一键获得标准符号与封装；
+   - **外接成品模块（屏幕/传感器/扩展小板等）**：运行 `scripts/module_sourcing.py` 以**淘宝、京东、拼多多**为主合规检索（立创商城作补充），记录商品链接与资料完整性；缺关键引脚/尺寸资料即触发 `WAIT_USER` 并输出商品链接索要资料；
+   - 生成 2~3 套方案（保守 / 性价比 / 创新 + 唯一推荐 + 可解释成功率分级），支持单选或最多双选隔离并行（`variants/plan-a`、`variants/plan-b`）。
+4. **Step 3 — 脚手架、架构锁定与 ESP32 硬校验（`PREPARE → IMPLEMENTING`）**：
+   - 运行 `scripts/workflow_init.py` 建仓与初始化 `.workflow/`，并运行 `scripts/knowledge_index.py full-index` 建立首次项目知识索引；
+   - 输出 `spec/architecture.json`、`spec/pinmap.json`、`spec/bom.json`、`spec/board_config.json`；
+   - 运行 `scripts/validate_esp32_rules.py --arch spec/architecture.json --pinmap spec/pinmap.json --bom spec/bom.json --board spec/board_config.json`（`R001~R017`，含 10×10cm 免费打样窗口与插件模块实体长宽校验），必须 0 Error 方可画图；输出 Mermaid 架构与电源树确认。
+   - **并行发车点（仅 `multi_agent` 模式）**：SSOT 锁定且规则 0 Error 后，Coordinator 可立即并行派发 **固件子智能体**（提前推进 Step 7 ESP-IDF 固件开发与编译）和 **多模块原理图脚本子智能体**（并行产出布局/连线脚本，再由 Coordinator 持 EDA 单写锁顺序写入嘉立创 EDA）。
+5. **Step 4 — 原理图工程规范布局、生成与 ERC 闭环（`IMPLEMENTING`）**：
+   - 遵循 `references/jlceda-cli-cookbook.md` 通过 `scripts/eda_bridge.py detect` → `session-list` → `invoke --code-file` 驱动实机 `lceda-pro` / `easyeda-pro` CLI（严禁使用 `computer-use` 点击界面）；
+   - **原理图整齐合规硬规范（禁止“画上去就算完”）**：
+     - **A4/A3 标准红框图纸、标题栏避让与左→右信号流（`SCH-L05`）**：MUST 使用嘉立创标准红色图框与右下角标题栏（`sheet_count >= 1`，**严禁在无图框的空白无限网格上画图**；单页 ≥10 颗器件或 3+ 功能区推荐升级标准 A3 `Drawing-Symbol_A3` `1655×1170`），所有器件、实线功能分框与走线 MUST 严格落在红框内且避开右下角实测标题栏区域（A4 约 `X∈[460,1155], Y∈[15,195]`；A3 约 `X∈[940,1635], Y∈[15,205]`）；整体遵循「左侧 USB/供电 → 中央 ESP32 最小系统与复位/烧录 → 右侧显示/传感器/执行外设」的清晰阅读流向；
+     - **模块化细实线分框且严格不相交（`SCH-L03` 硬报错）**：≥4 颗器件时 MUST 用 `SCH_PrimitiveRectangle`（**标准细实线 `ESCH_PrimitiveLineType.SOLID` / `lineType=0`、`lineWidth=1`、透明填充 `'none'`，严禁使用杂乱虚线框**）与 `SCH_PrimitiveText` 划分功能区，**所有实线功能分框与左下角设计说明框 MUST 严格互不重叠（框间留 ≥20~30 格走廊间隙）**，严禁说明框或相邻分框互相穿插切割；并在关键接口旁标注电压/线序警示（如 `3.3V ONLY! GND-VCC-SCL-...`）；
+     - **严禁“碎片化网标散件贴图”与文本冒充电源/地（`SCH-L04` / `SCH-L09` / `SCH-L10` 硬报错）**：
+       - **同组局部电路 MUST 实线直连**：LDO + 输入/输出滤波电容、EN 上拉电阻 + 延时电容 + 复位按键、限流电阻 + LED、排母 + 上拉电阻、自动烧录三极管 + 基极电阻、USB + ESD/CC 电阻等同一子电路器件，**MUST 用真实正交导线直接串联/并联**；**严禁把每颗阻容开关拆成互不相连的孤立短线头只靠网络标签隔空连接**！网络标签仅用于**跨大区总线信号**（如主控 ↔ 彩屏/串口/传感器）；
+       - **电源/地符号铁律**：`GND` **100% 禁止**用纯文本网络标签冒充，MUST 接入朝下的标准地符号（`createNetFlag('Ground', ...)`，`rot=0`）；`+3V3`/`VBUS_5V` 优先接入朝上的标准电源符号（`createNetFlag('Power', ...)`，`rot=0`），严禁倒置（`rot=180`）；去耦电容、上下拉电阻优先垂直摆放（上接电源/信号、下接地）；
+     - **10 格对齐、器件最小间距限制、100% 正交、禁 4 线十字交叉与完整标题栏（`SCH-L01/L02/L07/L08`）**：器件对齐 10 格标准网格，**相邻器件本体净距硬底线 `≥ 10 单位（1 格）`、推荐 `≥ 20 单位（2 格）`**（严禁器件贴脸挤在一起导致引脚号/位号互撞），严禁斜线、严禁走线穿越无关器件本体、**严禁 4 线 `+` 十字电气交叉**（必须拆为错位 T 型连接）、未使用引脚显式标 `NC (X)`、完整填写右下角标题栏（项目/版本/绘制/审阅）与左下角通用设计说明框，且全部人类可读标注跟随用户对话语言；
+     - **门禁脚本**：画完原理图后 MUST 运行 `scripts/schematic_layout_checker.py --strict-zoning`（`SCH-L01~L10` 达到 **0 Error / 0 Warning**）与 `eda.sch_Document.checkComponentOverlaps()`（`overlaps: []`）；
+   - 回读网表比对 `spec/pinmap.json`，调用 EDA CLI 跑 **ERC = 0**（严禁留有任何红色 ERC `×` 报错标记，失败最多自动修复 3 轮）；
+   - **原理图多模态视觉测试闭环（强制）**：调用 `eda.sch_ManufactureData.getPngFile('schematic_preview.png')` 导出整页高清渲染图并保存至 `reports/schematic_preview.png`，随后用视觉工具查看图片并逐项核验 6 点清单：① 标准红色图框与右下角标题栏真实可见且无双层重影/文字截断；② **所有功能分框与设计说明框均为整洁细实线（无虚线）、整齐对齐且互不交叉重叠**；③ **同一子电路（如 LDO+电容、EN RC+按键、R+LED、三极管+电阻）均为实线直连，无“满屏漂浮孤立散件”现象**；④ 网络标号与引脚号、器件本体、长型号文字（如三极管长型号名）零遮挡重叠且无红色 ERC 报错 `×`；⑤ 电源向上/地向下符号朝向直观，无文本冒充 GND；⑥ 所有人类可读标注与用户对话语言一致且无乱码。若检出任何视觉瑕疵，MUST 调整坐标/连线/属性显隐并重新渲染验证，直至肉眼无瑕（纯文本模型导出截图后显式提示用户复核）；
+   - 执行异构双角色审查（① Datasheet 手册核对员 + ② ESP32 资深工程师；无多子智能体平台自动按顺序分角色自检）。
+6. **Step 5 — PCB 工艺、免费打样窗口与彩色丝印确认（`IMPLEMENTING`）**：
+   - 结合 `references/jlcpcb_rules.md` 优先锁定 **`≤ 100×100mm`（推荐 `≤ 99×99mm` 留公差）2 层板免费打样窗口**（`R015` 护栏，确需大板须显式置 `free_prototype_eligible: false`），并确认阻焊色与是否开启彩色丝印；
+   - 若用户提供自定义丝印图片路径，运行 `scripts/silkscreen_prep.py` 校验格式、尺寸、清晰度与避让区。
+7. **Step 6 — PCB 分区布局、45° 走线、丝印防重叠、DRC/DFM 与制造包导出（`IMPLEMENTING`）**：
+   - **PCB 工程分区与人体工学布局规范（禁止乱摆器件）**：
+     - **RF 天线净空区与边界 GND 缝合**：ESP32 模组板载天线端 MUST 伸出板边或严格置于无铜净空区（`Y > antenna_keepout_y`），禁止任何非 MCU 器件、过孔与铺铜侵入；紧邻净空边界的主板区域 MUST 布置 GND 缝合过孔阵（乐鑫官方参考地平衡体要求）；
+     - **功能分区与最短信号流**：按「板边 USB Type-C → LDO 供电与输入/输出电容紧邻」「USB → CH340C 自动烧录芯片 + 双 NPN 2×2 矩阵紧邻」「按键/传感器/排母按板边人体工学整齐对齐」「去耦电容紧贴 IC 电源脚」分区摆放；贴片阻容与 LED 优先统一 `0° / 90°` 正放，**避免 `180°` 倒置**导致位号倒立；
+     - **插件模块物理体型与 3D 占位规范（`R017` + `PCB-Q09`，严禁只按排针尺寸盲摆！）**：
+     - 任何成品模块插件（`module_header` / `module_solder`，如屏幕/传感器/充放电板/核心板）在 PCB 布局前，MUST 依据 `references/module_footprints.json` 或卖家实测尺寸计算其**完整实体投影包络**（长 × 宽 × 排针距板边偏置 `pin_offset_from_edge_mm` × 机身朝向 `body_extends_side` × 排母抬高 `header_height_mm`），并在顶层丝印/装配层标示模块占位外框或角标；
+     - **严禁 4 类物理干涉**：① 模块机身无意超出 PCB 板框（除非明确标注 `allow_overhang: true`）；② 模块 PCB/金属背板投影盖住 ESP32 2.4GHz RF 天线净空区；③ 模块机身压住或遮挡需操作/拔插/可见的高大件（`SW*` 按键、`USB*` 接口、其他 `J*` 排母、`H1~H4` 定位孔/铜柱、`LED*` 状态灯）；④ 两个插件模块机身相互撞件（模块间预留 ≥0.5mm 装配间隙）；
+     - **分层高度利用原则**：使用标准 `8.5mm` 排母抬高插接时，模块机身下方允许安全放置低矮贴片阻容（`0603/0805`，高度 `≤1.8mm`），但贴板直焊模块（`solder_flush`）投影区内严禁放置任何器件；
+     - **PCB 元件间距 DFM 硬限制（`PCB-Q10`，IPC-7351B + 嘉立创 SMT/手焊分级）**：
+       - **同面封装零重叠**：严禁任意两颗同面器件焊盘/实体占位框相交（`gap < 0` 直接硬拦截）；
+       - **贴片小件间（`SMD ↔ SMD`）**：SMT 贴片模式硬底线 **`≥ 0.30 mm`**（推荐 `≥ 0.50 mm`）；手焊模式（`discrete_hand`）硬底线 **`≥ 0.80 mm`**（推荐 `≥ 1.20 mm` 给烙铁留操作空间）；
+       - **IC / 模组 / 高大件 / 按键 / 接口周边**：SMT 模式硬底线 **`≥ 0.50 mm`**（推荐 `≥ 1.00 mm`）；手焊模式硬底线 **`≥ 1.00 mm`**（推荐 `≥ 1.50 mm`），防止回流焊阴影效应、风枪返修干涉与按键/插头阻挡；
+       - **螺丝定位孔禁布圈**：M2.5 定位孔（`H1~H4`）周边半径 **`≥ 3.0 mm`（`118 mil`）** 内严禁摆放任何元器件，防拧螺丝压碎电容或短路；
+       - **常规贴片器件距板边**：非靠边连接器/按键/天线模组的常规贴片器件外框距板边硬底线 **`≥ 0.50 mm`**（推荐 `≥ 1.00 mm`，V-Cut 拼板 `≥ 1.50 mm`）；
+   - **严禁 90° 直角、主电源加粗 ≥15mil 与板边净距 ≥12mil**：使用支持 45° 钝角自动倒角的布线器（`scripts/pcb_router.py`），所有铜箔拐角 MUST 为 **135°（45° 倒角）或圆弧走线**，主 5V/3.3V 电源干线宽度 ≥15~20mil（本工具默认 `16mil`），全部导线与过孔距板边 ≥12mil（0.3mm），运行 **`scripts/pcb_layout_checker.py`**（`PCB-Q01~Q10`）校验达到 **0 Error / 0 Warning**；
+   - **丝印防重叠与语言自适应强制门禁**：功能丝印与底层品牌/防呆丝印跟随用户语言（中文用户用中文如 `复位`/`下载`/`状态灯`/`天线净空区 禁铺铜`），多针排母保留 1 对 1 引脚对齐短丝印（`GND/3V3/SCL/...`），运行 `scripts/silkscreen_checker.py --auto-fix` 校验达到 **0 丝印互叠、0 压焊盘、0 器件遮挡、0 超板框、字高 ≥30mil / 线宽 ≥6mil / 禁 180° 倒置**；
+   - 调用 EDA CLI 跑 **DRC = 0 & 飞线 = 0**；
+   - **PCB 多模态视觉测试闭环（强制）**：调用 `eda.dmt_EditorControl.getCurrentRenderedAreaImage(tabId)` 导出高清 PCB 渲染图并保存至 `reports/pcb_preview.png`，随后用视觉工具查看图片并逐项核验 6 点清单：① 所有元器件位号（如 `U1`/`USB1`/`R3`/`R4`）均严格位于板框内，且不压焊盘、过孔或器件外框；② 顶层功能丝印与排母/按键清晰对应，底层多行品牌/防呆丝印成块整齐对齐、不散乱；③ 全板 45° 钝角走线自然流畅、无杂乱绕线或孤立死铜；④ 天线净空区、边界 GND 缝合过孔与四角定位孔一目了然；⑤ **所有插件模块的实体投影体型**（屏幕/传感器机身）清晰避开按键、Type-C 拔插、定位孔、RF 天线与其他模块，无现实装不上的撞件风险；⑥ 顶/底层语言标注与用户语言一致且无裁切。若检出视觉瑕疵，MUST 通过 `pcb_PrimitiveAttribute`/`pcb_PrimitiveString` 或调整模块排母位置修正并重新渲染复核（纯文本模型导出截图后显式提示用户复核）；
+   - 执行异构三视角审查（信号电源 / 结构装配 / 顶底层丝印），导出 `Gerber.zip`、`BOM_LCSC.csv`、`PickAndPlace.csv`。
+8. **Step 7 & 8 — 固件联动编译（优先推荐乐鑫官方 ESP-IDF）与最终交付报告（`VERIFYING → REVIEW → COMMITTING → DONE`）**：
+   - 运行 `scripts/firmware_gen.py` 从 `spec/pinmap.json` 生成 `board_pins.h`、Bring-up 上电自检固件与业务工程：**默认优先推荐并生成乐鑫官方 `ESP-IDF` 工程**（VS Code ESP-IDF 插件 / `idf.py`，含匹配 Flash 与 Octal/Quad PSRAM 的 `sdkconfig.defaults`、`CMakeLists.txt` 与 `main/main.c`）；同时按需提供 `Arduino IDE` / `PlatformIO` 作为可选轻量备选，并执行真实编译检查；
+   - **项目完成强制输出 5 件套用户交付文档（`docs/`，全部跟随用户语言）**：
+     1. `docs/final-report.md` — 最终决策对比与三轨全验收报告（方案对比、Mermaid 架构与供电树、硬校验/ERC/DRC/视觉验收图凭证、引脚表）；
+     2. `docs/procurement-list.md` — **完整分平台采购清单**（板上元器件按立创商城 `Cxxxxxx` 现货料号/基础库/数量/单价汇总；外接成品模块与结构件按淘宝/京东/拼多多链接/防坑核对要点汇总；辅材工具清单与整机总预算）；
+     3. `docs/jlcpcb-order-guide.md` — 嘉立创一键打样与 SMT 贴片下单抄作业指南（10×10cm 免费券、Gerber 逐项参数、基础库省钱与手焊排母技巧）；
+     4. `docs/bringup-flashing-guide.md` — 首测通电验板与烧录手册（**ESP-IDF 乐鑫官方框架首选**、驱动、安全分段上电、免按键一键下载与 FAQ 排错）；
+     5. `docs/user-manual.md` — **产品使用说明书**（功能简介、接口/按键/指示灯中文丝印对照、装配指南、首次开机与日常操作流程、安全注意事项与规格参数总表）；
+   - 同步 `.workflow/plan/` 与 `tree.md`、执行 `scripts/knowledge_index.py incremental-sync` 后最终提交并输出标准 Delivery Report。
+
+### 3.2 场景 B：已有工程增量改版 6 阶段流程（Feature Change ECO）
+> 详细差异规则见 [`references/feature-change-layer.md`](references/feature-change-layer.md)。
+
+1. **Phase 1 Analyze（`INIT → ANALYZE → PLAN_READY`）**：读取 `.workflow/readme.md`、`AGENTS.md` 与当前 `spec/`，运行 `scripts/hw_impact_graph.py` 评估 L0–L4 风险等级与软硬件 **Blast Radius / ECO 变更单**（L4 破坏锁定板框/接口前 MUST 经用户确认），写入 `.workflow/plan/task-list.md` 与 `.workflow/plan/acceptance-criteria.md`。
+2. **Phase 2 Prepare（`PLAN_READY → PREPARE`）**：执行 `git status`/`git diff` 保护检查（不覆盖/不误提用户未提交修改，遇冲突立即停并转 `WAIT_USER`）；切 `feature/rev-<简称>` 分支；写 `.workflow/plan/before-snapshot.md`；复用已有知识库（`scripts/knowledge_index.py health`）。
+3. **Phase 3 Implement（`PREPARE → IMPLEMENTING`）**：按逻辑单元循环执行：`更新 spec/ → validate_esp32_rules.py → CLI 改原理图 & SCH-L01~L10 + ERC=0 + 视觉验收 → importChanges 同步 PCB & 重布/改丝印 + PCB-Q01~Q10 + S001~S005 + DRC=0 + 视觉验收 → firmware_gen.py 同步固件 → knowledge_index.py incremental-sync → 更新 plan/ → Conventional Commit`。
+4. **Phase 4 Validate（`IMPLEMENTING → VERIFYING`）**：完成三轨闭环验证 + `acceptance-criteria.md` 逐项核验 + 改版前后锁定约束与网表零漂移确认。
+5. **Phase 5 Review（`VERIFYING → REVIEW`）**：执行 `git diff` 审查与敏感信息检查，**仅按变更影响范围同步更新** `docs/`、`.workflow/tree.md`、`decision.md`。
+6. **Phase 6 Finalize（`REVIEW → COMMITTING → DONE`）**：勾选 `task-list.md` 与 `acceptance-criteria.md`，输出含 **Acceptance Criteria 逐项通过结果** 与 **改版前后对比** 的交付报告，状态置 `DONE`。
+
+### 3.3 知识库生命周期与中断恢复纪律
+- **渐进式定位（`L1 → L2 → L3`）**：先读 `.workflow/tree.md`（L1）→ 用 `scripts/knowledge_index.py query` 查 `file_summary`（L2）→ 再读精确源码片段（L3），避免无目的全文扫描。
+- **知识库同步时机**：Bootstrap Phase 2 执行 `full-index`；每个逻辑单元提交前执行 `incremental-sync`；查询前/同步前执行 `health`（MCP 优先 → 本地 SQLite 降级 → Markdown 兜底，状态记入 `.workflow/plan/vector-backend-status.md`）。
+- **任意节点中断恢复**：新会话接手或中途中断后，MUST 先读 `.workflow/plan.md` + `.workflow/plan/index.md` + `task-list.md` + `agent-state.md` 定位断点，直接从当前状态无损续跑。
+
+---
+
+## 4. 工具脚本速查表
+
+| 脚本 | 职责 |
+| :--- | :--- |
+| `scripts/workflow_init.py` | 为新硬件产品初始化 `.workflow/` 拆章文档、`AGENTS.md`、`tree.md` 与 Git 仓库 |
+| `scripts/module_sourcing.py` | 管理淘宝/拼多多/京东/立创商城四平台溯源记录，校验必填资料并在缺失时生成 `WAIT_USER` 商品链接提示 |
+| `scripts/validate_esp32_rules.py` | 确定性硬校验：ESP32 引脚冲突、电源余量、Type-C CC、强电红线、成品模块防双 LDO/重复上拉/线序/投影禁区 |
+| `scripts/hw_impact_graph.py` | 构建软硬件依赖图谱，计算改版 Blast Radius（引脚/电源/总线/BOM/固件）并生成 ECO 变更单 |
+| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、运行 `doctor`/渐进式 `doc` 与校验 `.eprj3` 工程/网表结构 |
+| `scripts/schematic_layout_checker.py` | 确定性原理图布局规范校验器（检出网格错位/器件重叠、斜线与穿体走线、缺功能分框与标题、电源/地符号倒置、超图框/压标题栏与标签重叠） |
+| `scripts/pcb_router.py` | 确定性双层 A* PCB 自动布线器（45° 钝角自动倒角禁直角、拆线重布、细间距 Type-C 扇出、通孔禁重孔、天线净空与 GND 缝合过孔） |
+| `scripts/pcb_layout_checker.py` | 确定性 PCB 布局与走线质量校验器（拦截 90° 直角/锐角走线、天线净空侵入、去耦过远、倒置贴片件与工艺极限违例） |
+| `scripts/silkscreen_prep.py` | 校验自定义丝印图片路径、尺寸、比例与焊盘/天线避让建议 |
+| `scripts/silkscreen_checker.py` | 确定性丝印防重叠校验与自动避让重排器（检出并自动规避丝印互叠、压焊盘、压过孔、器件遮挡与超板框） |
+| `scripts/firmware_gen.py` | 由 `spec/pinmap.json` 生成 `board_pins.h`、Bring-up 自检固件与业务工程，并调用本机编译链验证 |
+| `scripts/model_compat_bench.py` | 记录多模型厂商在同一版本与同组 3 案例上的实测存证并渲染 `COMPATIBILITY_MATRIX.md` |
+| `scripts/knowledge_index.py` | 项目本地 Python SQLite 向量知识库（全量索引 / Git 增量同步 / 语义查询 / 健康检查） |
+| `scripts/install_skill.py` | 一键将 `esp32-forge` 干净同步/安装到 Antigravity、Copilot、Codex、Claude Code 全局 Skill 目录 |

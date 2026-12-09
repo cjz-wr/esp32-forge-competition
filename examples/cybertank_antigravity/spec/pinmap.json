@@ -1,0 +1,18 @@
+{
+  "mcu_family": "ESP32-S3",
+  "mcu_model": "ESP32-S3-WROOM-1-N16R8",
+  "locked_pins": ["GPIO8", "GPIO9", "GPIO10", "GPIO11", "GPIO12", "GPIO43", "GPIO44"],
+  "i2c_board_pullups_enabled": false,
+  "signals": [
+    {"name": "SPI_SCK", "gpio": "GPIO12", "block_id": "tft_154", "direction": "bus", "bus_type": "spi", "locked": true},
+    {"name": "SPI_MOSI", "gpio": "GPIO11", "block_id": "tft_154", "direction": "bus", "bus_type": "spi", "locked": true},
+    {"name": "RST", "gpio": "GPIO10", "block_id": "tft_154", "direction": "output", "bus_type": "gpio", "locked": true},
+    {"name": "DC", "gpio": "GPIO9", "block_id": "tft_154", "direction": "output", "bus_type": "gpio", "locked": true},
+    {"name": "CS", "gpio": "GPIO8", "block_id": "tft_154", "direction": "output", "bus_type": "spi", "locked": true},
+    {"name": "BLK_PWM", "gpio": "GPIO7", "block_id": "tft_154", "direction": "pwm", "bus_type": "pwm", "active_level": "high"},
+    {"name": "SENSOR_IN", "gpio": "GPIO4", "block_id": "mh_sensor", "direction": "adc", "bus_type": "adc"},
+    {"name": "LED_STATUS", "gpio": "GPIO2", "block_id": "status_led", "direction": "output", "bus_type": "gpio", "active_level": "high"},
+    {"name": "UART0_TXD", "gpio": "GPIO43", "block_id": "ch340c_autodl", "direction": "bus", "bus_type": "uart", "locked": true},
+    {"name": "UART0_RXD", "gpio": "GPIO44", "block_id": "ch340c_autodl", "direction": "bus", "bus_type": "uart", "locked": true}
+  ]
+}

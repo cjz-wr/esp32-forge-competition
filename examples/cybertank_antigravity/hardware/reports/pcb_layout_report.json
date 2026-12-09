@@ -1,0 +1,28 @@
+{
+  "passed": true,
+  "summary": {
+    "component_count": 24,
+    "track_count": 495,
+    "via_count": 81,
+    "obtuse_45_bends": 168,
+    "right_angle_90_bends": 0,
+    "acute_bends": 0,
+    "thin_power_trunks": 0,
+    "edge_clearance_violations": 0,
+    "module_envelope_count": 2,
+    "module_collision_violations": 0,
+    "error_count": 0,
+    "warning_count": 0
+  },
+  "errors": [],
+  "warnings": [],
+  "project": "CyberTank-ESP32S3-Antigravity",
+  "pcb": "PCB1",
+  "board_size_mm": "84x60mm (3307x2362mil)",
+  "mounting_holes": "4x M2.5 NPTH (98.4mil) at corners H1..H4",
+  "module_envelopes_verified": [
+    "MOD1_TFT154 (32x44mm)",
+    "MOD2_MHSENSOR (14x32mm)"
+  ],
+  "annotation_language": "zh-CN"
+}
