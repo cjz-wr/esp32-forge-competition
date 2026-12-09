@@ -18,9 +18,9 @@
 | 4× USB-A 口 | **SL2.1A** 4 口 USB Hub（`C192893`）+ 2× **EAST-USB226X1021** 双层堆叠 USB-A（`C9900057346`，共 4 口） |
 | 双 Type-C 口 | `USB_PWR1`（5V/3A 供电 + H618 `USB0` OTG/FEL 刷机）+ `USB_DBG1`（`CH340C` `C84681` 板载 `UART0` 调试串口） |
 | 无线 / 显示 / 音频 | **RTL8189ES-M** SDIO Wi-Fi 模组 + `IPX20279-001E` IPEX 天线座；1×8P SPI TFT 屏接口 `J_LCD`；**NS8002** 3W 功放 + `PH-2AW` 喇叭接口 |
-| 板框与层数 | **`98 × 85 mm`**（`≤ 10 × 10 cm`），**6 层高密 BGA 板**（Top / Inner1 GND / Inner2 Sig / Inner3 `VCC_DRAM` 1.1V 铜岛+Sig / Inner4 GND / Bottom GND） |
+| 板框与层数 | **`98 × 85 mm`**（`≤ 10 × 10 cm`），**6 层高密 BGA 板**（Top / Inner1 GND / Inner2 Sig / **Inner3 5 分区大电流电源平面**：`VBUS_5V` 3A 环带 + `VDD_CPU` + `VDD_GPU_SYS` + `VCC_DRAM` 1.1V + `+3V3` / Inner4 GND / Bottom GND） |
 | 器件 / 焊盘 / 网络 | **82 颗器件**（31 种立创实料）、**854 个焊盘**、**179 条网络**（含 67 条完整 LPDDR4X 总线） |
-| 布线与覆铜 | **2,692 条 45° 走线**、**618 颗过孔**（含盘中孔）、**5 层实心覆铜平面** |
+| 布线与覆铜 | **2,699 条 45° 走线**、**651 颗过孔**（含 0.15/0.30mm 盘中孔 + 30 颗大电流并联电源过孔 + 6 颗双晶振 GND 包地过孔）、**9 块实心覆铜平面** |
 | 原理图 ERC（原生严格） | **`0` Errors**（[global_erc_final.json](hardware/reports/global_erc_final.json)） |
 | PCB DRC（原生严格） | **`drcPassed: true` — `0` Clearance Errors / `0` Connection Errors（179/179 全连通）**（[live_pcb_audit.json](hardware/reports/live_pcb_audit.json)） |
 

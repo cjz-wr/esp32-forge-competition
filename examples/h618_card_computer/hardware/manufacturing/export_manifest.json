@@ -3,7 +3,7 @@
     "label": "Gerber",
     "ok": true,
     "path": "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\manufacturing\\Gerber_H618_Full_Discrete_SBC.zip",
-    "size_bytes": 525487,
+    "size_bytes": 579680,
     "orig_name": "Gerber_H618_Full_Discrete_SBC",
     "zip_entries": [
       "Gerber_TopLayer.GTL",

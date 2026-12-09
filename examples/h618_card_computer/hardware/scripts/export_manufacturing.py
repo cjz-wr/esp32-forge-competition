@@ -6,12 +6,12 @@ import sys
 import zipfile
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from eda_bridge import invoke_js_body
 
 SESSION = "189f95dd-211f-4eed-a1a0-8963ab38d382"
-MFG_DIR = Path(__file__).resolve().parent / "manufacturing"
+MFG_DIR = Path(__file__).resolve().parents[1] / "manufacturing"
 MFG_DIR.mkdir(parents=True, exist_ok=True)
 
 
