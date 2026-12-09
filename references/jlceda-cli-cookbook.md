@@ -143,8 +143,14 @@ const pnpFile    = await eda.pcb_ManufactureData.getPickAndPlaceFile('PickAndPla
 ```
 
 ### 配方 J：导出原理图几何快照 JSON（直接喂给 `scripts/schematic_layout_checker.py`）
+> **🚀 零手写 JS 快捷命令（强烈推荐弱模型直接使用）**：
+> ```bash
+> python <skill_dir>/scripts/eda_bridge.py snapshot-sch --session <SESSION_UUID> --out hardware/reports/sch_snapshot.json
+> python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
+> python <skill_dir>/scripts/run_gate.py --stage post-sch --project <project_dir>
+> ```
 ```js
-// 在已打开的 Schematic1 / P1 上执行，把返回 JSON 落盘后跑：
+// 如需自定义字段，也可在已打开的 Schematic1 / P1 上执行：
 // python <skill_dir>/scripts/schematic_layout_checker.py -i sch_snapshot.json --strict-zoning
 const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, false);
 const components = [];

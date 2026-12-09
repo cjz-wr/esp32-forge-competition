@@ -11,6 +11,7 @@ Strictly real-execution only:
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import platform
@@ -18,8 +19,142 @@ import shutil
 import string
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+
+BUILTIN_SNAPSHOT_SCH_JS = """
+const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, false);
+const components = [];
+const net_flags = [];
+let sheet_count = 0;
+for (const c of rawComps) {
+  const ct = String(c.getState_ComponentType() || '');
+  const des = String(c.getState_Designator() || '');
+  if (ct === 'Sheet' || des.startsWith('Drawing-')) { sheet_count++; continue; }
+  if (ct === 'NetFlag' || ct === 'NetPort') {
+    net_flags.push({ identification: ct, net: c.getState_Net(), x: c.getState_X(), y: c.getState_Y(), rot: c.getState_Rotation() || 0 });
+    continue;
+  }
+  const pins = (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId()))
+    .map(p => ({ num: String(p.getState_PinNumber()), x: p.getState_X(), y: p.getState_Y() }));
+  const xs = pins.length ? pins.map(p => p.x) : [c.getState_X()];
+  const ys = pins.length ? pins.map(p => p.y) : [c.getState_Y()];
+  components.push({
+    designator: des,
+    x: c.getState_X(),
+    y: c.getState_Y(),
+    bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+    pins,
+  });
+}
+const wires = (await eda.sch_PrimitiveWire.getAll()).map(w => ({
+  id: w.getState_PrimitiveId(),
+  net: w.getState_Net() || '',
+  line: w.getState_Line(),
+}));
+const rectangles = (await eda.sch_PrimitiveRectangle.getAll()).map(r => ({
+  x: r.getState_TopLeftX(),
+  y: r.getState_TopLeftY(),
+  width: r.getState_Width(),
+  height: r.getState_Height(),
+  lineType: r.getState_LineType(),
+}));
+const texts = (await eda.sch_PrimitiveText.getAll()).map(t => ({
+  x: t.getState_X(),
+  y: t.getState_Y(),
+  content: t.getState_Content(),
+}));
+const net_labels = (await eda.sch_PrimitiveNetLabel.getAll()).map(l => ({
+  net: l.getState_Net(),
+  x: l.getState_X(),
+  y: l.getState_Y(),
+}));
+return { wire_format: 'segments', sheet_count, components, net_flags, wires, rectangles, texts, net_labels };
+""".strip()
+
+BUILTIN_SNAPSHOT_PCB_JS = """
+const components = (await eda.pcb_PrimitiveComponent.getAll()).map(c => ({
+  des: c.getState_Designator(),
+  x: c.getState_X(),
+  y: c.getState_Y(),
+  rot: c.getState_Rotation() || 0,
+  layer: c.getState_Layer(),
+}));
+const pads = (await eda.pcb_PrimitivePad.getAll()).map(p => ({
+  des: p.getState_ComponentDesignator ? (p.getState_ComponentDesignator() || '') : '',
+  num: p.getState_PadNumber(),
+  net: p.getState_Net() || '',
+  x: p.getState_X(),
+  y: p.getState_Y(),
+  layer: p.getState_Layer(),
+  size: p.getState_Pad(),
+}));
+const tracks = (await eda.pcb_PrimitiveLine.getAll()).map(t => ({
+  net: t.getState_Net() || '',
+  layer: t.getState_Layer(),
+  x1: t.getState_StartX(),
+  y1: t.getState_StartY(),
+  x2: t.getState_EndX(),
+  y2: t.getState_EndY(),
+  width: t.getState_LineWidth(),
+}));
+const vias = (await eda.pcb_PrimitiveVia.getAll()).map(v => ({
+  net: v.getState_Net() || '',
+  x: v.getState_X(),
+  y: v.getState_Y(),
+  hole: v.getState_HoleDiameter(),
+  diameter: v.getState_Diameter(),
+}));
+return { components, pads, tracks, vias };
+""".strip()
+
+BUILTIN_AUDIT_SCH_JS = """
+const ercPassed = await eda.sch_Drc.check(true, false, false);
+const ercDetails = await eda.sch_Drc.check(true, false, true);
+const overlaps = await eda.sch_Document.checkComponentOverlaps();
+const img = await eda.sch_ManufactureData.getPngFile('schematic_preview.png');
+const buf = new Uint8Array(await img.arrayBuffer());
+let bin = '';
+for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+return { kind: 'sch', ercPassed, ercCount: (ercDetails || []).length, ercDetails: (ercDetails || []).slice(0, 20), overlaps: overlaps || [], pngBase64: btoa(bin) };
+""".strip()
+
+BUILTIN_AUDIT_PCB_JS = """
+const drcPassed = await eda.pcb_Drc.check(true, false, false);
+const drcDetails = await eda.pcb_Drc.check(true, false, true);
+const tab = await eda.dmt_EditorControl.getCurrentTab?.();
+const tabId = tab?.tabId;
+if (tabId) { await eda.dmt_EditorControl.zoomToAllPrimitives(tabId).catch(() => {}); }
+await new Promise(r => setTimeout(r, 250));
+const img = await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tabId);
+const buf = new Uint8Array(await img.arrayBuffer());
+let bin = '';
+for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+return { kind: 'pcb', drcPassed, drcCount: (drcDetails || []).length, drcDetails: (drcDetails || []).slice(0, 20), pngBase64: btoa(bin) };
+""".strip()
+
+
+def invoke_js_body(session: str, js_body: str, *, ext_uuid: str = "eda", timeout_ms: int = 60000) -> Dict[str, Any]:
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(js_body)
+        tmp_path = Path(tf.name)
+    try:
+        cli_args = [
+            "invoke",
+            "--session",
+            session,
+            "--ext-uuid",
+            ext_uuid,
+            "--timeout",
+            str(timeout_ms),
+            "--code-file",
+            str(tmp_path),
+        ]
+        return run_cli_command(cli_args, timeout=max(30, timeout_ms // 1000 + 10))
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def _windows_registry_candidates() -> List[Path]:
@@ -277,6 +412,19 @@ def main() -> int:
     p_ins = sub.add_parser("inspect-eprj3", help="Inspect a .eprj3 directory structure")
     p_ins.add_argument("--path", required=True)
 
+    p_snap_sch = sub.add_parser("snapshot-sch", help="Zero-JS built-in export of schematic geometry JSON for schematic_layout_checker.py")
+    p_snap_sch.add_argument("--session", required=True)
+    p_snap_sch.add_argument("--out", required=True, help="Output JSON file path")
+
+    p_snap_pcb = sub.add_parser("snapshot-pcb", help="Zero-JS built-in export of PCB geometry JSON for pcb_router.py & pcb_layout_checker.py")
+    p_snap_pcb.add_argument("--session", required=True)
+    p_snap_pcb.add_argument("--out", required=True, help="Output JSON file path")
+
+    p_audit = sub.add_parser("audit-live", help="Zero-JS built-in native ERC/DRC check + PNG preview export")
+    p_audit.add_argument("--session", required=True)
+    p_audit.add_argument("--kind", choices=["sch", "pcb"], required=True)
+    p_audit.add_argument("--out-dir", required=True, help="Directory to save JSON report and PNG preview")
+
     args = parser.parse_args()
     if args.cmd == "detect":
         res = detect_cli(probe_help=not args.no_probe)
@@ -326,6 +474,45 @@ def main() -> int:
         res = inspect_eprj3(Path(args.path))
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("valid") else 1
+    if args.cmd == "snapshot-sch":
+        res = invoke_js_body(args.session, BUILTIN_SNAPSHOT_SCH_JS)
+        val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
+        if res.get("ok") and isinstance(val, dict):
+            out_p = Path(args.out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(json.dumps({"ok": True, "out": str(out_p), "component_count": len(val.get("components", [])), "wire_count": len(val.get("wires", [])), "sheet_count": val.get("sheet_count", 0)}, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
+    if args.cmd == "snapshot-pcb":
+        res = invoke_js_body(args.session, BUILTIN_SNAPSHOT_PCB_JS)
+        val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
+        if res.get("ok") and isinstance(val, dict):
+            out_p = Path(args.out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(json.dumps({"ok": True, "out": str(out_p), "component_count": len(val.get("components", [])), "pad_count": len(val.get("pads", [])), "track_count": len(val.get("tracks", []))}, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
+    if args.cmd == "audit-live":
+        js = BUILTIN_AUDIT_SCH_JS if args.kind == "sch" else BUILTIN_AUDIT_PCB_JS
+        res = invoke_js_body(args.session, js)
+        val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
+        if res.get("ok") and isinstance(val, dict):
+            out_dir = Path(args.out_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            png_b64 = val.pop("pngBase64", "")
+            png_name = "schematic_preview.png" if args.kind == "sch" else "pcb_preview.png"
+            rep_name = "live_sch_audit.json" if args.kind == "sch" else "live_pcb_audit.json"
+            if png_b64:
+                (out_dir / png_name).write_bytes(base64.b64decode(png_b64))
+            (out_dir / rep_name).write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(json.dumps({"ok": True, "report": str(out_dir / rep_name), "preview": str(out_dir / png_name) if png_b64 else None, "summary": val}, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
     return 1
 
 

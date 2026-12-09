@@ -98,6 +98,13 @@ metadata:
   2. **EDA Single-Writer Lock（单写锁铁律）**：本机 `lceda-pro` CLI 绑定单一窗口 Session，**任意时刻只允许 Coordinator（唯一 EDA Writer）执行 `eda_bridge.py invoke`**；多页原理图/双方案 MUST 采用「子智能体并行写本地脚本 → 主协调者按队列顺序注入 EDA」模式，严禁多个子智能体同时发 `invoke` 抢占激活页或触发 `openProject()` 重载冲突；
   3. **跨平台优雅降级**：若当前运行平台不支持子智能体（或触发配额限制），MUST 自动无痛降级为 `single` 顺序执行并记录说明，严禁阻塞主流程。
 
+### 2.4 轻量 / 弱模型防翻车模式（Weak / Small / Text-Only Model Guard）
+当运行在参数较小、工具调用易错或纯文本无视觉能力的模型上时，**MUST 启用确定性防翻车护栏**（把流程记忆、API 写法与坐标排错交给脚本，严禁模型盲猜）：
+1. **强制单智能体**：保持 `execution_mode = single`，不开启多子智能体并发，不一次加载多份参考文档；
+2. **单一阶段门禁入口**：每过一个大阶段只需调用 **1 条命令** `python <skill_dir>/scripts/run_gate.py --stage pre-eda|post-sch|post-pcb|pre-delivery --project <dir>`，严格照 JSON 中的 `blocking_fixes[].fix_hint` 与 `next_action` 逐项修改（同一错误最多重试 **3 轮**，超限即停在 `WAIT_USER` 避免死循环）；
+3. **零手写 JS 优先**：优先直接用 `scripts/eda_bridge.py snapshot-sch | snapshot-pcb | audit-live` 完成快照导出、ERC/DRC 体检与 PNG 出图，并优先套用 `templates/subcircuits/` 已验证子电路积木；
+4. **无视觉诚实降级**：纯文本模型仍须用 `audit-live` 导出 `schematic_preview.png` / `pcb_preview.png` 后明确提示用户肉眼复核，严禁伪称视觉通过。
+
 ---
 
 ## 3. 双工作流执行手册（映射至 9 态状态机）
@@ -195,7 +202,8 @@ metadata:
 | `scripts/datasheet_extractor.py` | 从官方 Datasheet 摘录或卖家文字中零幻觉提取引脚顺序、电压、物理尺寸并生成 `datasheets/modules/<id>.md` |
 | `scripts/validate_esp32_rules.py` | 确定性硬校验（`R001~R017`）：ESP32 引脚冲突、电源余量、Type-C CC、强电红线、10×10cm 免费窗、自动烧录、模块 3D 尺寸与防双 LDO/重复上拉 |
 | `scripts/hw_impact_graph.py` | 构建软硬件依赖图谱，计算改版 Blast Radius（引脚/电源/总线/BOM/固件）并生成 ECO 变更单 |
-| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、运行 `session-list`/`doc-search`/`invoke` 与校验 `.eprj3` 工程结构 |
+| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、运行 `session-list`/`doc-search`/`invoke`、零手写 JS 内置 `snapshot-sch`/`snapshot-pcb`/`audit-live` 及校验 `.eprj3` 工程结构 |
+| `scripts/run_gate.py` | 轻量/弱模型防翻车单一门禁总控（`pre-eda`/`post-sch`/`post-pcb`/`pre-delivery`），每条报错均附精确 `fix_hint` 与 `next_action` |
 | `scripts/schematic_layout_checker.py` | 确定性原理图布局规范校验器（`SCH-L01~L10`：网格与 ≥10/20 格间距、正交防穿体、细实线分框禁虚线与互叠、电源地朝向、必带红框、禁 4 线十字、禁文本 GND、反碎片化直连） |
 | `scripts/pcb_router.py` | 确定性双层 A* PCB 自动布线器（45° 钝角自动倒角禁直角、拆线重布、细间距 Type-C 扇出、通孔禁重孔、天线净空与 GND 缝合过孔） |
 | `scripts/pcb_layout_checker.py` | 确定性 PCB 布局与走线质量校验器（`PCB-Q01~Q10`：0 直角/锐角、天线净空、去耦距离、主电源加粗、板边净距、模块 3D 防撞与 SMT/手焊元件/定位孔间距硬限制） |

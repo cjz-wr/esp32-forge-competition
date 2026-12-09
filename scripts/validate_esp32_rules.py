@@ -141,6 +141,9 @@ def validate_hardware(
 
     # PinMap checks: R003, R004, R005, R006, R007, R011
     signals = pinmap.get("signals", [])
+    used_gpios = {s.get("gpio", "") for s in signals if s.get("gpio")}
+    free_safe_gpios = [g for g in fam_rule["safe_gpio_pool"] if g not in used_gpios]
+    safe_hint_list = ", ".join((free_safe_gpios or fam_rule["safe_gpio_pool"])[:6])
     gpio_map: Dict[str, List[Dict[str, Any]]] = {}
     i2c_addrs: Dict[str, List[str]] = {}
     has_octal_psram = bool(mcu.get("has_octal_psram", False))
@@ -158,7 +161,7 @@ def validate_hardware(
             add_err(
                 "R004",
                 f"Signal '{sname}' ({sig.get('block_id')}) uses {family} strapping pin {gpio}, risking boot failure.",
-                f"Reassign '{sname}' to a safe GPIO from: {', '.join(fam_rule['safe_gpio_pool'][:6])}",
+                f"Reassign '{sname}' from {gpio} to a free safe GPIO: [{safe_hint_list}]",
             )
 
         # R005: Flash / PSRAM reserved pins
@@ -166,13 +169,13 @@ def validate_hardware(
             add_err(
                 "R005",
                 f"Signal '{sname}' uses internal SPI Flash reserved pin {gpio} on {family}.",
-                "Never connect external peripherals to SPI Flash pins; choose from safe_gpio_pool.",
+                f"Move '{sname}' off SPI Flash pin {gpio} to a free safe GPIO: [{safe_hint_list}]",
             )
         if has_octal_psram and gpio in fam_rule["psram_reserved_pins"]:
             add_err(
                 "R005",
                 f"Signal '{sname}' uses Octal PSRAM reserved pin {gpio} on {family}.",
-                "Choose a GPIO outside PSRAM reserved pins (GPIO35/36/37 on ESP32-S3 Octal).",
+                f"Move '{sname}' off Octal PSRAM pin {gpio} to a free safe GPIO: [{safe_hint_list}]",
             )
 
         # R006: ADC2 + Wi-Fi conflict
@@ -180,7 +183,7 @@ def validate_hardware(
             add_err(
                 "R006",
                 f"Analog signal '{sname}' uses ADC2 pin {gpio} while Wi-Fi is enabled (ADC2 unavailable during Wi-Fi).",
-                "Move analog input to an ADC1-capable GPIO.",
+                "Move analog input to an ADC1-capable GPIO (e.g., GPIO1/GPIO2/GPIO4 on ESP32-S3 or GPIO0..4 on ESP32-C3).",
             )
 
         # R007: Input-only pin check
@@ -188,7 +191,7 @@ def validate_hardware(
             add_err(
                 "R007",
                 f"Signal '{sname}' drives input-only pin {gpio} on {family} as '{direction}'.",
-                "Use an output-capable GPIO.",
+                f"Reassign '{sname}' to an output-capable free safe GPIO: [{safe_hint_list}]",
             )
 
         # Collect I2C addresses
@@ -212,7 +215,7 @@ def validate_hardware(
             add_err(
                 "R003",
                 f"GPIO conflict on {gpio}: assigned to multiple incompatible signals {names}.",
-                "Assign distinct GPIOs or verify bus sharing semantics.",
+                f"Keep one signal on {gpio} and reassign the other to a free safe GPIO: [{safe_hint_list}]",
             )
 
     # R011: Duplicate I2C addresses
