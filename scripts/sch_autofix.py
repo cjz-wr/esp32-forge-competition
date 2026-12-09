@@ -168,9 +168,22 @@ def inspect_blueprint_geometry(
 
 
 def autofit_blueprint(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
-    """Expand/reflow zone boxes cleanly around real pin bboxes and upgrade to A3 when required."""
+    """Snap components to 10-unit grid, expand/reflow zone boxes cleanly around real pin bboxes, and upgrade to A3."""
     fixed = json.loads(json.dumps(bp))
     actions: List[str] = []
+
+    # 0. Snap any off-grid (e.g. .5 half-grid) component x/y coordinates to 10-unit grid (eliminates SCH-L01 warnings!)
+    snapped_refs: List[str] = []
+    for comp in fixed.get("components", []):
+        if "x" in comp and "y" in comp:
+            ox, oy = float(comp["x"]), float(comp["y"])
+            nx, ny = _snap10(ox), _snap10(oy)
+            if abs(nx - ox) > 1e-6 or abs(ny - oy) > 1e-6:
+                comp["x"] = nx
+                comp["y"] = ny
+                snapped_refs.append(str(comp.get("ref", "?")))
+    if snapped_refs:
+        actions.append(f"Snapped {len(snapped_refs)} off-grid component(s) to 10-unit grid: {', '.join(snapped_refs)}.")
 
     bboxes = _real_comp_bboxes(pins_data, pad=10.0)
     zones = fixed.get("zones", [])

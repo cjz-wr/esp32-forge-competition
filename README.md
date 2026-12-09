@@ -41,7 +41,7 @@
 | **分流零幻觉选型 + 灵活组装** | 依赖模型记忆选器件 | **板上单颗元器件锚定立创商城（LCSC）现货 C 料号与 SMT 基础库**；**外接成品模块主查淘宝/京东/拼多多**；缺引脚/尺寸资料严禁捏造，附链接转 `WAIT_USER`；支持纯模块/纯元件/逐块混搭/AI 无脑推荐 |
 | **双工作流防遗忘 & 改版 ECO** | 长流程易遗忘、改版易破坏旧板 | 内嵌完整绿地新建 + 增量改版双工作流协议（`.workflow/` 拆章状态机、中断恢复、Git 小步提交、**软硬件双图谱 Blast Radius + ECO 变更单**） |
 | **软硬单一事实源（SSOT）** | 不涉及嵌入式固件 | `spec/pinmap.json` 同步驱动 `.eprj3` 网表与 `board_pins.h`，自动产出 **乐鑫官方 ESP-IDF（首选）+ Arduino/PlatformIO** 自检与业务固件并真实编译通过 |
-| **双速渐进交付 + 无黑盒确定性路由** | 单一模式或黑盒原生自动布线 | 开场一键选择 **🏆 质量优先（默认）** 或 **⚡ 速度优先 Fast-Track（`fast_pipeline.py`）**，极速交付 2D 实物图后支持**原地无损升级**；全程禁黑盒原生自动布线，采用自研确定性 45° A* 路由器（去耦优先 + `20mil` 电源 + 晶振 0 过孔 + `12mil` 自动降级）与 `auto_silkscreen` 自动避焊盘丝印 |
+| **三档渐进交付 + 无黑盒确定性路由** | 单一模式或黑盒原生自动布线 | 开场一键选择 **🏆 `quality`（默认 45 条全检）** / **⚡ `speed`（均衡提速）** / **🚀 `turbo`（3~6 分钟零文书直出 2D PCB）**，规则物理隔离消除推理模型合规焦虑，支持**原地无损升级**；全程禁黑盒原生自动布线，采用自研确定性 45° A* 路由器（支持 `POLYGON` Type-C 扇出、去耦优先、`20mil` 电源自动颈缩、晶振 0 过孔、`12mil` 自动降级）与 `auto_silkscreen` 自动避焊盘丝印 |
 | **纯 CLI 防误操 & 多智能体并行** | 易被桌面代理误走 `computer-use` | 内置 Anti-`computer-use` 纯 CLI 铁律与 `references/jlceda-cli-cookbook.md`；开场可选单智能体或 **多子智能体协同并行（SSOT 锁 + EDA 单写锁）** |
 
 ---
@@ -58,7 +58,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（63 项确定性规则、布线、丝印、快速构建器、双速流水线、高速 SI/PI、原理图/PCB/DFM 与基准测试）
+# 1. 运行全量单元测试（64 项确定性规则、布线、丝印、快速构建器、三档流水线、高速 SI/PI、原理图/PCB/DFM 与基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）

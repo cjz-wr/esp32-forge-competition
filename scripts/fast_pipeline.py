@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Deterministic End-to-End Hardware Pipeline for ESP32-Forge (Zero Black-Box Autorouter).
 
-Supports two coordinated delivery tracks sharing the same SSOT (`spec/` + `.workflow/` + `.eprj3`):
-  1. `--mode speed` (Fast-Track, 5-8 min even on lightweight models like DeepSeek):
-     Runs pre-eda -> sch_builder place -> sch_autofix --auto-fit -> sch_builder wire -> audit-live sch
-     -> pcb_builder layout -> pcb_router (v2 decoupling-first + 20mil power + 12mil fallback)
-     -> pcb_builder apply-route (auto-silkscreen + dual solid GND pours) -> audit-live pcb (2D PNG + siPiAudit).
-     Always enforces R001-R017, ERC=0, DRC=0, and emits a structured post-delivery prompt asking whether
-     the user wants to upgrade in-place to full Quality-First production deliverables.
-  2. `--mode quality` / `--mode quality-upgrade`:
-     In-place upgrade on an existing Fast-Track or greenfield project (never redraws from scratch!):
-     runs full 45-rule gates (`pre-eda`, `post-sch`, `post-pcb`, `pre-delivery`), checks visual & firmware
-     readiness, and emits exact next actions for 2-5 round visual polish, ESP-IDF build, and 5-doc delivery.
+Supports three progressive delivery tiers sharing the same `.eprj3` project (in-place upgrade, never redraw!):
+  1. `--mode turbo` (Ultra-Fast 3-6 min direct-to-2D-PCB, ideal for rapid demos & reasoning models like DeepSeek):
+     Skips `.workflow/` paperwork, `pre-eda`, and `schematic_layout_checker` nitpicking; enforces native
+     ERC=0, DRC=0, deterministic 45-deg A* router (v2 decoupling-first + 20mil power + 12mil fallback) +
+     auto-silkscreen + 2D render, then proactively asks whether to upgrade in-place to `speed` or `quality`.
+  2. `--mode speed` (Balanced Fast-Track, 8-12 min):
+     Runs pre-eda -> sch_builder place -> sch_autofix -> sch_builder wire -> audit-live sch
+     -> pcb_builder layout -> pcb_router v2 -> pcb_builder apply-route -> audit-live pcb (2D PNG + siPiAudit).
+  3. `--mode quality` / `--mode quality-upgrade` (Production-Grade 45-Rule Full Suite):
+     In-place upgrade on an existing Turbo or Speed project (never redraws from scratch!):
+     runs full 45-rule gates (`pre-eda`, `post-sch`, `post-pcb`, `pre-delivery`) and emits exact checklist
+     for 2-5 round visual polish, official ESP-IDF compilation, and 5-doc user delivery bundle.
 """
 
 from __future__ import annotations
@@ -137,9 +138,16 @@ def build_quality_upgrade_commands(project: Path) -> List[Dict[str, Any]]:
     ]
 
 
+POST_TURBO_UPGRADE_PROMPT = (
+    "🚀 极速直出版已交付（原生 ERC=0、DRC=0、45° 确定性走线、自动避焊盘丝印与 2D 实物渲染图已就绪）！"
+    "当前极速版省略了：.workflow/ 工程档案、45 条规则零 Warning 全检（SCH-L01~L10 / PCB-Q01~Q13 高速 SI-PI / S001~S005）、"
+    "2~5 轮视觉精修、官方 ESP-IDF 固件编译与 5 件套小白文档。"
+    "是否现在直接在当前工程上【原地无损升级】为「⚡ 均衡提速版」或「🏆 质量优先完整打板版」？（不推倒重画）"
+)
+
 POST_SPEED_UPGRADE_PROMPT = (
-    "⚡ 极速版已交付（原生 ERC=0、DRC=0、2D 渲染图与基础制造文件已就绪）！"
-    "当前极速版省略或精简了：2~5 轮多模态视觉精修、45 条规则零 Warning 全项复检（含 PCB-Q11~Q13 高速 SI/PI 与丝印精排）、"
+    "⚡ 均衡提速版已交付（原生 ERC=0、DRC=0、2D 渲染图与基础制造文件已就绪）！"
+    "当前提速版省略或精简了：2~5 轮多模态视觉精修、45 条规则零 Warning 全项复检（含 PCB-Q11~Q13 高速 SI/PI 与丝印精排）、"
     "ESP-IDF 固件真实编译以及 5 件套小白交付文档。"
     "是否现在直接在当前 .eprj3 工程上【原地无损升级】为「🏆 质量优先完整打板版」？（不推倒重画，只补精修、全检、固件与文档）"
 )
@@ -154,14 +162,18 @@ def run_pipeline(
     skip_pre_eda: bool = False,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    effective_skip_pre_eda = skip_pre_eda or (
-        mode == "speed" and not dry_run and not (project / "spec" / "pinmap.json").exists()
+    is_fast_track = mode in ("turbo", "speed")
+    effective_skip_pre_eda = (
+        skip_pre_eda
+        or mode == "turbo"
+        or (mode == "speed" and not dry_run and not (project / "spec" / "pinmap.json").exists())
     )
     steps = (
         build_speed_commands(project, session, project_name=project_name, skip_pre_eda=effective_skip_pre_eda)
-        if mode == "speed"
+        if is_fast_track
         else build_quality_upgrade_commands(project)
     )
+    upgrade_prompt = POST_TURBO_UPGRADE_PROMPT if mode == "turbo" else POST_SPEED_UPGRADE_PROMPT
     if dry_run:
         result: Dict[str, Any] = {
             "ok": True,
@@ -171,21 +183,21 @@ def run_pipeline(
             "step_count": len(steps),
             "steps": [{"id": s["id"], "title": s["title"], "cmd": s["cmd"]} for s in steps],
         }
-        if mode == "speed":
-            result["post_delivery_upgrade_prompt"] = POST_SPEED_UPGRADE_PROMPT
+        if is_fast_track:
+            result["post_delivery_upgrade_prompt"] = upgrade_prompt
             result["upgrade_command"] = f"python {SCRIPTS_DIR / 'fast_pipeline.py'} --project {project} --mode quality-upgrade"
         else:
             result["quality_polish_checklist"] = [
-                "Run 2-5 rounds of multimodal visual inspection on schematic_preview.png + pcb_2d_preview.png",
-                "Resolve all PCB-Q01~Q13 (including GND plane integrity & decoupling proximity) and S001~S005 silkscreen warnings",
+                "Load references/quality-mode-rules.md and run 2-5 rounds of multimodal visual inspection on schematic_preview.png + pcb_2d_preview.png",
+                "Resolve all SCH-L01~L10, PCB-Q01~Q13 (including GND plane integrity & decoupling proximity) and S001~S005 silkscreen warnings",
                 "Compile official ESP-IDF firmware synced with spec/pinmap.json",
                 "Complete all 5 user delivery docs in docs/ (final-report, procurement-list, jlcpcb-order-guide, bringup-flashing-guide, user-manual)",
                 "Re-export final Gerber ZIP, BOM CSV, and CPL CSV",
             ]
         return result
 
-    if mode == "speed" and not session:
-        return {"ok": False, "error": "--session is required for live --mode speed execution (or pass --dry-run)"}
+    if is_fast_track and not session:
+        return {"ok": False, "error": f"--session is required for live --mode {mode} execution (or pass --dry-run)"}
 
     results = []
     for s in steps:
@@ -208,28 +220,28 @@ def run_pipeline(
             }
 
     out: Dict[str, Any] = {"ok": True, "mode": mode, "results": results}
-    if mode == "speed":
-        out["post_delivery_upgrade_prompt"] = POST_SPEED_UPGRADE_PROMPT
+    if is_fast_track:
+        out["post_delivery_upgrade_prompt"] = upgrade_prompt
         out["upgrade_command"] = f"python {SCRIPTS_DIR / 'fast_pipeline.py'} --project {project} --mode quality-upgrade"
     return out
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="ESP32-Forge Fast-Track & In-Place Quality-Upgrade Pipeline")
+    parser = argparse.ArgumentParser(description="ESP32-Forge 3-Tier (Turbo / Speed / Quality-Upgrade) Pipeline")
     parser.add_argument("--project", required=True, help="Target hardware project directory")
     parser.add_argument(
         "--mode",
-        choices=["speed", "quality", "quality-upgrade"],
+        choices=["turbo", "speed", "quality", "quality-upgrade"],
         default="speed",
-        help="Execution mode: 'speed' (Fast-Track 5-8 min) or 'quality-upgrade' (in-place full 45-rule upgrade)",
+        help="Execution tier: 'turbo' (3-6 min zero-paperwork), 'speed' (8-12 min balanced), or 'quality-upgrade' (in-place full 45-rule upgrade)",
     )
-    parser.add_argument("--session", help="Live JLCEDA Pro session UUID (required for live --mode speed)")
+    parser.add_argument("--session", help="Live JLCEDA Pro session UUID (required for live --mode turbo/speed)")
     parser.add_argument("--project-name", help="Optional JLCEDA project name to auto-create & open before placing parts")
-    parser.add_argument("--skip-pre-eda", action="store_true", help="Skip ESP32 pre-eda spec gate (for zero-paperwork fast-track or non-ESP32 circuits)")
+    parser.add_argument("--skip-pre-eda", action="store_true", help="Skip ESP32 pre-eda spec gate (auto-enabled in --mode turbo)")
     parser.add_argument("--dry-run", action="store_true", help="Print resolved pipeline plan without running commands")
     args = parser.parse_args(argv)
 
-    norm_mode = "speed" if args.mode == "speed" else "quality-upgrade"
+    norm_mode = args.mode if args.mode in ("turbo", "speed") else "quality-upgrade"
     report = run_pipeline(
         Path(args.project).resolve(),
         mode=norm_mode,

@@ -1,0 +1,88 @@
+# ESP32-Forge 质量优先模式全量工程细则（45 条确定性规则 + 视觉自愈 + 5 件套交付）
+
+> **何时加载本文档**：仅在 **`🏆 quality`（质量优先 · 默认推荐）** 或 **`--mode quality-upgrade`（原地升级）** 时读取并全量执行。  
+> 在 **`🚀 turbo`（极速直出）** 模式下 **MUST NOT** 加载本文档，以免增加长思维链模型的合规焦虑与多余轮次。
+
+---
+
+## 1. 选型、自动烧录与组装形态细则
+
+1. **ESP32 家族与小白默认免按键自动烧录**：
+   - 经典 `ESP32`（无原生 USB）：强制默认 `CH340C（基础库免晶振）+ 双 NPN 三极管（SS8050 `C2149`，严禁误选 PNP `C2150`）` DTR/RTS 自动下载电路（接 `UART0` + `EN` + `GPIO0`）；`CH340C` 优先 3.3V 共轨（`VCC`+`V3` 接 `+3V3`+100nF）。
+   - `ESP32-C3 / S3 / C6`（自带原生 USB-JTAG）：默认启用原生 USB-JTAG 自动下载 + `EN` RC 延时（10kΩ+100nF）+ 物理 `BOOT/RST` 救砖按键，并向纯小白提供加配 `CH340C + DTR/RTS` 独立串口防假死选项（注意真实 BOOT 脚：**C3/C6 为 `GPIO9`，S3/经典 ESP32 为 `GPIO0`**）。
+2. **四平台分流零幻觉选型与主动联网优先**：
+   - **板上元器件（`discrete_smt` / `discrete_hand`）**：100% 源自嘉立创官方系统库（立创商城 LCSC），通过 `scripts/lcsc_lookup.py` + `eda_bridge.py search-parts`（底层 `eda.lib_Device.batchSearchDevices({ uid: 'lcsc' })`）锁死现货 `Cxxxxxx`；严禁编造 `C` 编号、严禁调 `eda.lib_Device.search()` 抓社区伪编号 `C99xxxxxxx`、严禁手画假器件符号。
+   - **外接成品模块（`module_header` / `module_solder`）**：以淘宝、京东、拼多多为主检索渠道（立创商城作备选），PCB 上落为「立创标准排母/排针 + 实体模块 3D 投影占位框（`R017`/`PCB-Q09`）」。
+   - **主动联网优先 & 严禁反复追问**：常规器件与公开常见模块（`ST7789`、`SSD1306`、`AHT20/DHT11`、`MH-Sensor`、`WS2812B`、`SG90` 等）MUST 优先联网检索 + `references/module_footprints.json` 自主核实并记入 `.workflow/decision.md`；仅冷门/定制模块查无准确线序或尺寸时才转 `WAIT_USER` 附商品链接请用户核实。
+3. **五种组装形态**：`module_only`（纯模块插接/直焊）、`discrete_hand`（手焊 0805/SOP）、`discrete_smt`（嘉立创 SMT 基础库）、`hybrid`（逐块混搭）、`auto`（AI 推荐首选或多方案对比）。
+4. **免费打样窗口（`R015`）**：默认优先 **`≤ 100×100mm`**（推荐 `≤ 99×99mm` 预留 1mm 公差）2 层板免费打样窗口；确需大板须经用户确认并设 `free_prototype_eligible: false`。
+
+---
+
+## 2. 原理图正规化硬规范（`SCH-L01 ~ SCH-L10`，0 Error / 0 Warning）
+
+- **标准红框图纸与标题栏避让（`SCH-L05`）**：MUST 使用嘉立创标准红色图框与右下角标题栏（单页 ≥10 颗器件或 3+ 功能区升级标准 A3 `Drawing-Symbol_A3` `1655×1170`，严禁只改标题栏文字假装 A3），`modifySchematicPageTitleBlock` 设 `showValue: false` 避重影；整体左→右信号流（左：USB/供电 → 中：主控与复位/烧录 → 右：显示/传感器/外设），避开右下角标题栏区（A4 `X∈[460,1155], Y∈[15,195]`；A3 `X∈[940,1635], Y∈[15,205]`）。
+- **模块化细实线分框严禁虚线与互叠（`SCH-L03`）**：≥4 颗器件时用 `SCH_PrimitiveRectangle`（细实线 `lineType=0`、`lineWidth=1`、透明填充 `'none'`，**严禁虚线框**）与标题文本分区，所有分框与左下角说明框严格互不重叠（留 ≥20~30 格走廊间隙）；关键接口旁标电压/线序警示。
+- **反碎片化直连与电源/地符号铁律（`SCH-L04 / L09 / L10`）**：
+  - 同组局部电路（LDO+电容、EN RC+按键、R+LED、排母+上拉、自动烧录三极管+基极电阻、USB+CC/ESD）MUST 用正交实线直接连通，严禁拆成满屏孤立短线头只靠网标隔空连接；跨区总线标签短引线固定 `20~30` 格；
+  - `GND` 100% 禁止纯文本冒充，MUST 接朝下标准地符号（`createNetFlag('Ground', ...)`，`rot=0`）；电源接朝上标准电源符号（`rot=0`），严禁倒置（`rot=180`）。
+- **10 格对齐、器件最小间距与禁 4 线十字（`SCH-L01 / L02 / L07 / L08`）**：
+  - 器件对齐 10 格标准网格（可用 `scripts/sch_autofix.py --auto-fit` 自动吸附 10 格并撑大蓝框）；相邻器件本体净距硬底线 `≥ 10` 单位、推荐 `≥ 20` 单位；100% 正交导线、禁斜线、禁穿器件本体、禁 4 线 `+` 十字交叉（拆错位 T 型）；未用引脚用 `pinObj.setState_NoConnected(true); await pinObj.done()` 安全标 `NC`（严禁调 `sch_PrimitivePin.modify`）。
+- **门禁脚本**：运行 `scripts/schematic_layout_checker.py --strict-zoning` 达 **0 Error / 0 Warning** + `eda.sch_Document.checkComponentOverlaps()` 为 `[]` + 原生 **ERC = 0**。
+
+---
+
+## 3. PCB 工程布局、间距与高速 SI/PI 硬门禁（`PCB-Q01 ~ PCB-Q13` + `S001 ~ S005`）
+
+- **RF 天线净空与边界 GND 缝合（`PCB-Q02`）**：ESP32 板载天线伸出板边或置于无铜净空区（`Y > antenna_keepout_y`），禁器件/过孔/铺铜侵入；紧邻净空边界布 GND 缝合过孔阵。
+- **45° 钝角走线、去耦优先与主电源加粗（`PCB-Q01 / Q03 / Q07 / Q08`）**：
+  - 全板铜箔拐角 MUST 为 135°（45° 倒角）或圆弧，0 直角/锐角；去耦电容紧贴 IC 电源脚；主 5V/3.3V 干线宽 ≥15~20mil（`pcb_router.py` 默认 `20mil`）；导线与过孔距板边 ≥12mil（0.3mm）；贴片阻容 LED 优先 `0°/90°` 正放避 `180°` 倒置。
+- **插件模块 3D 物理体型投影避让（`R017` + `PCB-Q09`）**：
+  - 按真实机身长×宽×偏置×朝向×排母高度在顶层丝印标占位框；严禁 4 类撞件：① 机身无意超板框；② 遮盖 2.4GHz 天线净空区；③ 压住按键/Type-C/排母/定位孔/LED；④ 双模块互撞（留 ≥0.5mm 间隙）。8.5mm 排母抬高下方可放 ≤1.8mm 矮贴片，贴板直焊下方禁放任何器件。
+- **PCB 元件间距 DFM 硬限制（`PCB-Q10`）**：
+  - 同面封装零重叠（`gap < 0` 拦截）；
+  - `SMD ↔ SMD`：SMT 硬底线 `≥ 0.30 mm`（推荐 `0.50 mm`），手焊硬底线 `≥ 0.80 mm`（推荐 `1.20 mm`）；
+  - IC/模组/高大件/按键/接口周边：SMT `≥ 0.50 mm`（推荐 `1.00 mm`），手焊 `≥ 1.00 mm`（推荐 `1.50 mm`）；
+  - M2.5 定位孔（`MH1~MH4`）周边半径 `≥ 3.0 mm`（`118 mil`）禁放器件；非靠边贴片距板边 `≥ 0.50 mm`（推荐 `1.00 mm`）。
+- **多层 / BGA / 高速板专属 SI/PI 硬门禁（`PCB-Q11 ~ PCB-Q13`）**：
+  - **`PCB-Q11`**：严禁信号线割裂内层 GND 参考地平面（如 `Inner1`/`Inner4`）与大面积孤立死铜；
+  - **`PCB-Q12`**：BGA/DDR 高速器件需审查去耦电容密度/距离及大电流电源平面/干线宽度；
+  - **`PCB-Q13`**：晶振回路最短路径/0 过孔/下方禁布 + DDR/USB/ETH 高速差分对偏斜（≤0.25mm）+ 50Ω RF 微带线检查；同步审查 `eda_bridge.py audit-live` 返回的实时 `siPiAudit`，对裸片 BGA/LPDDR 未完成原厂逐脚审图时必须如实标注风险分级。
+- **丝印防重叠强制门禁（`S001 ~ S005`）**：
+  - 全部人类可读丝印跟随用户对话语言，多针排母保留 1 对 1 短丝印；运行 `scripts/silkscreen_checker.py --auto-fix` 达 0 丝印互叠、0 压焊盘/过孔、0 器件遮挡、0 超板框、字高 ≥30mil / 线宽 ≥6mil / 禁 180° 倒置。
+- **门禁脚本**：运行 `scripts/pcb_layout_checker.py` + `scripts/check_jlcpcb_dfm.py` + `scripts/silkscreen_checker.py` 达 **0 Error / 0 Warning**，原生 **DRC = 0 & 飞线 = 0**。
+
+---
+
+## 4. 多模态视觉 2~5 轮自愈闭环清单
+
+1. **原理图 6 点视觉核验（`reports/schematic_preview.png`）**：
+   - ① 标准红框与右下角标题栏真实可见（大工程确为 `A3`）无重影/截断；
+   - ② 所有分框与说明框均为整洁细实线（无虚线）、完整包住器件且互不重叠；
+   - ③ 同组局部电路实线直连，无满屏孤立散件；
+   - ④ 网标/引脚号/型号文字零重叠（无 `GNDGND`、`+3V3+3V3`）且无红色 ERC `×`；
+   - ⑤ 电源朝上、地朝下，无文本冒充 GND；
+   - ⑥ 标注语言跟随用户对话且无乱码。
+   - 检出瑕疵即改 `sch_blueprint.json` 并重跑 `place/wire/audit-live`，**迭代 2~5 轮直至整洁**。
+2. **PCB 6 点双图视觉核验（`reports/pcb_preview.png` + `reports/pcb_2d_preview.png`，布线前后双看图）**：
+   - ① 所有位号均在板框内且不压焊盘/过孔/器件外框；
+   - ② 顶层功能丝印与接口/按键精准对应，底层品牌/防呆丝印成块对齐；
+   - ③ 全板 45° 走线流畅无乱绕或死铜；
+   - ④ 天线净空区、边界 GND 缝合孔与四角定位孔一目了然；
+   - ⑤ 插件模块实体投影避开按键/Type-C/定位孔/RF 天线与其他模块；
+   - ⑥ 顶底层标注语言一致且无裁切。
+   - 检出瑕疵即改 `pcb_blueprint.json` 并重跑，**迭代 2~5 轮直至整洁**（纯文本无视觉模型导出截图后提示用户复核）。
+
+---
+
+## 5. 文档严格分离、ESP-IDF 固件与 5 件套用户交付包
+
+- **工作流文档仅放 `.workflow/`**：`readme/`、`plan/`、`AGENTS.md`、`tree.md`、`decision.md`；Bootstrap 初始化运行 `scripts/workflow_init.py` + `scripts/knowledge_index.py full-index`，每逻辑单元提交前运行 `incremental-sync` 并做 Conventional Commit。
+- **固件联动编译（官方 ESP-IDF 首选）**：运行 `scripts/firmware_gen.py` 从 `spec/pinmap.json` 生成 `board_pins.h`、Bring-up 自检与业务工程（官方 `ESP-IDF` 首选，`Arduino IDE` / `PlatformIO` 可选），并执行真实编译检查。
+- **面向用户的 5 件套交付文档仅放 `docs/`（跟随用户语言）**：
+  1. `docs/final-report.md` — 最终决策对比、Mermaid 架构与供电树、三轨验收凭证与引脚总表；
+  2. `docs/procurement-list.md` — 分平台采购清单（立创商城 `Cxxxxxx` 板上件 + 淘宝/京东/拼多多成品模块/辅材 + 总预算）；
+  3. `docs/jlcpcb-order-guide.md` — 嘉立创 10×10cm 免费打样与 SMT 基础库下单抄作业指南；
+  4. `docs/bringup-flashing-guide.md` — 首测分段通电验板与 ESP-IDF 烧录排错手册；
+  5. `docs/user-manual.md` — 产品使用说明书（丝印对照、装配指南、开机操作、安全注意事项与规格总表）。
+- **制造包导出**：`Gerber.zip`、`BOM_LCSC.csv`、`PickAndPlace.csv`（全在线模式交付前额外导出 `.eprj3` 备份）。

@@ -333,7 +333,34 @@ try {
     }
   }
 } catch (e) {}
-return { kind: 'pcb', drcPassed, drcCount: (drcDetails || []).length, drcDetails: (drcDetails || []).slice(0, 20), siPiAudit, pngBase64, png2dBase64 };
+const compactDrc = (raw) => {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const grp of raw.slice(0, 10)) {
+    const subList = Array.isArray(grp && grp.list) ? grp.list : [];
+    const samples = [];
+    let totalItems = 0;
+    for (const sub of subList) {
+      const items = Array.isArray(sub && sub.list) ? sub.list : [sub];
+      totalItems += items.length;
+      for (const it of items) {
+        if (samples.length < 8) {
+          samples.push({
+            net: (sub && sub.name) || (it && it.net) || '',
+            type: (it && it.errorType) || (grp && grp.name) || '',
+            obj1: (it && it.obj1 && (it.obj1.suffix || it.obj1.typeName)) || '',
+            obj2: (it && it.obj2 && (it.obj2.suffix || it.obj2.typeName)) || '',
+          });
+        }
+      }
+    }
+    out.push({ name: (grp && grp.name) || 'DRC', count: totalItems || subList.length, samples });
+  }
+  return out;
+};
+const drcSummary = compactDrc(drcDetails);
+const totalDrcItems = drcSummary.reduce((acc, g) => acc + (g.count || 0), 0);
+return { kind: 'pcb', drcPassed, drcCount: totalDrcItems || (drcDetails || []).length, drcDetails: drcSummary, siPiAudit, pngBase64, png2dBase64 };
 """.strip()
 
 

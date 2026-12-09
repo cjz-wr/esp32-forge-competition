@@ -102,6 +102,25 @@ class TestPcbRouter(unittest.TestCase):
         self.assertTrue(plan["passed"], plan["failed_connections"])
         self.assertEqual(plan["grid_mil"], 12.0)
 
+    def test_polygon_usb_typec_pads_parsed_and_routed_without_blocking(self):
+        from pcb_router import pad_half_extents
+
+        poly_vbus = ["POLYGON", [486.3, 971.8, "L", 462.7, 971.8, 462.7, 1023.0, 486.3, 1023.0]]
+        hw, hh = pad_half_extents(poly_vbus)
+        self.assertAlmostEqual(hw, 11.8, places=1)
+        self.assertAlmostEqual(hh, 25.6, places=1)
+
+        pads = [
+            {"des": "USB1", "num": "A4B9", "net": "VBUS_5V", "x": 285.5, "y": 997.4, "layer": 1, "size": ["POLYGON", [297.3, 971.8, "L", 273.7, 971.8, 273.7, 1023.0, 297.3, 1023.0]]},
+            {"des": "USB1", "num": "B5", "net": "USB_CC2", "x": 448.9, "y": 997.4, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "B4A9", "net": "VBUS_5V", "x": 474.5, "y": 997.4, "layer": 1, "size": poly_vbus},
+            {"des": "USB1", "num": "B1A12", "net": "GND", "x": 506.0, "y": 997.4, "layer": 1, "size": ["POLYGON", [494.2, 971.8, "L", 517.8, 971.8, 517.8, 1023.0, 494.2, 1023.0]]},
+            {"des": "U2", "num": "4", "net": "VBUS_5V", "x": 900.0, "y": 1050.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+            {"des": "R2", "num": "1", "net": "USB_CC2", "x": 700.0, "y": 1150.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+        ]
+        plan = route_pcb_from_pads(pads, board_w=1400, board_h=1400, antenna_keepout_y=1350)
+        self.assertTrue(plan["passed"], plan["failed_connections"])
+
 
 if __name__ == "__main__":
     unittest.main()

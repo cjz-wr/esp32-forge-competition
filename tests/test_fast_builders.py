@@ -9,8 +9,9 @@ import unittest
 from pathlib import Path
 
 from scripts.eda_bridge import BUILTIN_AUDIT_PCB_JS, create_and_open_project
-from scripts.fast_pipeline import POST_SPEED_UPGRADE_PROMPT, main as fast_pipeline_main, run_pipeline
+from scripts.fast_pipeline import POST_SPEED_UPGRADE_PROMPT, POST_TURBO_UPGRADE_PROMPT, main as fast_pipeline_main, run_pipeline
 from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as pcb_main, validate_pcb_blueprint
+from scripts.sch_autofix import autofit_blueprint
 from scripts.sch_builder import (
     A3_SHEET_UUID,
     build_place_js,
@@ -237,6 +238,7 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn('"MH1"', lay_js)
         self.assertIn("siPiAudit", BUILTIN_AUDIT_PCB_JS)
         self.assertIn("gndPlaneViolations", BUILTIN_AUDIT_PCB_JS)
+        self.assertIn("compactDrc", BUILTIN_AUDIT_PCB_JS)
         self.assertIn("pad_bbox_mil", lay_js)
         self.assertIn("center_offset_mil", lay_js)
         self.assertIn("board_overflow", lay_js)
@@ -324,6 +326,27 @@ class TestFastBuilders(unittest.TestCase):
             self.assertEqual(z_ids[0], "create_project")
             self.assertNotIn("pre_eda_gate", z_ids)
             self.assertEqual(fast_zero_doc["step_count"], 9)
+
+            # Verify turbo ultra-fast mode (3-6 min): auto-skips pre-eda, never calls schematic_layout_checker or black-box autorouter
+            turbo_plan = run_pipeline(proj, mode="turbo", session="sess-123", dry_run=True)
+            self.assertTrue(turbo_plan["ok"])
+            self.assertEqual(turbo_plan["step_count"], 8)
+            t_ids = [s["id"] for s in turbo_plan["steps"]]
+            self.assertNotIn("pre_eda_gate", t_ids)
+            t_cmds = " ".join(" ".join(s["cmd"]) for s in turbo_plan["steps"])
+            self.assertNotIn("schematic_layout_checker", t_cmds)
+            self.assertNotIn("startAutoRouting", t_cmds)
+            self.assertEqual(turbo_plan["post_delivery_upgrade_prompt"], POST_TURBO_UPGRADE_PROMPT)
+            self.assertEqual(fast_pipeline_main(["--project", str(proj), "--mode", "turbo", "--dry-run"]), 0)
+
+            # Verify sch_autofix snaps off-grid .5 component coordinates to 10-unit grid
+            bp_offgrid = _sample_sch_bp()
+            bp_offgrid["components"][0]["x"] = 185.0
+            bp_offgrid["components"][0]["y"] = 945.0
+            fixed_bp, actions = autofit_blueprint(bp_offgrid, _sample_pins())
+            self.assertEqual(fixed_bp["components"][0]["x"] % 10, 0)
+            self.assertEqual(fixed_bp["components"][0]["y"] % 10, 0)
+            self.assertTrue(any("Snapped" in a for a in actions), actions)
 
             # Verify one-shot create-project dry-run produces 3 reload-safe stages
             cp_plan = create_and_open_project(None, "555 呼吸灯", project_slug="555_breath_demo!", dry_run=True)

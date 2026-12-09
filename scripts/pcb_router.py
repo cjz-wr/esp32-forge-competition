@@ -24,16 +24,49 @@ BOT = 1
 
 
 def pad_half_extents(size_spec: Any) -> Tuple[float, float]:
-    if isinstance(size_spec, list) and len(size_spec) >= 3:
-        try:
-            return float(size_spec[1]) / 2.0, float(size_spec[2]) / 2.0
-        except Exception:
-            pass
+    if isinstance(size_spec, list) and len(size_spec) >= 2:
+        shape = str(size_spec[0]).upper()
+        if shape == "POLYGON" and isinstance(size_spec[1], list):
+            # Extract numeric (x, y) vertex coordinates from JLCEDA polygon path [x1, y1, 'L', x2, y2, ...]
+            xs: List[float] = []
+            ys: List[float] = []
+            nums: List[float] = []
+            for tok in size_spec[1]:
+                if isinstance(tok, (int, float)):
+                    nums.append(float(tok))
+                else:
+                    # Flush current numeric run as (x, y) pairs
+                    for i in range(0, len(nums) - 1, 2):
+                        xs.append(nums[i])
+                        ys.append(nums[i + 1])
+                    nums = []
+            for i in range(0, len(nums) - 1, 2):
+                xs.append(nums[i])
+                ys.append(nums[i + 1])
+            if xs and ys:
+                hw = max(4.0, (max(xs) - min(xs)) / 2.0)
+                hh = max(4.0, (max(ys) - min(ys)) / 2.0)
+                return hw, hh
+        if len(size_spec) >= 3:
+            try:
+                return float(size_spec[1]) / 2.0, float(size_spec[2]) / 2.0
+            except Exception:
+                pass
     return 25.0, 25.0
 
 
 def seg_dist_to_rect(x1: float, y1: float, x2: float, y2: float, rx: float, ry: float, hw: float, hh: float) -> float:
-    """Approximate minimum distance between an axis-aligned or short segment and an axis-aligned rectangle."""
+    """Exact O(1) distance for axis-aligned segments to axis-aligned rectangles, with fast fallback for diagonals."""
+    if abs(y1 - y2) < 1e-6:
+        sx0, sx1 = (x1, x2) if x1 <= x2 else (x2, x1)
+        dx = max(0.0, sx0 - (rx + hw), (rx - hw) - sx1)
+        dy = max(0.0, abs(y1 - ry) - hh)
+        return math.hypot(dx, dy) if (dx > 0.0 and dy > 0.0) else (dx + dy)
+    if abs(x1 - x2) < 1e-6:
+        sy0, sy1 = (y1, y2) if y1 <= y2 else (y2, y1)
+        dx = max(0.0, abs(x1 - rx) - hw)
+        dy = max(0.0, sy0 - (ry + hh), (ry - hh) - sy1)
+        return math.hypot(dx, dy) if (dx > 0.0 and dy > 0.0) else (dx + dy)
     steps = max(2, int(math.hypot(x2 - x1, y2 - y1) / 5.0) + 1)
     best = 1e9
     for i in range(steps + 1):
@@ -256,11 +289,12 @@ def route_pcb_from_pads(
     power_width_mil: float = 20.0,
 ) -> Dict[str, Any]:
     best_plan: Optional[Dict[str, Any]] = None
+    best_args: Optional[Tuple[float, List[str]]] = None
     # Try standard grid first (blazing fast), then automatically retry with finer 12mil grid on dense compact boards!
     grid_schedule = [grid_mil] if grid_mil <= 12.0 else [grid_mil, 12.0]
     for g_step in grid_schedule:
         promoted: List[str] = []
-        tries = max(1, max_retries) if g_step == grid_mil else min(4, max(1, max_retries))
+        tries = min(3, max(1, max_retries)) if (g_step > 12.0 and len(grid_schedule) > 1) else min(5, max(1, max_retries))
         for _ in range(tries):
             plan = _route_pcb_single_pass(
                 pads,
@@ -270,11 +304,22 @@ def route_pcb_from_pads(
                 promoted_nets=promoted,
                 grid_mil=g_step,
                 power_width_mil=power_width_mil,
+                finalize_polish=False,
             )
             if best_plan is None or len(plan["failed_connections"]) < len(best_plan["failed_connections"]):
                 best_plan = plan
+                best_args = (g_step, list(promoted))
             if plan["passed"]:
-                return plan
+                return _route_pcb_single_pass(
+                    pads,
+                    board_w=board_w,
+                    board_h=board_h,
+                    antenna_keepout_y=antenna_keepout_y,
+                    promoted_nets=promoted,
+                    grid_mil=g_step,
+                    power_width_mil=power_width_mil,
+                    finalize_polish=True,
+                )
             # Rip-up-and-reroute: promote nets with failed connections to route earlier
             new_promoted = []
             for fc in plan["failed_connections"]:
@@ -287,8 +332,17 @@ def route_pcb_from_pads(
             if new_promoted == promoted:
                 break
             promoted = new_promoted
-    assert best_plan is not None
-    return best_plan
+    assert best_args is not None
+    return _route_pcb_single_pass(
+        pads,
+        board_w=board_w,
+        board_h=board_h,
+        antenna_keepout_y=antenna_keepout_y,
+        promoted_nets=best_args[1],
+        grid_mil=best_args[0],
+        power_width_mil=power_width_mil,
+        finalize_polish=True,
+    )
 
 
 def _is_power_rail(net: str) -> bool:
@@ -309,6 +363,7 @@ def _route_pcb_single_pass(
     promoted_nets: Optional[List[str]] = None,
     grid_mil: float = GRID_MIL,
     power_width_mil: float = 20.0,
+    finalize_polish: bool = True,
 ) -> Dict[str, Any]:
     g_mil = float(grid_mil)
     nx = int(board_w // g_mil) + 1
@@ -447,8 +502,14 @@ def _route_pcb_single_pass(
 
     def segment_clear_of_foreign_pads(x1: float, y1: float, x2: float, y2: float, lay: int, net: str, trace_w: float) -> bool:
         req = trace_w / 2.0 + 7.5
+        s_min_x = (x1 if x1 < x2 else x2) - req
+        s_max_x = (x2 if x1 < x2 else x1) + req
+        s_min_y = (y1 if y1 < y2 else y2) - req
+        s_max_y = (y2 if y1 < y2 else y1) + req
         for p in enriched:
             if p["net"] == net or lay not in p["layers"]:
+                continue
+            if p["x"] + p["hw"] < s_min_x or p["x"] - p["hw"] > s_max_x or p["y"] + p["hh"] < s_min_y or p["y"] - p["hh"] > s_max_y:
                 continue
             if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < req:
                 return False
@@ -518,48 +579,63 @@ def _route_pcb_single_pass(
             gx, gy, segs = usb_fanout_map[p["idx"]]
             return TOP, gx, gy, segs
 
-        # General pad escape: try nearest grid points in expanding ring
+        # General pad escape: try nearest grid points in expanding ring (auto-neckdown to 10mil ONLY if tight SMD pad cannot fit full power width)
         gx0 = int(round(p["x"] / g_mil))
         gy0 = int(round(p["y"] / g_mil))
         pref_layers = [BOT, TOP] if BOT in p["layers"] else [TOP]
         max_rad = max(12, int(round(240.0 / g_mil)))
-        for rad in range(0, max_rad):
-            cands = []
-            for dx in range(-rad, rad + 1):
-                for dy in range(-rad, rad + 1):
-                    if max(abs(dx), abs(dy)) != rad:
-                        continue
-                    gx, gy = gx0 + dx, gy0 + dy
-                    dist = math.hypot(gx * g_mil - p["x"], gy * g_mil - p["y"])
-                    cands.append((dist, gx, gy))
-            cands.sort()
-            for _, gx, gy in cands:
-                tx, ty = gx * g_mil, gy * g_mil
-                for lay in pref_layers:
-                    if not cell_allowed(lay, gx, gy, net, allow_keepout=True):
-                        continue
-                    # Try L-bend H then V, or V then H
-                    for mid in ((tx, p["y"]), (p["x"], ty)):
-                        if segment_clear_of_foreign_pads(p["x"], p["y"], mid[0], mid[1], lay, net, trace_w) and segment_clear_of_foreign_pads(mid[0], mid[1], tx, ty, lay, net, trace_w):
-                            segs = []
-                            if math.hypot(mid[0] - p["x"], mid[1] - p["y"]) > 0.1:
-                                segs.append((p["x"], p["y"], mid[0], mid[1], lay, trace_w))
-                            if math.hypot(tx - mid[0], ty - mid[1]) > 0.1:
-                                segs.append((mid[0], mid[1], tx, ty, lay, trace_w))
-                            return lay, gx, gy, segs
+        width_tiers = [trace_w, min(trace_w, 10.0)] if trace_w > 10.5 else [trace_w]
+        for tier_idx, w_try in enumerate(width_tiers):
+            rad_limit = min(4, max_rad) if (tier_idx == 0 and len(width_tiers) > 1) else max_rad
+            for rad in range(0, rad_limit):
+                cands = []
+                for dx in range(-rad, rad + 1):
+                    for dy in range(-rad, rad + 1):
+                        if max(abs(dx), abs(dy)) != rad:
+                            continue
+                        gx, gy = gx0 + dx, gy0 + dy
+                        dist = math.hypot(gx * g_mil - p["x"], gy * g_mil - p["y"])
+                        cands.append((dist, gx, gy))
+                cands.sort()
+                for _, gx, gy in cands:
+                    tx, ty = gx * g_mil, gy * g_mil
+                    for lay in pref_layers:
+                        if not cell_allowed(lay, gx, gy, net, allow_keepout=True):
+                            continue
+                        # Try L-bend H then V, or V then H
+                        for mid in ((tx, p["y"]), (p["x"], ty)):
+                            if segment_clear_of_foreign_pads(p["x"], p["y"], mid[0], mid[1], lay, net, w_try) and segment_clear_of_foreign_pads(mid[0], mid[1], tx, ty, lay, net, w_try):
+                                segs = []
+                                if math.hypot(mid[0] - p["x"], mid[1] - p["y"]) > 0.1:
+                                    segs.append((p["x"], p["y"], mid[0], mid[1], lay, w_try))
+                                if math.hypot(tx - mid[0], ty - mid[1]) > 0.1:
+                                    segs.append((mid[0], mid[1], tx, ty, lay, w_try))
+                                return lay, gx, gy, segs
         # Fallback: direct snap on pad's layer
         lay = next(iter(p["layers"]))
-        return lay, gx0, gy0, [(p["x"], p["y"], gx0 * g_mil, gy0 * g_mil, lay, trace_w)]
+        return lay, gx0, gy0, [(p["x"], p["y"], gx0 * g_mil, gy0 * g_mil, lay, min(trace_w, 10.0))]
 
-    def astar(start: Tuple[int, int, int], targets: Set[Tuple[int, int, int]], net: str) -> Optional[List[Tuple[int, int, int]]]:
+    def astar(start: Tuple[int, int, int], targets: Set[Tuple[int, int, int]], net: str, max_expansions: int = 25000) -> Optional[List[Tuple[int, int, int]]]:
         t_list = list(targets)
+        use_exact = len(t_list) <= 12
+        if not use_exact:
+            min_tx = min(tx for _, tx, _ in t_list)
+            max_tx = max(tx for _, tx, _ in t_list)
+            min_ty = min(ty for _, _, ty in t_list)
+            max_ty = max(ty for _, _, ty in t_list)
+
         def h(node: Tuple[int, int, int]) -> int:
             l, x, y = node
-            return min(abs(x - tx) + abs(y - ty) + (3 if l != tl else 0) for tl, tx, ty in t_list) * 10
+            if use_exact:
+                return min(abs(x - tx) + abs(y - ty) + (3 if l != tl else 0) for tl, tx, ty in t_list) * 10
+            dx = (min_tx - x) if x < min_tx else ((x - max_tx) if x > max_tx else 0)
+            dy = (min_ty - y) if y < min_ty else ((y - max_ty) if y > max_ty else 0)
+            return (dx + dy) * 10
 
         pq = [(h(start), 0, start)]
         came: Dict[Tuple[int, int, int], Optional[Tuple[int, int, int]]] = {start: None}
         g_score = {start: 0}
+        expansions = 0
 
         while pq:
             _, g, cur = heapq.heappop(pq)
@@ -573,6 +649,9 @@ def _route_pcb_single_pass(
                 return path
             if g > g_score.get(cur, 10**9):
                 continue
+            expansions += 1
+            if expansions > max_expansions:
+                return None
 
             l, x, y = cur
             # 4 orthogonal neighbors on same layer
@@ -651,10 +730,12 @@ def _route_pcb_single_pass(
         for p in plist:
             esc_w = 6.0 if str(p["des"]).upper().startswith("USB") else trace_w
             lay, gx, gy, segs = find_escape_node(p, net, esc_w)
+            is_usb_fanout = p["idx"] in usb_fanout_map
             for s in segs:
                 emit_seg(net, s[4], s[0], s[1], s[2], s[3], s[5])
-                mark_segment_cells(s[4], s[0], s[1], s[2], s[3], net, wide=is_power)
-            mark_track_cell(lay, gx, gy, net, wide=is_power)
+                if not is_usb_fanout:
+                    mark_segment_cells(s[4], s[0], s[1], s[2], s[3], net, wide=is_power)
+            mark_track_cell(lay, gx, gy, net, wide=(is_power and not is_usb_fanout))
             escapes.append((lay, gx, gy, p))
 
         # Power-net decoupling-first ordering: anchor MST at primary IC (U*) so adjacent decoupling caps (C*) get shortest loops first!
@@ -715,6 +796,23 @@ def _route_pcb_single_pass(
             if TOP in rp["layers"] and BOT in rp["layers"]:
                 connected_nodes.add((TOP, rx, ry))
                 connected_nodes.add((BOT, rx, ry))
+
+    # Skip expensive GND stitching + 45-deg chamfering on intermediate rip-up retry passes!
+    if not finalize_polish:
+        return {
+            "passed": len(failed_connections) == 0,
+            "grid_mil": g_mil,
+            "power_width_mil": power_width_mil,
+            "routed_nets": len(route_order),
+            "track_count": len(tracks_out),
+            "chamfered_corners": 0,
+            "via_count": len(vias_out),
+            "gnd_stitch_vias": 0,
+            "failed_connections": failed_connections,
+            "tracks": tracks_out,
+            "vias": vias_out,
+            "gnd_pour_rect": ["R", 20, antenna_keepout_y, board_w - 40, antenna_keepout_y - 20, 0, 80],
+        }
 
     # GND Stitching: place a clean GND via connected to every SMD GND pad (including U1.1/40/41 & USB1 GND/EH) so Bottom GND plane ties 100% of GND pads!
     # Connect clustered same-component SMD GND pads (e.g. QFN/ESP32 3x3 thermal pad array) on TOP so no via island is isolated
