@@ -15,10 +15,12 @@
 >
 > **⛔ 反探测螺旋铁律**：严禁写 `probe_*` / `geom_*` / `calibrate_*` / `png_probe` 等脚本去反复放删器件测坐标！`sch_builder.py place` 会一次性放完所有器件并吐出精确 `pins.json`，**原理图首版 ≤ 3 条命令、PCB 首版 ≤ 3 条命令必须出图**！
 ```bash
-# 0. 探测 CLI、绑定专属 Session（多项目防串台）与探测在线/半离线模式
+# 0. 探测 CLI、绑定专属 Session、一键新建并打开工程（兼容全在线/半离线，自动等窗口重载 + 建唯一 Board1！）
 python <skill_dir>/scripts/eda_bridge.py detect
-python <skill_dir>/scripts/eda_bridge.py session-bind --match <项目名> --open-path <proj.eprj3>
+python <skill_dir>/scripts/eda_bridge.py session-list
+python <skill_dir>/scripts/eda_bridge.py create-project --session <SESSION_UUID> --name <工程名>
 python <skill_dir>/scripts/eda_bridge.py env-info --session <SESSION_UUID>
+# （已有工程直接绑定：eda_bridge.py session-bind --match <项目名> --open-path <proj.eprj3>）
 
 # 0.5 查嘉立创官方系统库（uid='lcsc' ONLY，自带 SMT basic 过滤与符号/封装完整性校验，严禁手猜 C 编号！）
 python <skill_dir>/scripts/eda_bridge.py search-parts --session <SESSION_UUID> --queries "10k 0603 basic" "1x3P 2.54mm 排母" "CH340C"

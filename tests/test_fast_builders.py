@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.eda_bridge import BUILTIN_AUDIT_PCB_JS
+from scripts.eda_bridge import BUILTIN_AUDIT_PCB_JS, create_and_open_project
 from scripts.fast_pipeline import POST_SPEED_UPGRADE_PROMPT, main as fast_pipeline_main, run_pipeline
 from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as pcb_main, validate_pcb_blueprint
 from scripts.sch_builder import (
@@ -101,6 +101,11 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn(A3_SHEET_UUID, place_js)
         self.assertIn("getSystemLibraryUuid", place_js)
         self.assertIn("getAllBoardsInfo", place_js)
+        # Verify batch prefetch of unique LCSC IDs + per-component timeout guard (prevents online-mode 120s hangs!)
+        self.assertIn("uniqueLcscs", place_js)
+        self.assertIn("devCache", place_js)
+        self.assertIn("batchSearchDevices", place_js)
+        self.assertIn("withTimeout", place_js)
 
         plan = compile_wire_plan(bp, _sample_pins())
         self.assertEqual(plan["unresolved"], [])
@@ -304,6 +309,30 @@ class TestFastBuilders(unittest.TestCase):
             # Verify CLI exits 0 on both speed & quality-upgrade dry-run
             self.assertEqual(fast_pipeline_main(["--project", str(proj), "--mode", "speed", "--dry-run"]), 0)
             self.assertEqual(fast_pipeline_main(["--project", str(proj), "--mode", "quality-upgrade", "--dry-run"]), 0)
+
+            # Verify zero-paperwork speed mode with --project-name + --skip-pre-eda (e.g. pure analog 555 or rapid demo)
+            fast_zero_doc = run_pipeline(
+                proj,
+                mode="speed",
+                session="sess-123",
+                project_name="555-Breath",
+                skip_pre_eda=True,
+                dry_run=True,
+            )
+            self.assertTrue(fast_zero_doc["ok"])
+            z_ids = [s["id"] for s in fast_zero_doc["steps"]]
+            self.assertEqual(z_ids[0], "create_project")
+            self.assertNotIn("pre_eda_gate", z_ids)
+            self.assertEqual(fast_zero_doc["step_count"], 9)
+
+            # Verify one-shot create-project dry-run produces 3 reload-safe stages
+            cp_plan = create_and_open_project(None, "555 呼吸灯", project_slug="555_breath_demo!", dry_run=True)
+            self.assertTrue(cp_plan["ok"])
+            self.assertEqual([st["stage"] for st in cp_plan["stages"]], ["1_create_project", "2_open_project", "3_init_board_and_open_sch"])
+            self.assertIn("createProject", cp_plan["stages"][0]["js_preview"])
+            self.assertIn("openProject", cp_plan["stages"][1]["js_preview"])
+            self.assertIn("waitForReady", cp_plan["stages"][2]["js_preview"])
+            self.assertIn("getAllBoardsInfo", cp_plan["stages"][2]["js_preview"])
 
 
 if __name__ == "__main__":

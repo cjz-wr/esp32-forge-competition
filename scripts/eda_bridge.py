@@ -15,13 +15,17 @@ import base64
 import json
 import os
 import platform
+import re
 import shutil
 import string
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+_CACHED_CLI_EXE: Optional[str] = None
 
 
 BUILTIN_ENV_INFO_JS = """
@@ -387,6 +391,154 @@ return {{ source: 'lcsc_official_system_library', sysLibUuid, groups: results }}
 """.strip()
 
 
+def build_create_project_js(
+    friendly_name: str,
+    project_slug: Optional[str] = None,
+    description: str = "",
+) -> str:
+    """Build JS to create a new JLCEDA project cleanly across online / half-offline modes."""
+    fn_json = json.dumps(friendly_name.strip(), ensure_ascii=False)
+    raw_slug = re.sub(r"[^a-zA-Z0-9-]+", "-", (project_slug or "").strip()).strip("-")
+    slug_json = json.dumps(raw_slug if raw_slug else None, ensure_ascii=False)
+    desc_json = json.dumps(description.strip() or f"Created by ESP32-Forge: {friendly_name.strip()}", ensure_ascii=False)
+    return f"""
+const isOnline = await eda.sys_Environment.isOnlineMode().catch(() => false);
+const isHalfOffline = await eda.sys_Environment.isHalfOfflineMode().catch(() => false);
+const mode = isHalfOffline ? 'half_offline' : (isOnline ? 'online' : 'offline');
+const friendlyName = {fn_json};
+let slug = {slug_json} || undefined;
+const desc = {desc_json};
+let projectUuid = await eda.dmt_Project.createProject(friendlyName, slug, undefined, undefined, desc).catch(() => undefined);
+if (!projectUuid) {{
+  const suffix = String(Date.now()).slice(-6);
+  const uniqueName = friendlyName + '-' + suffix;
+  const uniqueSlug = slug ? (slug + '-' + suffix) : undefined;
+  projectUuid = await eda.dmt_Project.createProject(uniqueName, uniqueSlug, undefined, undefined, desc).catch(() => undefined);
+  slug = uniqueSlug;
+}}
+if (!projectUuid) {{
+  throw new Error('createProject returned undefined for: ' + friendlyName);
+}}
+await new Promise(r => setTimeout(r, 1200));
+return {{ ok: true, mode, projectUuid, friendlyName, slug: slug || null }};
+""".strip()
+
+
+def build_open_project_js(project_uuid: str) -> str:
+    """Build isolated JS that ONLY opens the target project (handles renderer reload cleanly)."""
+    pu_json = json.dumps(project_uuid, ensure_ascii=False)
+    return f"""
+const opened = await eda.dmt_Project.openProject({pu_json});
+return {{ ok: !!opened, projectUuid: {pu_json} }};
+""".strip()
+
+
+def build_init_board_js() -> str:
+    """Wait for project tree ready, ensure unique Board1/Schematic1/PCB1 exist, and open Schematic1."""
+    return """
+if (eda.dmt_Project && eda.dmt_Project.waitForReady) {
+  await eda.dmt_Project.waitForReady().catch(() => {});
+}
+const info = await eda.dmt_Project.getCurrentProjectInfo().catch(() => null);
+if (!info || !info.uuid) {
+  return { ready: false, reason: 'project_not_loaded_yet' };
+}
+let boards = (await eda.dmt_Board.getAllBoardsInfo().catch(() => [])) || [];
+if (boards.length === 0) {
+  const schUuid = await eda.dmt_Schematic.createSchematic('Schematic1');
+  const pcbUuid = await eda.dmt_Pcb.createPcb('PCB1');
+  await eda.dmt_Board.createBoard(schUuid, pcbUuid);
+  if (eda.dmt_Project && eda.dmt_Project.waitForReady) {
+    await eda.dmt_Project.waitForReady().catch(() => {});
+  }
+  boards = (await eda.dmt_Board.getAllBoardsInfo().catch(() => [])) || [];
+}
+const refreshed = (await eda.dmt_Project.getCurrentProjectInfo().catch(() => null)) || info;
+const board = (refreshed && refreshed.data ? refreshed.data.find(d => d.itemType === 'Board') : null) || boards[0];
+const schPageUuid = board && board.schematic && board.schematic.page && board.schematic.page[0] ? board.schematic.page[0].uuid : null;
+const pcbUuid = board && board.pcb ? board.pcb.uuid : null;
+if (schPageUuid) {
+  const tabSch = await eda.dmt_EditorControl.openDocument(schPageUuid).catch(() => undefined);
+  if (tabSch && eda.dmt_EditorControl.waitForDocumentReady) {
+    await eda.dmt_EditorControl.waitForDocumentReady(tabSch).catch(() => {});
+  }
+}
+return {
+  ready: true,
+  projectUuid: refreshed.uuid,
+  projectName: refreshed.friendlyName || refreshed.name || '',
+  boardCount: boards.length,
+  schPageUuid,
+  pcbUuid,
+};
+""".strip()
+
+
+def create_and_open_project(
+    session: Optional[str],
+    friendly_name: str,
+    *,
+    project_slug: Optional[str] = None,
+    description: str = "",
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """One-shot zero-JS project creation + reload-safe open + unique Board1 init."""
+    create_js = build_create_project_js(friendly_name, project_slug=project_slug, description=description)
+    init_js = build_init_board_js()
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "friendly_name": friendly_name,
+            "project_slug": project_slug,
+            "stages": [
+                {"stage": "1_create_project", "js_preview": create_js},
+                {"stage": "2_open_project", "js_preview": build_open_project_js("<PROJECT_UUID>")},
+                {"stage": "3_init_board_and_open_sch", "js_preview": init_js},
+            ],
+        }
+    if not session:
+        return {"ok": False, "error": "--session is required unless --dry-run is set"}
+
+    r_create = invoke_js_body(session, create_js, timeout_ms=30000)
+    cval = (r_create.get("parsed") or {}).get("value") if isinstance(r_create.get("parsed"), dict) else None
+    if not r_create.get("ok") or not isinstance(cval, dict) or not cval.get("projectUuid"):
+        return {"ok": False, "stage": "create_project", "detail": r_create}
+
+    project_uuid = str(cval["projectUuid"])
+    mode = cval.get("mode", "unknown")
+
+    # Isolated openProject invoke: renderer reload may legitimately drop or delay the reply
+    open_js = build_open_project_js(project_uuid)
+    r_open = invoke_js_body(session, open_js, timeout_ms=25000)
+    open_note = "ok" if r_open.get("ok") else (r_open.get("error") or "reload_expected")
+
+    # Poll until the reloaded session responds with the opened project & unique Board1
+    last_init: Dict[str, Any] = {}
+    for attempt in range(1, 7):
+        time.sleep(1.5)
+        r_init = invoke_js_body(session, init_js, timeout_ms=30000)
+        ival = (r_init.get("parsed") or {}).get("value") if isinstance(r_init.get("parsed"), dict) else None
+        if r_init.get("ok") and isinstance(ival, dict) and ival.get("ready"):
+            return {
+                "ok": True,
+                "sessionId": session,
+                "mode": mode,
+                "open_status": open_note,
+                "init_attempts": attempt,
+                **ival,
+            }
+        last_init = r_init
+    return {
+        "ok": False,
+        "stage": "init_board_after_open",
+        "projectUuid": project_uuid,
+        "mode": mode,
+        "open_status": open_note,
+        "detail": last_init,
+    }
+
+
 def select_matching_session(sessions: List[Dict[str, Any]], match: str) -> Optional[Dict[str, Any]]:
     """Return the first alive session matching project title or path (case-insensitive)."""
     needle = match.strip().lower()
@@ -593,10 +745,16 @@ def detect_cli(probe_help: bool = True, timeout: int = 20) -> Dict[str, Any]:
 
 
 def run_cli_command(args: List[str], timeout: int = 45) -> Dict[str, Any]:
-    det = detect_cli(probe_help=False)
-    if not det["found"]:
-        return {"ok": False, "error": "CLI_NOT_INSTALLED", "detail": det["message"]}
-    cmd = [det["executable"], *args]
+    global _CACHED_CLI_EXE
+    if _CACHED_CLI_EXE and Path(_CACHED_CLI_EXE).exists():
+        exe_path = _CACHED_CLI_EXE
+    else:
+        det = detect_cli(probe_help=False)
+        if not det["found"]:
+            return {"ok": False, "error": "CLI_NOT_INSTALLED", "detail": det["message"]}
+        exe_path = str(det["executable"])
+        _CACHED_CLI_EXE = exe_path
+    cmd = [exe_path, *args]
     try:
         proc = subprocess.run(
             cmd,
@@ -703,6 +861,13 @@ def main() -> int:
     p_sb.add_argument("--match", required=True, help="Substring of target project title or .eprj3 path")
     p_sb.add_argument("--open-path", help="Optional .eprj3 path to open in a dedicated window if no session matches")
     p_sb.add_argument("--headless", action="store_true", help="Open dedicated window in headless mode when using --open-path")
+
+    p_cp = sub.add_parser("create-project", help="One-shot zero-JS project creation + reload-safe open + unique Board1 & Schematic1 init (online & half-offline)")
+    p_cp.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
+    p_cp.add_argument("--name", required=True, help="Project friendly name (e.g. 'ESP32-CyberTank')")
+    p_cp.add_argument("--slug", help="Optional ASCII slug (a-zA-Z0-9-)")
+    p_cp.add_argument("--description", default="", help="Optional project description")
+    p_cp.add_argument("--dry-run", action="store_true", help="Print the 3-stage JS plan without invoking EDA")
 
     args = parser.parse_args()
     if args.cmd == "detect":
@@ -852,6 +1017,16 @@ def main() -> int:
             "hint": "No alive JLCEDA session matches your project. Refusing to hijack another project's session! Pass --open-path <your.eprj3> to open an isolated window.",
         }, ensure_ascii=False, indent=2))
         return 1
+    if args.cmd == "create-project":
+        res = create_and_open_project(
+            args.session,
+            args.name,
+            project_slug=args.slug,
+            description=args.description,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
     return 1
 
 

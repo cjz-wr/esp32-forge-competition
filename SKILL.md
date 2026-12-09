@@ -97,9 +97,14 @@ metadata:
 - **🏆 `quality`（质量优先 · 默认强烈推荐，约 12~20 分钟）**：
   - **适用场景**：准备直接嘉立创打板焊接、SMT 贴片或需要一次点亮/完整交付文档的正式项目；
   - **完整闭环**：`R001~R017` 架构硬校验 + `SCH-L01~L10` 正规化原理图 + `PCB-Q01~Q13`（含高速 SI/PI 地平面/去耦/晶振/差分校验）+ `S001~S005` 丝印精排 + **2~5 轮多模态视觉看图精修** + 官方 `ESP-IDF` 真实编译 + `docs/` 5 件套小白交付文档。
-- **⚡ `speed`（速度优先 Fast-Track · 5~8 分钟，一键 `scripts/fast_pipeline.py --mode speed`）**：
-  - **适用场景**：快速验证创意、看 2D 实物板子效果或使用轻量/低速模型（如 DeepSeek）跑通首版；
-  - **底线绝不妥协**：仍严格执行 `R001~R017`（防烧板/强电/封装冲突）、原生 `ERC = 0`、`DRC = 0`、自研确定性 45° 路由器（去耦优先 + `20mil` 主电源干线 + 晶振顶层 0 过孔 + `12mil` 自动加密降级）与 `auto_silkscreen` 自动防压焊盘丝印；精简为 1 轮 2D 视觉复核，跳过固件编译与 5 件套长文档；
+- **⚡ `speed`（速度优先 Fast-Track · 3~6 分钟极速直出，总工具调用 ≤ 6 轮）**：
+  - **适用场景**：快速验证创意、看 2D 实物板子效果或使用深度思考/轻量模型（如 DeepSeek）跑通首版；
+  - **零文书直达画板铁律（严禁在 `speed` 模式下先写 15 个 `.workflow/*.md` 行政文档浪费 5 分钟！）**：
+    1. **1 条命令建工程并等重载**：`python <skill_dir>/scripts/eda_bridge.py create-project --session <UUID> --name <工程名>`（自动兼容全在线/半离线、等重载就绪、初始化唯一 `Board1` 并打开 `Schematic1`，严禁自己手写 `createProject/openProject` JS）；
+    2. **1 条命令批量查官方库**：`python <skill_dir>/scripts/eda_bridge.py search-parts --session <UUID> --queries ...`；
+    3. **直接写 2 个极简蓝图**：`hardware/sch_blueprint.json` + `hardware/pcb_blueprint.json`（跳过 `.workflow/` 15 份拆章文档与 `docs/` 长文）；
+    4. **1 条命令一键出全板 + 2D 渲染图**：`python <skill_dir>/scripts/fast_pipeline.py --project <dir> --mode speed --session <UUID> --skip-pre-eda`（有 `spec/` 时可不带 `--skip-pre-eda` 同步跑 `R001~R017`）；
+  - **底线绝不妥协**：仍严格执行原生 `ERC = 0`、`DRC = 0`、自研确定性 45° 路由器（去耦优先 + `20mil` 主电源干线 + 晶振顶层 0 过孔 + `12mil` 自动加密降级）与 `auto_silkscreen` 自动防压焊盘丝印；精简为 1 轮 2D 视觉复核，跳过 `.workflow/` 拆章文档、固件编译与 5 件套长文档；
   - **严禁黑盒原生自动布线**：**MUST NOT** 对 ESP32 板卡调用嘉立创黑盒原生自动布线（`startAutoRouting`），因其无视 2.4GHz 天线净空区且易割裂参考地平面；无论质量优先还是速度优先，统一使用升级版确定性 `scripts/pcb_router.py` + `scripts/pcb_builder.py apply-route`。
 - **🔁 极速交付后强制原地升级询问铁律（Post-Fast-Track Quality Upgrade Rule）**：
   - 凡用户选择 **`⚡ 速度优先`** 并交付首版 2D 渲染图与 `ERC=0 / DRC=0` 后，AI **MUST 主动展示极速版与完整打板版的 4 项精简差异清单**，并询问用户：**「是否现在直接在当前 `.eprj3` 工程上原地无损升级为 `🏆 质量优先完整打板版`？」**
@@ -143,7 +148,7 @@ metadata:
 1. **Step 0 — 许愿接收、交付策略与执行模式定调（`INIT`）**：记录用户一句话想法，用 **1 张开场确认卡片**同步确认：
    - **交付策略**（附推荐建议）：**`🏆 质量优先（默认 · 强烈推荐，适合直接打板）`** vs **`⚡ 速度优先（Fast-Track 5~8 分钟，适合先看 2D 实物效果，跑完后随时可原地无损升级为质量版）`**；
    - **托管模式**（`gated` 默认 / `auto` / `expert`）与 **执行模式**（`single` 默认 / `multi_agent` 并行）。
-   - 若用户明确选 **`⚡ 速度优先`**，Step 3 落盘 `spec/` 与 `sch/pcb_blueprint.json` 后直接执行 `scripts/fast_pipeline.py --project <dir> --mode speed --session <UUID>`，交付 2D 渲染图与 `ERC=0 / DRC=0` 后 **MUST 主动询问是否执行 `--mode quality-upgrade` 原地升级为质量优先完整版**。
+   - 若用户明确选 **`⚡ 速度优先`**，**跳过 `.workflow/` 15 份拆章文档初始化**，直接按 4 步极速路径：`eda_bridge.py create-project` → `eda_bridge.py search-parts` → 写 `sch_blueprint.json` + `pcb_blueprint.json` → 1 条命令执行 `scripts/fast_pipeline.py --project <dir> --mode speed --session <UUID>`（纯模拟/无 `spec/` 传 `--skip-pre-eda`）；交付 2D 渲染图与 `ERC=0 / DRC=0` 后 **MUST 主动询问是否执行 `--mode quality-upgrade` 原地补齐 `.workflow/`、45 条全检、固件与 5 件套文档**。
 2. **Step 1 — 需求澄清与组装形态前置（`ANALYZE`）**：确认功能、供电、尺寸偏好（**默认强优先嘉立创 `≤ 10cm × 10cm` 免费打样窗口，推荐按 `≤ 99×99mm` 预留 1mm 公差，在窗口内适度舒展布局忌硬挤**；如确需大板须用户确认并设 `free_prototype_eligible: false`），并确认**板卡组装形态**：
    - `module_only`（纯成品模块插接/直焊底板）
    - `discrete_hand`（纯元器件上板 · 手焊 0805/SOP）
@@ -232,7 +237,7 @@ metadata:
 | `scripts/datasheet_extractor.py` | 从官方 Datasheet 摘录或卖家文字中零幻觉提取引脚顺序、电压、物理尺寸并生成 `datasheets/modules/<id>.md` |
 | `scripts/validate_esp32_rules.py` | 确定性硬校验（`R001~R017`）：ESP32 引脚冲突、电源余量、Type-C CC、强电红线、10×10cm 免费窗、自动烧录、模块 3D 尺寸与防双 LDO/重复上拉 |
 | `scripts/hw_impact_graph.py` | 构建软硬件依赖图谱，计算改版 Blast Radius（引脚/电源/总线/BOM/固件）并生成 ECO 变更单 |
-| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、多项目防串台 `session-bind`、**官方系统库批量搜料 `search-parts`（`uid:'lcsc'`）**、零手写 JS `env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live` 及 `.eprj3` 校验 |
+| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、多项目防串台 `session-bind`、**一键建工程+等重载+建 Board1 `create-project`**、**官方系统库批量搜料 `search-parts`（`uid:'lcsc'`）**、零手写 JS `env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live` 及 `.eprj3` 校验 |
 | `scripts/quick_scaffold.py` | **弱模型 1 秒起盘器**：按预设一键生成 100% 通过 `R001~R017` 的 `spec/*.json`、防撞 A3 `sch_blueprint.json` 与 10×10cm `pcb_blueprint.json` |
 | `scripts/sch_autofix.py` | **原理图蓝图 0.2 秒离线体检 & 自动撑框器**：按 `place` 实测 `pins.json` 检测器件越出蓝框/拥挤/压标题栏，并 `--auto-fit` 一键撑大分框与自动升 A3 |
 | `scripts/quick_inspect.py` | **1 秒全项目 8 门禁体检仪 & 多模型打榜对比器**：输出 0~100 分仪表盘、`Next Exact Command` 及 `--compare` 多模型横向对比表 |

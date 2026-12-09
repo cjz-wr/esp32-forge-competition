@@ -27,7 +27,13 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = SKILL_DIR / "scripts"
 
 
-def build_speed_commands(project: Path, session: Optional[str]) -> List[Dict[str, Any]]:
+def build_speed_commands(
+    project: Path,
+    session: Optional[str],
+    *,
+    project_name: Optional[str] = None,
+    skip_pre_eda: bool = False,
+) -> List[Dict[str, Any]]:
     """Build the ordered deterministic Fast-Track command sequence."""
     py = sys.executable
     hw = project / "hardware"
@@ -40,53 +46,67 @@ def build_speed_commands(project: Path, session: Optional[str]) -> List[Dict[str
     route_json = hw / "route_plan.json"
 
     sess_args = ["--session", session] if session else []
-    steps = [
-        {
-            "id": "pre_eda_gate",
-            "title": "Run pre-eda 17-rule gate (R001-R017)",
-            "cmd": [py, str(SCRIPTS_DIR / "run_gate.py"), "--stage", "pre-eda", "--project", str(project)],
-        },
-        {
-            "id": "sch_place",
-            "title": "Place schematic parts & dump exact pins",
-            "cmd": [py, str(SCRIPTS_DIR / "sch_builder.py"), "place", "--blueprint", str(sch_bp), *sess_args, "--pins-out", str(pins_json)],
-        },
-        {
-            "id": "sch_autofix",
-            "title": "Auto-fit zone boxes & prevent label/pin collisions",
-            "cmd": [py, str(SCRIPTS_DIR / "sch_autofix.py"), "--blueprint", str(sch_bp), "--pins", str(pins_json), "--auto-fit", "--out", str(sch_bp_fixed)],
-        },
-        {
-            "id": "sch_wire",
-            "title": "Wire schematic cleanly & check native ERC",
-            "cmd": [py, str(SCRIPTS_DIR / "sch_builder.py"), "wire", "--blueprint", str(sch_bp_fixed), "--pins", str(pins_json), *sess_args],
-        },
-        {
-            "id": "audit_sch",
-            "title": "Run live schematic ERC + PNG preview",
-            "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "audit-live", *sess_args, "--kind", "sch", "--out-dir", str(rep)],
-        },
-        {
-            "id": "pcb_layout",
-            "title": "Sync netlist, place PCB parts & dump exact pads",
-            "cmd": [py, str(SCRIPTS_DIR / "pcb_builder.py"), "layout", "--blueprint", str(pcb_bp), *sess_args, "--pads-out", str(pads_json)],
-        },
-        {
-            "id": "pcb_route",
-            "title": "Route PCB via deterministic 45-deg A* router (decoupling-first + 20mil power + rip-up)",
-            "cmd": [py, str(SCRIPTS_DIR / "pcb_router.py"), "--pads-json", str(pads_json), "--out", str(route_json)],
-        },
-        {
-            "id": "pcb_apply",
-            "title": "Apply 45-deg tracks, vias, GND pours & auto-silkscreen",
-            "cmd": [py, str(SCRIPTS_DIR / "pcb_builder.py"), "apply-route", "--plan", str(route_json), *sess_args],
-        },
-        {
-            "id": "audit_pcb",
-            "title": "Run live PCB DRC + siPiAudit + 2D render preview",
-            "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "audit-live", *sess_args, "--kind", "pcb", "--out-dir", str(rep)],
-        },
-    ]
+    steps: List[Dict[str, Any]] = []
+    if project_name:
+        steps.append(
+            {
+                "id": "create_project",
+                "title": f"Create & open JLCEDA project '{project_name}' + init unique Board1",
+                "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "create-project", *sess_args, "--name", project_name],
+            }
+        )
+    if not skip_pre_eda:
+        steps.append(
+            {
+                "id": "pre_eda_gate",
+                "title": "Run pre-eda 17-rule gate (R001-R017)",
+                "cmd": [py, str(SCRIPTS_DIR / "run_gate.py"), "--stage", "pre-eda", "--project", str(project)],
+            }
+        )
+    steps.extend(
+        [
+            {
+                "id": "sch_place",
+                "title": "Place schematic parts (batch LCSC prefetch + timeout guard) & dump exact pins",
+                "cmd": [py, str(SCRIPTS_DIR / "sch_builder.py"), "place", "--blueprint", str(sch_bp), *sess_args, "--pins-out", str(pins_json)],
+            },
+            {
+                "id": "sch_autofix",
+                "title": "Auto-fit zone boxes & prevent label/pin collisions",
+                "cmd": [py, str(SCRIPTS_DIR / "sch_autofix.py"), "--blueprint", str(sch_bp), "--pins", str(pins_json), "--auto-fit", "--out", str(sch_bp_fixed)],
+            },
+            {
+                "id": "sch_wire",
+                "title": "Wire schematic cleanly & check native ERC",
+                "cmd": [py, str(SCRIPTS_DIR / "sch_builder.py"), "wire", "--blueprint", str(sch_bp_fixed), "--pins", str(pins_json), *sess_args],
+            },
+            {
+                "id": "audit_sch",
+                "title": "Run live schematic ERC + PNG preview",
+                "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "audit-live", *sess_args, "--kind", "sch", "--out-dir", str(rep)],
+            },
+            {
+                "id": "pcb_layout",
+                "title": "Sync netlist, place PCB parts & dump exact pads",
+                "cmd": [py, str(SCRIPTS_DIR / "pcb_builder.py"), "layout", "--blueprint", str(pcb_bp), *sess_args, "--pads-out", str(pads_json)],
+            },
+            {
+                "id": "pcb_route",
+                "title": "Route PCB via deterministic 45-deg A* router (decoupling-first + 20mil power + rip-up)",
+                "cmd": [py, str(SCRIPTS_DIR / "pcb_router.py"), "--pads-json", str(pads_json), "--out", str(route_json)],
+            },
+            {
+                "id": "pcb_apply",
+                "title": "Apply 45-deg tracks, vias, GND pours & auto-silkscreen",
+                "cmd": [py, str(SCRIPTS_DIR / "pcb_builder.py"), "apply-route", "--plan", str(route_json), *sess_args],
+            },
+            {
+                "id": "audit_pcb",
+                "title": "Run live PCB DRC + siPiAudit + 2D render preview",
+                "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "audit-live", *sess_args, "--kind", "pcb", "--out-dir", str(rep)],
+            },
+        ]
+    )
     return steps
 
 
@@ -130,9 +150,18 @@ def run_pipeline(
     *,
     mode: str = "speed",
     session: Optional[str] = None,
+    project_name: Optional[str] = None,
+    skip_pre_eda: bool = False,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    steps = build_speed_commands(project, session) if mode == "speed" else build_quality_upgrade_commands(project)
+    effective_skip_pre_eda = skip_pre_eda or (
+        mode == "speed" and not dry_run and not (project / "spec" / "pinmap.json").exists()
+    )
+    steps = (
+        build_speed_commands(project, session, project_name=project_name, skip_pre_eda=effective_skip_pre_eda)
+        if mode == "speed"
+        else build_quality_upgrade_commands(project)
+    )
     if dry_run:
         result: Dict[str, Any] = {
             "ok": True,
@@ -195,11 +224,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Execution mode: 'speed' (Fast-Track 5-8 min) or 'quality-upgrade' (in-place full 45-rule upgrade)",
     )
     parser.add_argument("--session", help="Live JLCEDA Pro session UUID (required for live --mode speed)")
+    parser.add_argument("--project-name", help="Optional JLCEDA project name to auto-create & open before placing parts")
+    parser.add_argument("--skip-pre-eda", action="store_true", help="Skip ESP32 pre-eda spec gate (for zero-paperwork fast-track or non-ESP32 circuits)")
     parser.add_argument("--dry-run", action="store_true", help="Print resolved pipeline plan without running commands")
     args = parser.parse_args(argv)
 
     norm_mode = "speed" if args.mode == "speed" else "quality-upgrade"
-    report = run_pipeline(Path(args.project).resolve(), mode=norm_mode, session=args.session, dry_run=args.dry_run)
+    report = run_pipeline(
+        Path(args.project).resolve(),
+        mode=norm_mode,
+        session=args.session,
+        project_name=args.project_name,
+        skip_pre_eda=args.skip_pre_eda,
+        dry_run=args.dry_run,
+    )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report.get("ok") else 1
 

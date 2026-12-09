@@ -136,9 +136,16 @@ if ({'true' if sheet_size == 'A3' else 'false'}) {{
     return txt.includes('A3') || txt.includes('{A3_SHEET_UUID.upper()}');
   }}) || (allExisting.length > 5 && oldSheets.length === 1);
   if (!alreadyA3) {{
-    if (oldSheets.length > 0) await eda.sch_PrimitiveComponent.delete(oldSheets.map(s => s.getState_PrimitiveId()));
-    await eda.sch_PrimitiveComponent.create({{ libraryUuid: sysLib, uuid: '{A3_SHEET_UUID}' }}, 0, 0, undefined, 0, false, false, false);
-    await eda.sch_Document.save();
+    try {{
+      if (oldSheets.length > 0) await eda.sch_PrimitiveComponent.delete(oldSheets.map(s => s.getState_PrimitiveId()));
+      await Promise.race([
+        eda.sch_PrimitiveComponent.create({{ libraryUuid: sysLib, uuid: '{A3_SHEET_UUID}' }}, 0, 0, undefined, 0, false, false, false),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('TIMEOUT(15000ms): A3_SHEET')), 15000)),
+      ]);
+      await eda.sch_Document.save();
+    }} catch (e) {{
+      // Non-fatal: keep placing parts instead of stalling the whole invoke
+    }}
   }}
 }}
 
@@ -155,54 +162,102 @@ if ({'true' if clear_existing else 'false'}) {{
   for (const k of Object.keys(existingByDes)) delete existingByDes[k];
 }}
 
+const withTimeout = (promise, ms, label) => Promise.race([
+  Promise.resolve(promise),
+  new Promise((_, rej) => setTimeout(() => rej(new Error('TIMEOUT(' + ms + 'ms): ' + label)), ms)),
+]);
+
 const spec = {spec_json};
 const placed = [];
 const errors = [];
-for (const s of spec) {{
-  let comp = existingByDes[s.ref];
-  if (comp) {{
-    comp.setState_X(s.x);
-    comp.setState_Y(s.y);
-    comp.setState_Rotation(s.rot);
-    if (comp.setState_Mirror) comp.setState_Mirror(s.mirror);
-    await comp.done();
-  }} else {{
-    let dev = await eda.lib_Device.getByLcscIds(s.lcsc, sysLib).catch(() => null);
-    if (Array.isArray(dev)) dev = dev[0];
-    if (!dev) {{
-      const groups = await eda.lib_Device.batchSearchDevices({{
+
+// Batch-prefetch ALL unique LCSC IDs in ONE official batchSearchDevices call (10x faster in online mode, zero duplicate lookups!)
+const devCache = {{}};
+const uniqueLcscs = [...new Set(
+  spec.filter(s => !existingByDes[s.ref]).map(s => String(s.lcsc || '').trim()).filter(Boolean)
+)];
+if (uniqueLcscs.length > 0) {{
+  try {{
+    const batchGroups = await withTimeout(
+      eda.lib_Device.batchSearchDevices({{
         uid: 'lcsc',
-        queries: [{{ wd: s.lcsc, limit: 3 }}],
-      }}).catch(() => []);
-      const g0 = Array.isArray(groups) && groups.length ? groups[0] : null;
-      const cand = g0 && Array.isArray(g0.devices) ? g0.devices.find(d => d && d.symbol && d.footprint) : null;
-      dev = cand ? {{ libraryUuid: sysLib, uuid: cand.uuid }} : null;
+        queries: uniqueLcscs.map(lcsc => ({{ wd: lcsc, limit: 5 }})),
+      }}),
+      25000,
+      'batchSearchDevices'
+    );
+    if (Array.isArray(batchGroups)) {{
+      for (let i = 0; i < batchGroups.length; i++) {{
+        const g = batchGroups[i] || {{}};
+        const key = String(g.wd || uniqueLcscs[i] || '').trim();
+        const devs = Array.isArray(g.devices) ? g.devices : [];
+        const exact = devs.find(d => d && d.symbol && d.footprint && String(d.supplierId || '').toUpperCase() === key.toUpperCase());
+        const valid = exact || devs.find(d => d && d.symbol && d.footprint);
+        if (valid && valid.uuid) {{
+          devCache[key] = {{ libraryUuid: sysLib, uuid: valid.uuid }};
+        }}
+      }}
     }}
-    if (!dev) {{ errors.push(`LCSC ${{s.lcsc}} (${{s.ref}}) not found`); continue; }}
-    comp = await eda.sch_PrimitiveComponent.create(dev, s.x, s.y, undefined, s.rot, s.mirror, true, true);
-    if (!comp) {{ errors.push(`Failed to place ${{s.ref}} (${{s.lcsc}})`); continue; }}
-    comp.setState_Designator(s.ref);
-    await comp.done();
+  }} catch (e) {{
+    errors.push('batchSearchDevices warning: ' + (e && e.message ? e.message : String(e)));
   }}
-  const pid = comp.getState_PrimitiveId();
-  const pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(pid);
-  placed.push({{
-    ref: s.ref,
-    lcsc: s.lcsc,
-    pid,
-    x: comp.getState_X(),
-    y: comp.getState_Y(),
-    pins: pins.map(p => ({{
-      num: String(p.getState_PinNumber()),
-      name: String(p.getState_PinName ? p.getState_PinName() : ''),
-      x: p.getState_X(),
-      y: p.getState_Y(),
-      rot: p.getState_Rotation ? p.getState_Rotation() : 0,
-    }})),
-  }});
+  // Fallback via getByLcscIds ONLY for any LCSC IDs missed by batchSearchDevices (each guarded by 12s timeout)
+  for (const lcsc of uniqueLcscs) {{
+    if (devCache[lcsc]) continue;
+    try {{
+      let dev = await withTimeout(eda.lib_Device.getByLcscIds(lcsc, sysLib), 12000, 'getByLcscIds:' + lcsc);
+      if (Array.isArray(dev)) dev = dev[0];
+      if (dev) devCache[lcsc] = dev;
+    }} catch (e) {{
+      errors.push('Lookup timeout/error for ' + lcsc + ': ' + (e && e.message ? e.message : String(e)));
+    }}
+  }}
+}}
+
+for (const s of spec) {{
+  try {{
+    let comp = existingByDes[s.ref];
+    if (comp) {{
+      comp.setState_X(s.x);
+      comp.setState_Y(s.y);
+      comp.setState_Rotation(s.rot);
+      if (comp.setState_Mirror) comp.setState_Mirror(s.mirror);
+      await withTimeout(comp.done(), 15000, 'move:' + s.ref);
+    }} else {{
+      const lcscKey = String(s.lcsc || '').trim();
+      const dev = devCache[lcscKey] || null;
+      if (!dev) {{ errors.push(`LCSC ${{s.lcsc}} (${{s.ref}}) not found in official LCSC system library`); continue; }}
+      comp = await withTimeout(
+        eda.sch_PrimitiveComponent.create(dev, s.x, s.y, undefined, s.rot, s.mirror, true, true),
+        15000,
+        'create:' + s.ref + '(' + lcscKey + ')'
+      );
+      if (!comp) {{ errors.push(`Failed to place ${{s.ref}} (${{s.lcsc}})`); continue; }}
+      comp.setState_Designator(s.ref);
+      await withTimeout(comp.done(), 15000, 'designator:' + s.ref);
+    }}
+    const pid = comp.getState_PrimitiveId();
+    const pins = await withTimeout(eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(pid), 10000, 'pins:' + s.ref);
+    placed.push({{
+      ref: s.ref,
+      lcsc: s.lcsc,
+      pid,
+      x: comp.getState_X(),
+      y: comp.getState_Y(),
+      pins: (pins || []).map(p => ({{
+        num: String(p.getState_PinNumber()),
+        name: String(p.getState_PinName ? p.getState_PinName() : ''),
+        x: p.getState_X(),
+        y: p.getState_Y(),
+        rot: p.getState_Rotation ? p.getState_Rotation() : 0,
+      }})),
+    }});
+  }} catch (e) {{
+    errors.push(`Place error ${{s.ref}} (${{s.lcsc}}): ` + (e && e.message ? e.message : String(e)));
+  }}
 }}
 await eda.sch_Document.save();
-return {{ pageUuid, sheet_size: '{sheet_size}', placed_count: placed.length, errors, components: placed }};
+return {{ pageUuid, sheet_size: '{sheet_size}', placed_count: placed.length, prefetched_unique_lcsc: Object.keys(devCache).length, errors, components: placed }};
 """.strip()
 
 
