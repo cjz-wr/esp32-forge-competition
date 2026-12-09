@@ -32,6 +32,8 @@ class TestWeakModelHelpers(unittest.TestCase):
         self.assertIn("10k 0603 basic", js)
         self.assertIn("d.symbol && d.footprint", js)
         self.assertIn("C99", js)
+        self.assertIn("c.footprint !== '-'", js)
+        self.assertIn("isExactC", js)
 
         sessions = [
             {"sessionId": "sid-1", "status": "alive", "title": "CyberTank-DeepSeek | JLCEDA", "path": None},

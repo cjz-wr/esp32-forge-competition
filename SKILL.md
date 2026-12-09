@@ -33,7 +33,7 @@ metadata:
 
 1. **安全与零幻觉底线**：
    - **MUST NOT** 生成 220V 市电直连 / 非隔离强电高压电路；
-   - **板上元件 MUST 100% 源自嘉立创官方系统库（立创商城 `uid:'lcsc'`）**，用 `scripts/eda_bridge.py search-parts` 一次性查齐真实 `Cxxxxxx` 料号（**严禁编造 `C` 编号、严禁调 `eda.lib_Device.search()` 抓社区伪编号 `C99xxxxxxx`**）；常规件与常见模块自主检索直接拍板，不反复追问用户。
+   - **板上元件 MUST 100% 源自嘉立创官方系统库（立创商城 `uid:'lcsc'`）**：常用阻容/LED/开关/电源/555/ESP32 优先 0.05 秒查 `scripts/netlist_to_board.py catalog`；其余器件用 `scripts/eda_bridge.py search-parts` 一次性查齐，**MUST 用「数值 + 耐压 + 封装 + basic」短词（如 `"1k 0603 basic"`、`"1uF 16V 0603 basic"`），严禁凭记忆拼写 `CL21A...`/`0603WAF...` 长厂家料号、严禁编造 `C` 编号或调 `eda.lib_Device.search()` 抓社区伪编号 `C99xxxxxxx`**；常规件与常见模块自主检索直接拍板，不反复追问用户。
 2. **100% 纯 CLI + 禁用黑盒自动布线 + 禁探测螺旋**：
    - **MUST NOT** 使用 `computer-use` / 模拟键鼠点击操作 EDA（沙箱阻断时申请 unsandboxed 重跑 CLI）；
    - **MUST NOT** 调用嘉立创黑盒原生自动布线（`startAutoRouting`）——全程统一用自研确定性 **`scripts/pcb_router.py`**（45° 倒角 + 去耦短回路优先 + `20mil` 主电源 + 晶振 0 过孔 + `12mil` 自动降级）+ **`scripts/pcb_builder.py apply-route`**（含 `auto_silkscreen` 自动避焊盘位号）；

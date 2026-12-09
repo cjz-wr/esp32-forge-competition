@@ -392,6 +392,8 @@ const extractLcsc = (dev) => {{
   return m ? m[1] : '';
 }};
 const results = (groups || []).map(g => {{
+  const wdUpper = String(g.wd || '').trim().toUpperCase();
+  const isExactC = /^C\\d{{4,10}}$/.test(wdUpper);
   const cands = (g.devices || [])
     .filter(d => d && d.symbol && d.footprint)
     .map(d => {{
@@ -399,16 +401,25 @@ const results = (groups || []).map(g => {{
       const isPseudo = /^C99\\d{{6,}}$/.test(lcsc);
       const attrs = Object.assign({{}}, d.otherProperty || {{}}, d.attributes || {{}});
       const partClass = String(attrs['JLCPCB Part Class'] || '');
+      const fp = String(attrs['Supplier Footprint'] || (d.footprint ? (d.footprint.displayTitle || d.footprint.name || '') : '')).trim();
       return {{
         lcsc,
         title: d.displayTitle || d.name || '',
-        footprint: attrs['Supplier Footprint'] || (d.footprint ? (d.footprint.displayTitle || d.footprint.name || true) : null),
+        footprint: fp || null,
         smt_basic: /basic|基础/i.test(partClass + ' ' + (d.displayTitle || '')),
         part_class: partClass || undefined,
         is_pseudo: isPseudo,
       }};
     }})
-    .filter(c => !c.is_pseudo)
+    .filter(c => !c.is_pseudo && c.footprint && c.footprint !== '-')
+    .sort((a, b) => {{
+      if (isExactC) {{
+        const am = a.lcsc === wdUpper ? 1 : 0;
+        const bm = b.lcsc === wdUpper ? 1 : 0;
+        if (am !== bm) return bm - am;
+      }}
+      return (b.smt_basic ? 1 : 0) - (a.smt_basic ? 1 : 0);
+    }})
     .map(({{ is_pseudo, ...rest }}) => rest);
   return {{ wd: g.wd, total: g.total || 0, candidates: cands }};
 }});
