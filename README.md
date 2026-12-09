@@ -1,5 +1,7 @@
 # ESP32-Forge：基于嘉立创 EDA CLI 的 ESP32 全链路硬件开发与增量改版 Agent Skill
 
+[![ESP32-Forge CI](https://github.com/cjz-wr/esp32-forge-competition/actions/workflows/ci.yml/badge.svg)](https://github.com/cjz-wr/esp32-forge-competition/actions/workflows/ci.yml)
+
 > `#嘉立创EDA AI生态热身赛`
 >
 > 参赛赛道：**AI Agent 赛道（Agent Skill / Workflow）**
@@ -42,8 +44,8 @@
 
 ### 2. 克隆仓库并一键验证
 ```bash
-git clone https://github.com/cjz-wr/esp32-forge-eda.git
-cd esp32-forge-eda
+git clone https://github.com/cjz-wr/esp32-forge-competition.git
+cd esp32-forge-competition
 
 # 1. 运行全量单元测试（43 项确定性规则、布线、丝印、原理图/PCB/DFM 与基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
