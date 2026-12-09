@@ -24,6 +24,36 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 
+BUILTIN_ENV_INFO_JS = """
+const isOnline = await eda.sys_Environment.isOnlineMode();
+const isHalfOffline = await eda.sys_Environment.isHalfOfflineMode();
+const isOffline = await eda.sys_Environment.isOfflineMode();
+const version = await eda.sys_Environment.getEditorCurrentVersion();
+let project = null;
+let boards = [];
+try { project = await eda.dmt_Project.getCurrentProjectInfo(); } catch (e) {}
+try { boards = (await eda.dmt_Board.getAllBoardsInfo()) || []; } catch (e) {}
+const mode = isHalfOffline ? 'half_offline' : (isOffline ? 'offline' : (isOnline ? 'online' : 'unknown'));
+return {
+  mode,
+  isOnline,
+  isHalfOffline,
+  isOffline,
+  version,
+  eprj3_local_supported: !isOnline,
+  lcsc_online_search_supported: !isOffline,
+  project_uuid: project ? project.uuid : null,
+  project_name: project ? (project.friendlyName || project.name) : null,
+  board_count: boards.length,
+  boards: boards.map(b => ({ name: b.name, schematic: b.schematic?.uuid, pcb: b.pcb?.uuid })),
+  recommended_workflow: mode === 'half_offline'
+    ? 'Half-offline mode (ideal): local .eprj3 folder + online LCSC search; reuse existing Board1 if board_count > 0.'
+    : (mode === 'online'
+      ? 'Full-online cloud mode: createProject ignores EPRJ3 param; reuse existing Board1 if board_count > 0 and export .eprj3 backup before final delivery.'
+      : 'Full-offline mode: local .eprj3 only; switch to half-offline or online mode for live LCSC catalog search.')
+};
+""".strip()
+
 BUILTIN_SNAPSHOT_SCH_JS = """
 const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, false);
 const components = [];
@@ -38,7 +68,7 @@ for (const c of rawComps) {
     continue;
   }
   const pins = (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId()))
-    .map(p => ({ num: String(p.getState_PinNumber()), x: p.getState_X(), y: p.getState_Y() }));
+    .map(p => ({ num: String(p.getState_PinNumber()), name: String(p.getState_PinName ? p.getState_PinName() : ''), x: p.getState_X(), y: p.getState_Y() }));
   const xs = pins.length ? pins.map(p => p.x) : [c.getState_X()];
   const ys = pins.length ? pins.map(p => p.y) : [c.getState_Y()];
   components.push({
@@ -412,6 +442,9 @@ def main() -> int:
     p_ins = sub.add_parser("inspect-eprj3", help="Inspect a .eprj3 directory structure")
     p_ins.add_argument("--path", required=True)
 
+    p_env = sub.add_parser("env-info", help="Zero-JS detection of JLCEDA mode (online / half_offline / offline), project & boards")
+    p_env.add_argument("--session", required=True)
+
     p_snap_sch = sub.add_parser("snapshot-sch", help="Zero-JS built-in export of schematic geometry JSON for schematic_layout_checker.py")
     p_snap_sch.add_argument("--session", required=True)
     p_snap_sch.add_argument("--out", required=True, help="Output JSON file path")
@@ -474,6 +507,14 @@ def main() -> int:
         res = inspect_eprj3(Path(args.path))
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("valid") else 1
+    if args.cmd == "env-info":
+        res = invoke_js_body(args.session, BUILTIN_ENV_INFO_JS)
+        val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
+        if res.get("ok") and isinstance(val, dict):
+            print(json.dumps({"ok": True, **val}, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
     if args.cmd == "snapshot-sch":
         res = invoke_js_body(args.session, BUILTIN_SNAPSHOT_SCH_JS)
         val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None

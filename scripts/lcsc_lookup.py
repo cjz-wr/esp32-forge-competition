@@ -263,6 +263,17 @@ def validate_bom(bom: Dict[str, Any]) -> Dict[str, Any]:
         if it.get("smt_basic") or (known and known["smt_basic"]):
             basic_count += 1
 
+        if ref.upper().startswith("Q") and part.upper() == "C2150":
+            issues.append(
+                {
+                    "ref": ref,
+                    "severity": "error",
+                    "lcsc_part": part,
+                    "message": f"Component {ref} uses C2150 (SS8550 PNP); ESP32 auto-download requires NPN SS8050 (C2149)!",
+                }
+            )
+            substitutions.append({"ref": ref, "from_part": part, "to_part": "C2149", "substitute_name": "SS8050-J3Y NPN"})
+
         if it.get("in_stock") is False or str(it.get("stock_status", "")).lower() in ("out_of_stock", "oos", "eol"):
             sub = suggest_substitute(f"{it.get('name', '')} {it.get('category', '')} {it.get('package', '')}", exclude_part=part)
             issues.append(

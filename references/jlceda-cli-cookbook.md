@@ -33,15 +33,32 @@ python <skill_dir>/scripts/eda_bridge.py invoke --session <SESSION_UUID> --code-
 
 ## 2. 全链路实测 JS 代码配方（V4.1.126 避坑版）
 
-### 配方 A：新建工程并复用自动生成的 `Board1`（严禁重复 `createBoard`！）
+### 配方 0：先探测全在线 / 半离线 / 全离线模式（零手写 JS，连上 Session 第一步必跑！）
+```bash
+python <skill_dir>/scripts/eda_bridge.py env-info --session <SESSION_UUID>
+```
+| 模式 | 工程存储 | 立创在线搜料 | 注意事项 |
+| :--- | :--- | :---: | :--- |
+| **`half_offline`（半离线 · 推荐）** | 本地 `.eprj3` 文件夹（Git 友好，支持 `format validate`） | ✅ 支持 | 默认直接落盘 `.eprj3`，最适合赛事与 Git 追踪 |
+| **`online`（全在线）** | 云端托管（`createProject` 会忽略 `EPRJ3` 参数） | ✅ 支持 | 正常云端画板，交付前务必导出 `.eprj3` 归档至 `hardware/` |
+| **`offline`（全离线）** | 本地 `.eprj3`/`.eprj2` | ❌ 不可在线搜 | 提示用户切半离线/在线模式，或使用本地已缓存库 |
+
+### 配方 A：新建或打开工程并安全初始化唯一 `Board1`（兼容全在线 & 半离线！）
 ```js
-// 1. 新建工程（仅在独立 invoke 中调用 openProject，openProject 会重载渲染页！）
+// 1. 仅在独立 invoke 中调用 openProject（openProject 会重载渲染页！）
+// 2. 查当前工程的板卡列表：已有 Board1 直接复用；为空时再显式创建（严禁盲目重复 createBoard 产生双 Board1！）
 const info = await eda.dmt_Project.getCurrentProjectInfo();
-// 复用默认生成的 Board1 -> Schematic1/P1 与 PCB1，严禁重复 createBoard/createSchematic 产生双 Board1！
-const board = info.data.find(d => d.itemType === 'Board');
+let boards = (await eda.dmt_Board.getAllBoardsInfo()) || [];
+if (boards.length === 0) {
+  const schUuid = await eda.dmt_Schematic.createSchematic('Schematic1');
+  const pcbUuid = await eda.dmt_Pcb.createPcb('PCB1');
+  await eda.dmt_Board.createBoard(schUuid, pcbUuid, 'Board1');
+  boards = (await eda.dmt_Board.getAllBoardsInfo()) || [];
+}
+const board = info.data.find(d => d.itemType === 'Board') || boards[0];
 const schPageUuid = board.schematic.page[0].uuid;
 const pcbUuid = board.pcb.uuid;
-return { projectUuid: info.uuid, schPageUuid, pcbUuid };
+return { projectUuid: info.uuid, schPageUuid, pcbUuid, boardCount: boards.length };
 ```
 
 ### 配方 B：动态获取立创系统库 UUID 并实时检索现货料号（严禁写死 `'lcsc'`！）
@@ -51,12 +68,13 @@ const hits = await eda.lib_Device.batchSearchDevices(['C2913202', 'C6186', 'C846
 return { sysLibUuid, hits };
 ```
 
-### 配方 C：标准红框图纸（A3/A4）与标题栏设置（`showValue: false` 防重影！）
+### 配方 C：标准红框图纸（A3/A4）、细实线分框与标题栏设置（避坑必读！）
 ```js
 const tabSch = await eda.dmt_EditorControl.openDocument(schPageUuid);
 await eda.dmt_EditorControl.waitForDocumentReady(tabSch).catch(() => {});
-// 多模块工程（≥10 器件或 ≥3 功能区）自动升级系统库 Drawing-Symbol_A3 (1655x1170)
-// 设置标题栏字段时 MUST 用 showValue: false（否则画布出现双层重叠重影文字！）
+// ⚠️ 升级 A3 图框（1655x1170）MUST 通过系统库搜索/替换 Drawing-Symbol_A3 图元；
+//    严禁只靠 modifySchematicPageTitleBlock 改 Width/Size 文字假装切换 A3！
+// ⚠️ 设置标题栏字段时 MUST 用 showValue: false（否则画布出现双层重叠重影文字！）
 await eda.dmt_Schematic.modifySchematicPageTitleBlock(schPageUuid, {
   'Version':  { showTitle: false, showValue: false, value: 'V1.0' },
   'Drawed':   { showTitle: false, showValue: false, value: 'ESP32-Forge' },
@@ -64,6 +82,11 @@ await eda.dmt_Schematic.modifySchematicPageTitleBlock(schPageUuid, {
 });
 // 原理图功能分区框 & 说明框：MUST 用标准细实线（lineType = 0 / ESCH_PrimitiveLineType.SOLID，严禁虚线 lineType = 1！）
 await eda.sch_PrimitiveRectangle.create(40, 1120, 420, 460, 0, 0, '#2563EB', 'none', 1, 0, 'none');
+// ⚠️ 画线防翻车 4 条铁律：
+// 1) 电源与地网络同样 MUST 用 sch_PrimitiveWire.create() 画真实导线连到 Power/Ground 符号，严禁只放悬浮 NetFlag 不画线！
+// 2) 5V 侧明确标 'VBUS_5V'，3.3V 侧明确标 '+3V3'，严禁默认回落把 VBUS 错标成 '+3V3' 烧板！
+// 3) 跨区网络标签短引线固定 20~30 格，严禁写成 20 + 20*k 递增拉长横穿芯片！
+// 4) 自动烧录双三极管 Q1/Q2 必用 NPN C2149 (SS8050)，严禁误用 PNP C2150 (SS8550)！
 await eda.sch_Document.save();
 ```
 

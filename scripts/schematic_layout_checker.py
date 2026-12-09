@@ -661,11 +661,18 @@ def check_schematic_layout(
             for p in c.get("pins", []):
                 all_pts.append((float(p["x"]), float(p["y"])))
         flag_snaps: Dict[Tuple[int, int], str] = {}
+        flag_net_by_snap: Dict[Tuple[int, int], str] = {}
+        pin_snaps: set = set()
+        for c in comps:
+            for p in c.get("pins", []):
+                pin_snaps.add(_snap(float(p["x"]), float(p["y"])))
         for nf in all_net_flags:
             fx, fy = float(nf.get("x", 0.0)), float(nf.get("y", 0.0))
             kind = str(nf.get("identification", nf.get("kind", ""))).lower()
             net = str(nf.get("net", "")).upper()
-            flag_snaps[_snap(fx, fy)] = "GND" if ("ground" in kind or "GND" in net) else "PWR"
+            fs = _snap(fx, fy)
+            flag_snaps[fs] = "GND" if ("ground" in kind or "GND" in net) else "PWR"
+            flag_net_by_snap[fs] = net
             all_pts.append((fx, fy))
 
         # Union any point lying strictly on an orthogonal wire segment (T-junctions)
@@ -682,18 +689,62 @@ def check_schematic_layout(
                     if abs(px - x1) <= 2.5 and ymin <= py <= ymax:
                         _union(s1, _snap(px, py))
 
-        # Map each copper island root -> set of component designators & flag types touching it
+        # Map each copper island root -> set of component designators, flag types, and raw power net names touching it
         island_comps: Dict[Tuple[int, int], set] = {}
         island_flags: Dict[Tuple[int, int], set] = {}
+        island_pwr_nets: Dict[Tuple[int, int], set] = {}
+        floating_flags: List[str] = []
         for fsnap, fkind in flag_snaps.items():
+            fnet = flag_net_by_snap.get(fsnap, "")
             if fsnap in parent:
-                island_flags.setdefault(_find(fsnap), set()).add(fkind)
+                root = _find(fsnap)
+                island_flags.setdefault(root, set()).add(fkind)
+                if fnet:
+                    island_pwr_nets.setdefault(root, set()).add(fnet)
+            elif fsnap not in pin_snaps:
+                floating_flags.append(fnet or fkind)
+        if floating_flags:
+            errors.append(
+                {
+                    "code": "SCH-L10",
+                    "floating_flag_count": len(floating_flags),
+                    "floating_flags": floating_flags[:12],
+                    "message": (
+                        f"Found {len(floating_flags)} floating Power/Ground NetFlag(s) with zero wire or pin attached "
+                        f"({floating_flags[:8]}); ALWAYS draw real SCH_PrimitiveWire copper wires connecting power/GND pins to their net flags!"
+                    ),
+                }
+            )
         for c in comps:
             des = str(c.get("designator", c.get("id", "")))
             for p in c.get("pins", []):
                 ps = _snap(float(p["x"]), float(p["y"]))
                 if ps in parent:
-                    island_comps.setdefault(_find(ps), set()).add(des)
+                    root = _find(ps)
+                    island_comps.setdefault(root, set()).add(des)
+                    pname = str(p.get("name", "")).upper()
+                    if des.upper().startswith("USB") and "VBUS" in pname:
+                        nets_here = island_pwr_nets.get(root, set())
+                        if any(n in {"+3V3", "3V3", "+3.3V", "3.3V"} for n in nets_here):
+                            errors.append(
+                                {
+                                    "code": "SCH-L09",
+                                    "target": des,
+                                    "nets": sorted(nets_here),
+                                    "message": f"CRITICAL POWER SHORT: {des}.{pname} (5V USB VBUS) is directly tied to 3.3V rail ({sorted(nets_here)})! Use distinct 'VBUS_5V' flag on 5V side and '+3V3' only after LDO VOUT.",
+                                }
+                            )
+        for root, nets_here in island_pwr_nets.items():
+            has_5v = any(n in {"VBUS", "VBUS_5V", "+5V", "5V"} for n in nets_here)
+            has_3v3 = any(n in {"+3V3", "3V3", "+3.3V", "3.3V"} for n in nets_here)
+            if has_5v and has_3v3:
+                errors.append(
+                    {
+                        "code": "SCH-L09",
+                        "nets": sorted(nets_here),
+                        "message": f"CRITICAL POWER SHORT: 5V rail and 3.3V rail are shorted together on the same copper net ({sorted(nets_here)})!",
+                    }
+                )
 
         # Check every local passive/switch/LED/transistor (R*, SW*, LED*, D*, Q*)
         local_candidates = []

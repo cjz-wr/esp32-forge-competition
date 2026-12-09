@@ -63,10 +63,12 @@ metadata:
     ```
   - **沙箱拦截处置（针对 Codex 等默认开沙箱的智能体）**：若在受限终端沙箱中运行 `session-list` / `invoke` 因本地 IPC 或盘符权限失败，**MUST 申请取消沙箱（unsandboxed）重跑 CLI** 或请用户先启动嘉立创 EDA 专业版客户端，**严禁绕回 `computer-use` 点界面**！
 - **实机 CLI 避坑铁律（V4.1.126 实测验证，详见 `references/jlceda-cli-cookbook.md`）**：
+  - **全在线 vs 半离线模式先探测**：连上 Session 后 MUST 先运行 `python <skill_dir>/scripts/eda_bridge.py env-info --session <UUID>` 识别当前是 `half_offline`（推荐：本地 `.eprj3` + 在线搜立创库）、`online`（云端存工程，`createProject` 忽略 `EPRJ3` 参数，交付前须导出 `.eprj3` 备份）还是 `offline`（仅本地库），记入 `.workflow/plan/hardware-session.md`；
   - 放置立创系统库器件时 MUST 先调用 `await eda.lib_LibrariesList.getSystemLibraryUuid()` 获取真实系统库 UUID，严禁写死 `'lcsc'`；
   - `openProject()` 会重载窗口渲染页，MUST 独立一次 `invoke` 执行，不得与后续原理图放置写在同一 `invoke` 脚本中；
-  - **`createProject()` 后 MUST 复用默认 `Board1`**：调用 `dmt_Project.getCurrentProjectInfo()` 复用自动生成的 `Schematic1 / P1` 与 `PCB1`，严禁无条件重复调用 `createBoard()`/`createSchematic()` 产生重名双 `Board1` 与空 PCB；
-  - **标准红框图纸与标题栏校验**：画原理图前 MUST 确认 `titleBlockData` 已就绪且标准红框（A4 `1170×825` 或多模块工程自动升级系统库 `Drawing-Symbol_A3` `1655×1170`）与右下角「嘉立创EDA」标题栏真实可见，且修改标题栏时 `showValue: false` 避免双层重影；
+  - **`createProject()` 后 MUST 先查 `getAllBoardsInfo()`**：已有 `Board1` 时直接复用，为空时才显式创建唯一 `Board1 / Schematic1 / PCB1`，严禁无条件重复 `createBoard()` 产生双 `Board1`；
+  - **标准红框图纸与 A3 升级校验**：画原理图前 MUST 确认标准红框（A4 `1170×825` 或多模块工程替换放置系统库 `Drawing-Symbol_A3` `1655×1170` 图元，**严禁只靠 `modifySchematicPageTitleBlock` 改 Width/Size 文字假装切换 A3**！）与右下角「嘉立创EDA」标题栏真实可见，且修改标题栏时 `showValue: false` 避免双层重影；
+  - **严禁跳过 `spec/` + `pre-eda` 门禁，严禁自造几百行自定义原理图 A* 布线器**：Step 3 MUST 先落盘 `spec/*.json` 并通过 `run_gate.py --stage pre-eda` 后再调用 EDA；严禁手写复杂自定义原理图布线脚本导致漏画电源/地实线、混标 `VBUS_5V`/`+3V3` 短路或把跨区标签引线拉到 100~240 格（跨区标签短引线固定 `20~30` 格！）；自动烧录 `Q1/Q2` 必选 **NPN `C2149`（SS8050）严禁误选 PNP `C2150`（SS8550）**，`CH340C` 优先 3.3V 共轨（`VCC`+`V3` 接 `+3V3`+100nF）；
   - **安全标 `NC`**：未使用引脚 MUST 用 `pinObj.setState_NoConnected(true); await pinObj.done()`，严禁调用 `eda.sch_PrimitivePin.modify(pinId, ...)`；
   - **原理图改动后强制同步 PCB**：每次修改或重排原理图并保存后，MUST 切至唯一 `PCB1` 执行 `await eda.pcb_Document.importChanges(undefined, true)`（`force=true` 跳过弹窗）并保存、复验 `PCB DRC = 0`。
 
@@ -202,7 +204,7 @@ metadata:
 | `scripts/datasheet_extractor.py` | 从官方 Datasheet 摘录或卖家文字中零幻觉提取引脚顺序、电压、物理尺寸并生成 `datasheets/modules/<id>.md` |
 | `scripts/validate_esp32_rules.py` | 确定性硬校验（`R001~R017`）：ESP32 引脚冲突、电源余量、Type-C CC、强电红线、10×10cm 免费窗、自动烧录、模块 3D 尺寸与防双 LDO/重复上拉 |
 | `scripts/hw_impact_graph.py` | 构建软硬件依赖图谱，计算改版 Blast Radius（引脚/电源/总线/BOM/固件）并生成 ECO 变更单 |
-| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、运行 `session-list`/`doc-search`/`invoke`、零手写 JS 内置 `snapshot-sch`/`snapshot-pcb`/`audit-live` 及校验 `.eprj3` 工程结构 |
+| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、运行 `session-list`/`doc-search`/`invoke`、零手写 JS 内置 `env-info`（识别在线/半离线/全离线）/`snapshot-sch`/`snapshot-pcb`/`audit-live` 及校验 `.eprj3` 工程结构 |
 | `scripts/run_gate.py` | 轻量/弱模型防翻车单一门禁总控（`pre-eda`/`post-sch`/`post-pcb`/`pre-delivery`），每条报错均附精确 `fix_hint` 与 `next_action` |
 | `scripts/schematic_layout_checker.py` | 确定性原理图布局规范校验器（`SCH-L01~L10`：网格与 ≥10/20 格间距、正交防穿体、细实线分框禁虚线与互叠、电源地朝向、必带红框、禁 4 线十字、禁文本 GND、反碎片化直连） |
 | `scripts/pcb_router.py` | 确定性双层 A* PCB 自动布线器（45° 钝角自动倒角禁直角、拆线重布、细间距 Type-C 扇出、通孔禁重孔、天线净空与 GND 缝合过孔） |

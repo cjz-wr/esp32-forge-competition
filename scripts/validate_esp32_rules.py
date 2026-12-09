@@ -338,6 +338,33 @@ def validate_hardware(
                 "Add 10kΩ pull-up + 100nF~1uF capacitor on CHIP_EN pin.",
             )
 
+    # R016 BOM Guard: Hard-block PNP transistors (C2150 / SS8550 / S8550 / 2N3906) in auto-download Q1/Q2!
+    if bom:
+        pnp_parts = {"C2150", "SS8550", "S8550", "MMBT8550", "2N3906", "MMBT3906"}
+        for item in bom.get("items", []):
+            ref = str(item.get("ref", "")).upper()
+            part = str(item.get("lcsc_part", "")).strip().upper()
+            name_up = str(item.get("name", "")).upper()
+            role_up = str(item.get("role", "")).upper()
+            if ref.startswith("Q") and (
+                part in pnp_parts
+                or any(tok in name_up for tok in ("SS8550", "S8550", "MMBT8550", "2N3906", "PNP"))
+            ):
+                if "LOAD" not in role_up and "HIGH_SIDE" not in role_up and "PMOS" not in name_up:
+                    add_err(
+                        "R016",
+                        f"Transistor {ref} uses PNP part '{part or name_up}' ({item.get('name')}); ESP32 DTR/RTS auto-download circuit REQUIRES NPN transistors!",
+                        f"Replace {ref} with NPN SS8050-J3Y (LCSC C2149, SMT Basic) — do NOT confuse C2149 (SS8050 NPN) with C2150 (SS8550 PNP).",
+                    )
+            if part == "C84681" or "CH340C" in name_up:
+                vcc_v = float(item.get("voltage_v", 3.3) or 3.3)
+                if vcc_v >= 4.5:
+                    add_warn(
+                        "R016",
+                        f"CH340C ({ref}) is configured at {vcc_v}V; 5V CH340C TXD drives 5V into 3.3V ESP32 RXD0 and requires a mandatory 100nF cap on V3 pin.",
+                        "Prefer powering CH340C at 3.3V (tie both VCC and V3 to +3V3 with 100nF decoupling) for clean 3.3V logic levels with ESP32.",
+                    )
+
     # R015: Board config & JLCPCB 10cm x 10cm free-prototype window checks
     if board:
         if not board.get("antenna_keepout_verified", False):
