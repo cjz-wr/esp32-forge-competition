@@ -198,6 +198,21 @@ class TestPcbLayoutChecker(unittest.TestCase):
         rep_smt = check_pcb_layout(d_hand)
         self.assertTrue(rep_smt["passed"], rep_smt)
 
+        # 3. Undersized plastic-body width_mm MUST NOT mask real wide pad_bbox_mil / live pad collisions!
+        d_real = _clean_pcb()
+        d_real["assembly_mode"] = "discrete_smt"
+        d_real["components"].extend([
+            # Fake narrow height_mm=3.9 (153mil) on U3, but real SOP-16 pads span Y=60..300 (6.1mm wide)!
+            {"des": "U3", "x": 1450, "y": 180, "width_mm": 10.3, "height_mm": 3.9, "pad_bbox_mil": [1250, 60, 1650, 300]},
+            {"des": "Q1", "x": 1680, "y": 180, "width_mm": 2.9, "height_mm": 1.3, "pad_bbox_mil": [1635, 130, 1725, 230]},
+        ])
+        rep_real = check_pcb_layout(d_real)
+        self.assertFalse(rep_real["passed"])
+        self.assertTrue(
+            any(e["code"] == "PCB-Q10" and "U3" in e["message"] and "Q1" in e["message"] for e in rep_real["errors"]),
+            rep_real["errors"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

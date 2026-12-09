@@ -37,7 +37,9 @@ metadata:
    - 经典 `ESP32`（无原生 USB）：强制默认配置 `CH340C（基础库免晶振）+ 双 NPN 三极管（DTR/RTS）` 自动下载电路（接 `UART0` + `EN` + `GPIO0`）；
    - `ESP32-C3 / S3 / C6`（自带原生 USB-JTAG）：默认启用原生 USB-JTAG 自动下载 + EN RC 延时（10kΩ+100nF）+ 物理 `BOOT/RST` 救砖按键，并向纯小白提供“加配 `CH340C + DTR/RTS` 独立串口防假死一键烧录”推荐选项（注意核对真实 BOOT 脚：**C3/C6 为 `GPIO9`，S3/经典 ESP32 为 `GPIO0`**）。
 2. **元件立创商城为主 · 成品模块淘/京/拼为主 · 主动联网自主选型（四平台零幻觉 + 防反复追问铁律）**：
-   - **板上元器件（`discrete_smt` / `discrete_hand`，含 ESP32 模组、IC、阻容、三极管、按键、Type-C 及板上排母/排针连接器）MUST 以立创商城（LCSC）为主**：强制优先锚定立创现货 `Cxxxxxx` 料号与 SMT 基础库，直接在嘉立创 EDA 中通过 `batchSearchDevices` 调取官方标准符号、精确封装与 3D 模型，方便画原理图/PCB 与一键贴片；严禁将普通板上散件绕去淘宝/拼多多/京东选型。
+   - **板上元器件（`discrete_smt` / `discrete_hand`，含 ESP32 模组、IC、阻容、三极管、按键、Type-C 及板上排母/排针连接器）MUST 100% 源自嘉立创官方系统库（立创商城 LCSC）**：
+     - **官方元件库强制自查入口（零 JS）**：先查 `scripts/lcsc_lookup.py` 内置官方白名单，不在白名单内的任何器件 MUST 运行 **`python <skill_dir>/scripts/eda_bridge.py search-parts --session <UUID> --queries "10k 0603 basic" "1x3P 2.54mm 排母" ...`**（底层调用嘉立创官方专为 CLI/AI 打造的 `eda.lib_Device.batchSearchDevices({ uid: 'lcsc', queries })`，原生支持 `basic`/`基础` 过滤 SMT 基础库与单位归一化，自动剔除缺符号/缺封装器件）；
+     - **严禁 3 类野路子选料**：① **严禁凭记忆编造 `Cxxxxxx` 编号**；② **严禁调 `eda.lib_Device.search()` 误抓社区伪编号（`C99xxxxxxx`）或用户贡献杂库**；③ **严禁自己拼线手画假器件符号**，也不得将普通板上散件绕去淘宝/拼多多/京东选型。
    - **外接成品模块（`module_header` / `module_solder`，如屏幕模块、传感器小板、光学件、现成开发板）以淘宝、京东、拼多多为主检索渠道**（立创商城作补充备选），在 PCB 上统一落为「立创商城标准排母/排针 + 实体模块投影占位框（`R017`/`PCB-Q09`）」。
    - **主动联网搜索优先 & 严禁反复追问常规选型（Web Search First & Anti-Nagging）**：当前大多数智能体具备联网检索能力；遇到**常规板上元器件**（0603/0805 阻容、LED、AMS1117、CH340C、SS8050、Type-C 16P、轻触开关）或**常见公开成品模块**（如 `ST7789 1.54"/1.3" IPS`、`MH-Sensor-Series 3P/4P 光敏/避障模块`、`AHT20/DHT11`、`SSD1306 OLED`、`WS2812B`、`SG90`），**MUST 优先主动调用联网搜索（Web Search / Web Fetch）+ `scripts/lcsc_lookup.py` + `eda.lib_Device.batchSearchDevices` + `references/module_footprints.json` 自主核实引脚线序、供电电压与封装尺寸后直接拍板选型**（并在 `.workflow/decision.md` 留存联网检索依据与来源链接），**严禁动辄暂停追问用户“电阻/LDO/光敏模块/屏幕该选哪款、线序是什么”！**
    - **零幻觉红线**：仅在**主动联网搜索 + 立创库 + 本地目录均确实查不到准确资料的冷门/定制模块**（或 220V 强电/L4 破坏性改版）时，才允许转入 `WAIT_USER` 并给出淘宝/京东/拼多多真实商品链接请用户补充资料，绝不凭空捏造。
@@ -69,8 +71,8 @@ metadata:
     ```
   - **沙箱拦截处置（针对 Codex 等默认开沙箱的智能体）**：若在受限终端沙箱中运行 `session-list` / `invoke` 因本地 IPC 或盘符权限失败，**MUST 申请取消沙箱（unsandboxed）重跑 CLI** 或请用户先启动嘉立创 EDA 专业版客户端，**严禁绕回 `computer-use` 点界面**！
 - **实机 CLI 避坑铁律（V4.1.126 实测验证，详见 `references/jlceda-cli-cookbook.md`）**：
-  - **全在线 vs 半离线模式先探测**：连上 Session 后 MUST 先运行 `python <skill_dir>/scripts/eda_bridge.py env-info --session <UUID>` 识别当前是 `half_offline`（推荐：本地 `.eprj3` + 在线搜立创库）、`online`（云端存工程，`createProject` 忽略 `EPRJ3` 参数，交付前须导出 `.eprj3` 备份）还是 `offline`（仅本地库），记入 `.workflow/plan/hardware-session.md`；
-  - 放置立创系统库器件时 MUST 先调用 `await eda.lib_LibrariesList.getSystemLibraryUuid()` 获取真实系统库 UUID，严禁写死 `'lcsc'`；
+  - **多项目并行 Session 隔离 & 全在线/半离线先探测**：多模型/多项目并行时 MUST 先用 `eda_bridge.py session-bind --match <项目名>` 锁定专属窗口（严禁误抢别人正在跑的 `sessions[0]`），再跑 `eda_bridge.py env-info --session <UUID>` 识别 `half_offline`（推荐：本地 `.eprj3` + 在线官方库）、`online`（云端存工程，`createProject` 忽略 `EPRJ3` 参数，交付前须导出 `.eprj3` 备份）或 `offline`（仅本地库），记入 `.workflow/plan/hardware-session.md`；
+  - 放置立创系统库器件时：`getByLcscIds(lcsc, sysLib)` 须先调 `await eda.lib_LibrariesList.getSystemLibraryUuid()`；批量模糊搜官方系统库须用 `eda.lib_Device.batchSearchDevices({ uid: 'lcsc', queries: [{ wd, limit }] })`（推荐直接调零 JS 命令 `eda_bridge.py search-parts`），**严禁调 `eda.lib_Device.search()` 抓社区伪编号 `C99xxxxxxx`**；
   - `openProject()` 会重载窗口渲染页，MUST 独立一次 `invoke` 执行，不得与后续原理图放置写在同一 `invoke` 脚本中；
   - **`createProject()` 后 MUST 先查 `getAllBoardsInfo()`**：已有 `Board1` 时直接复用，为空时才显式创建唯一 `Board1 / Schematic1 / PCB1`，严禁无条件重复 `createBoard()` 产生双 `Board1`；
   - **标准红框图纸与 A3 升级校验**：画原理图前 MUST 确认标准红框（A4 `1170×825` 或多模块工程替换放置系统库 `Drawing-Symbol_A3` `1655×1170` 图元，**严禁只靠 `modifySchematicPageTitleBlock` 改 Width/Size 文字假装切换 A3**！）与右下角「嘉立创EDA」标题栏真实可见，且修改标题栏时 `showValue: false` 避免双层重影；
@@ -109,8 +111,12 @@ metadata:
 ### 2.4 轻量 / 弱模型防翻车模式（Weak / Small / Text-Only Model Guard）
 当运行在参数较小、工具调用易错或纯文本无视觉能力的模型上时，**MUST 启用确定性防翻车护栏**（把流程记忆、API 写法与坐标排错交给脚本，严禁模型盲猜）：
 1. **强制单智能体**：保持 `execution_mode = single`，不开启多子智能体并发，不一次加载多份参考文档；
-2. **单一阶段门禁入口**：每过一个大阶段只需调用 **1 条命令** `python <skill_dir>/scripts/run_gate.py --stage pre-eda|post-sch|post-pcb|pre-delivery --project <dir>`，严格照 JSON 中的 `blocking_fixes[].fix_hint` 与 `next_action` 逐项修改（同一错误最多重试 **3 轮**，超限即停在 `WAIT_USER` 避免死循环）；
-3. **零手写 JS 优先**：画图优先直接用 **`scripts/sch_builder.py`（`place` + `wire` 2 步成原理图）** 与 **`scripts/pcb_builder.py`（`layout` + `apply-route` 2 步成 PCB）**，验收直接用 `scripts/eda_bridge.py env-info | snapshot-sch | snapshot-pcb | audit-live`，并套用 `templates/subcircuits/` 已验证子电路积木；
+2. **1 秒起盘 + 1 秒体检导航（严禁从零手编坐标）**：
+   - 新建项目优先用 **`scripts/quick_scaffold.py --project <dir> --preset <preset>`** 1 秒生成 100% 通过 `R001~R017` 的 `spec/*.json` 与防撞 `sch_blueprint.json` / `pcb_blueprint.json`，再按用户需求微调，不从空白瞎猜；
+   - 任何时刻迷路或想检查进度，直接跑 1 条命令 **`python <skill_dir>/scripts/quick_inspect.py --project <dir>`**（1 秒输出 8 门禁红绿灯 + 百分制得分 + `Next Exact Command`）或 `scripts/run_gate.py --stage pre-eda|post-sch|post-pcb|pre-delivery --project <dir>`，照 `fix_hint` 逐项修（同一错误最多重试 **3 轮**）；
+3. **官方元件库自查 + 零手写 JS 绘图 + 自动撑框防越界**：
+   - 查料 MUST 用 **`scripts/eda_bridge.py search-parts --session <UUID> --queries ...`**（锁定嘉立创官方系统库 `uid: 'lcsc'`）或 `scripts/lcsc_lookup.py`，严禁手猜 `C` 编号或抓社区伪编号 `C99xxxxxxx`；
+   - 原理图用 **`sch_builder.py place` → `scripts/sch_autofix.py --auto-fit`（按真实引脚外框 0.2 秒自动撑大蓝框/防越界/升 A3）→ `sch_builder.py wire`**；PCB 用 **`pcb_builder.py layout` → `pcb_router.py` → `pcb_builder.py apply-route`**；验收直接用 `eda_bridge.py env-info | snapshot-sch | snapshot-pcb | audit-live`；
 4. **弱模型更要善用视觉多轮迭代（2~5 轮，不轻易放弃）**：现代模型普遍具备视觉看图能力；轻量/弱模型单次空间想象力有限，**MUST 积极依赖 `audit-live` 导出的 `schematic_preview.png` / `pcb_preview.png` 进行 2~5 轮“看图找茬 → 调大蓝图 `x/y` 间距与分框宽高 → 重跑 `sch_builder`/`pcb_builder` → 重新看图”自愈修复**，切忌只出 1 轮粗糙截图就停手汇报失败！仅纯文本无视觉模型才降级为导出 PNG 请用户肉眼复核。
 
 ---
@@ -139,7 +145,7 @@ metadata:
    - 运行 `scripts/validate_esp32_rules.py --arch spec/architecture.json --pinmap spec/pinmap.json --bom spec/bom.json --board spec/board_config.json`（`R001~R017`，含 10×10cm 免费打样窗口与插件模块实体长宽校验），必须 0 Error 方可画图；输出 Mermaid 架构与电源树确认。
    - **并行发车点（仅 `multi_agent` 模式）**：SSOT 锁定且规则 0 Error 后，Coordinator 可立即并行派发 **固件子智能体**（提前推进 Step 7 ESP-IDF 固件开发与编译）和 **多模块原理图脚本子智能体**（并行产出布局/连线脚本，再由 Coordinator 持 EDA 单写锁顺序写入嘉立创 EDA）。
 5. **Step 4 — 原理图工程规范布局、生成与 ERC 闭环（`IMPLEMENTING`）**：
-   - **极速零手写 JS 绘图（首选，2 步成图）**：遵循 `references/jlceda-cli-cookbook.md` 先跑 `eda_bridge.py detect` → `session-list` → `env-info`，优先写一份极简 `sch_blueprint.json`（复用 `templates/subcircuits/` 积木）直接调 **`scripts/sch_builder.py place` → `scripts/sch_builder.py wire`** 2 次完成全部器件放置、A3 红框升级、正交实线/电源地符号/跨区短标/NC/细实线分框与原生 ERC（严禁使用 `computer-use` 或手写几百行自定义原理图 A* 脚本）；
+   - **极速零手写 JS 绘图（首选，3 步成图）**：遵循 `references/jlceda-cli-cookbook.md` 先跑 `eda_bridge.py detect` → `session-bind` / `session-list` → `env-info`，查料走 `eda_bridge.py search-parts`（官方系统库 `uid: 'lcsc'`），复用 `scripts/quick_scaffold.py` / `templates/subcircuits/` 生成极简 `sch_blueprint.json`，直接调 **`scripts/sch_builder.py place` → `scripts/sch_autofix.py --auto-fit`（自动撑大实线分框防器件越界）→ `scripts/sch_builder.py wire`** 完成全部器件放置、A3 红框升级、正交实线/电源地符号/跨区短标/NC/细实线分框与原生 ERC（严禁使用 `computer-use` 或手写几百行自定义原理图 A* 脚本）；
    - **原理图整齐合规硬规范（禁止“画上去就算完”）**：
      - **A4/A3 标准红框图纸、标题栏避让与左→右信号流（`SCH-L05`）**：MUST 使用嘉立创标准红色图框与右下角标题栏（`sheet_count >= 1`，**严禁在无图框的空白无限网格上画图**；单页 ≥10 颗器件或 3+ 功能区推荐升级标准 A3 `Drawing-Symbol_A3` `1655×1170`），所有器件、实线功能分框与走线 MUST 严格落在红框内且避开右下角实测标题栏区域（A4 约 `X∈[460,1155], Y∈[15,195]`；A3 约 `X∈[940,1635], Y∈[15,205]`）；整体遵循「左侧 USB/供电 → 中央 ESP32 最小系统与复位/烧录 → 右侧显示/传感器/执行外设」的清晰阅读流向；
      - **模块化细实线分框且严格不相交（`SCH-L03` 硬报错）**：≥4 颗器件时 MUST 用 `SCH_PrimitiveRectangle`（**标准细实线 `ESCH_PrimitiveLineType.SOLID` / `lineType=0`、`lineWidth=1`、透明填充 `'none'`，严禁使用杂乱虚线框**）与 `SCH_PrimitiveText` 划分功能区，**所有实线功能分框与左下角设计说明框 MUST 严格互不重叠（框间留 ≥20~30 格走廊间隙）**，严禁说明框或相邻分框互相穿插切割；并在关键接口旁标注电压/线序警示（如 `3.3V ONLY! GND-VCC-SCL-...`）；
@@ -171,7 +177,7 @@ metadata:
    - **极速零手写 JS 落盘与 45° 自动布线（首选，2 步成板）**：写一份极简 `pcb_blueprint.json` 直接调 **`scripts/pcb_builder.py layout`**（自动 `importChanges` + 圆角板框 + 四角 M2.5 孔 + 器件定位 + 模块丝印角标框 + 导出焊盘），再用 **`scripts/pcb_router.py`** 计算 45° 钝角倒角走线与天线边界 GND 缝合孔，最后调 **`scripts/pcb_builder.py apply-route`** 一键写入过孔/45° 走线/双面避天线 GND 铺铜并跑原生 DRC；所有铜箔拐角 MUST 为 **135°（45° 倒角）或圆弧走线**，主 5V/3.3V 电源干线宽度 ≥15~20mil（本工具默认 `16mil`），全部导线与过孔距板边 ≥12mil（0.3mm），运行 **`scripts/pcb_layout_checker.py`**（`PCB-Q01~Q10`）与 **`scripts/check_jlcpcb_dfm.py`**（统一 DFM 汇总）校验达到 **0 Error / 0 Warning**；
    - **丝印防重叠与语言自适应强制门禁**：功能丝印与底层品牌/防呆丝印跟随用户语言（中文用户用中文如 `复位`/`下载`/`状态灯`/`天线净空区 禁铺铜`），多针排母保留 1 对 1 引脚对齐短丝印（`GND/3V3/SCL/...`），运行 `scripts/silkscreen_checker.py --auto-fix` 校验达到 **0 丝印互叠、0 压焊盘、0 器件遮挡、0 超板框、字高 ≥30mil / 线宽 ≥6mil / 禁 180° 倒置**；
    - 调用 EDA CLI 跑 **DRC = 0 & 飞线 = 0**；
-   - **PCB 多模态视觉多轮自愈闭环（强制 2~5 轮）**：运行 `eda_bridge.py audit-live --kind pcb` 导出高清 PCB 渲染图 `reports/pcb_preview.png`，随后用视觉工具查看图片并逐项核验 6 点清单：① 所有元器件位号（如 `U1`/`USB1`/`R3`/`R4`）均严格位于板框内，且不压焊盘、过孔或器件外框；② 顶层功能丝印与排母/按键清晰对应，底层多行品牌/防呆丝印成块整齐对齐、不散乱；③ 全板 45° 钝角走线自然流畅、无杂乱绕线或孤立死铜；④ 天线净空区、边界 GND 缝合过孔与四角定位孔一目了然；⑤ **所有插件模块的实体投影体型**（屏幕/传感器机身）清晰避开按键、Type-C 拔插、定位孔、RF 天线与其他模块，无现实装不上的撞件风险；⑥ 顶/底层语言标注与用户语言一致且无裁切。**若检出任何视觉瑕疵，MUST 调整 `pcb_blueprint.json` / 丝印位号并重跑 `pcb_builder.py` → 重新出图复检（迭代 2~5 轮直至整洁）**（纯文本模型导出截图后显式提示用户复核）；
+   - **PCB 多模态视觉多轮自愈闭环（强制 2~5 轮，布线前+布线后双看图）**：运行 `eda_bridge.py audit-live --kind pcb` 同步导出全板走线编辑图 `reports/pcb_preview.png` **与高对比度 2D 实物阻焊丝印预览图 `reports/pcb_2d_preview.png`**（布线前先看裸布局防摆歪/错位，布线后结合 2D 实物图防红铜遮眼），随后用视觉工具查看图片并逐项核验 6 点清单：① 所有元器件位号（如 `U1`/`USB1`/`R3`/`R4`）均严格位于板框内，且不压焊盘、过孔或器件外框；② 顶层功能丝印与排母/按键清晰对应，底层多行品牌/防呆丝印成块整齐对齐、不散乱；③ 全板 45° 钝角走线自然流畅、无杂乱绕线或孤立死铜；④ 天线净空区、边界 GND 缝合过孔与四角定位孔一目了然；⑤ **所有插件模块的实体投影体型**（屏幕/传感器机身）清晰避开按键、Type-C 拔插、定位孔、RF 天线与其他模块，无现实装不上的撞件风险；⑥ 顶/底层语言标注与用户语言一致且无裁切。**若检出任何视觉瑕疵，MUST 调整 `pcb_blueprint.json` / 丝印位号并重跑 `pcb_builder.py` → 重新出图复检（迭代 2~5 轮直至整洁）**（纯文本模型导出截图后显式提示用户复核）；
    - 执行异构三视角审查（信号电源 / 结构装配 / 顶底层丝印），导出 `Gerber.zip`、`BOM_LCSC.csv`、`PickAndPlace.csv`。
 8. **Step 7 & 8 — 固件联动编译（优先推荐乐鑫官方 ESP-IDF）与最终交付报告（`VERIFYING → REVIEW → COMMITTING → DONE`）**：
    - 运行 `scripts/firmware_gen.py`（骨架参考 `templates/firmware/`）从 `spec/pinmap.json` 生成 `board_pins.h`、Bring-up 上电自检固件与业务工程：**默认优先推荐并生成乐鑫官方 `ESP-IDF` 工程**（VS Code ESP-IDF 插件 / `idf.py`，含匹配 Flash 与 Octal/Quad PSRAM 的 `sdkconfig.defaults`、`CMakeLists.txt` 与 `main/main.c`）；同时按需提供 `Arduino IDE` / `PlatformIO` 作为可选轻量备选，并执行真实编译检查；
@@ -210,7 +216,10 @@ metadata:
 | `scripts/datasheet_extractor.py` | 从官方 Datasheet 摘录或卖家文字中零幻觉提取引脚顺序、电压、物理尺寸并生成 `datasheets/modules/<id>.md` |
 | `scripts/validate_esp32_rules.py` | 确定性硬校验（`R001~R017`）：ESP32 引脚冲突、电源余量、Type-C CC、强电红线、10×10cm 免费窗、自动烧录、模块 3D 尺寸与防双 LDO/重复上拉 |
 | `scripts/hw_impact_graph.py` | 构建软硬件依赖图谱，计算改版 Blast Radius（引脚/电源/总线/BOM/固件）并生成 ECO 变更单 |
-| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、运行 `session-list`/`doc-search`/`invoke`、零手写 JS 内置 `env-info`（识别在线/半离线/全离线）/`snapshot-sch`/`snapshot-pcb`/`audit-live` 及校验 `.eprj3` 工程结构 |
+| `scripts/eda_bridge.py` | 跨平台探测 `lceda-pro`/`easyeda-pro` CLI、多项目防串台 `session-bind`、**官方系统库批量搜料 `search-parts`（`uid:'lcsc'`）**、零手写 JS `env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live` 及 `.eprj3` 校验 |
+| `scripts/quick_scaffold.py` | **弱模型 1 秒起盘器**：按预设一键生成 100% 通过 `R001~R017` 的 `spec/*.json`、防撞 A3 `sch_blueprint.json` 与 10×10cm `pcb_blueprint.json` |
+| `scripts/sch_autofix.py` | **原理图蓝图 0.2 秒离线体检 & 自动撑框器**：按 `place` 实测 `pins.json` 检测器件越出蓝框/拥挤/压标题栏，并 `--auto-fit` 一键撑大分框与自动升 A3 |
+| `scripts/quick_inspect.py` | **1 秒全项目 8 门禁体检仪 & 多模型打榜对比器**：输出 0~100 分仪表盘、`Next Exact Command` 及 `--compare` 多模型横向对比表 |
 | `scripts/sch_builder.py` | **极速零手写 JS 原理图编译器**（`place` + `wire` 2 步完成批量查料放置、A3 红框、全部正交电源/地/信号实线、固定短标、NC、细实线分框与原生 ERC，内置防 PNP/防 5V↔3.3V 短路预检） |
 | `scripts/pcb_builder.py` | **极速零手写 JS PCB 编译器**（`layout` + `apply-route` 2 步完成同步网表、圆角板框、四角定位孔、器件摆位、模块丝印角标、写入 45° 走线/过孔/双面避天线铺铜与原生 DRC） |
 | `scripts/run_gate.py` | 轻量/弱模型防翻车单一门禁总控（`pre-eda`/`post-sch`/`post-pcb`/`pre-delivery`），每条报错均附精确 `fix_hint` 与 `next_action` |

@@ -37,13 +37,17 @@ def validate_sch_blueprint(bp: Dict[str, Any]) -> List[str]:
     if not comps:
         errors.append("Blueprint has zero components.")
 
-    # 1. Block PNP C2150 on Q* transistors
+    # 1. Block PNP C2150 on Q* transistors and community pseudo-IDs (C99xxxxxxx)
     for c in comps:
         ref = str(c.get("ref", "")).upper()
         lcsc = str(c.get("lcsc", "")).strip().upper()
         if ref.startswith("Q") and lcsc in PNP_BLACKLIST:
             errors.append(
                 f"Component {ref} uses PNP '{lcsc}'; ESP32 auto-download requires NPN SS8050 (LCSC C2149)."
+            )
+        if lcsc.startswith("C99") and len(lcsc) >= 9 and lcsc[1:].isdigit():
+            errors.append(
+                f"Component {ref} uses community pseudo-ID '{lcsc}'; use official JLCEDA System Library (`eda_bridge.py search-parts` with uid='lcsc')!"
             )
 
     # 2. Block 5V vs 3.3V short in power_rails
@@ -106,7 +110,7 @@ let boards = (await eda.dmt_Board.getAllBoardsInfo()) || [];
 if (boards.length === 0) {{
   const schUuid = await eda.dmt_Schematic.createSchematic('Schematic1');
   const pcbUuid = await eda.dmt_Pcb.createPcb('PCB1');
-  await eda.dmt_Board.createBoard(schUuid, pcbUuid, 'Board1');
+  await eda.dmt_Board.createBoard(schUuid, pcbUuid);
   boards = (await eda.dmt_Board.getAllBoardsInfo()) || [];
 }}
 const board = (info && info.data ? info.data.find(d => d.itemType === 'Board') : null) || boards[0];
@@ -167,8 +171,13 @@ for (const s of spec) {{
     let dev = await eda.lib_Device.getByLcscIds(s.lcsc, sysLib).catch(() => null);
     if (Array.isArray(dev)) dev = dev[0];
     if (!dev) {{
-      const hits = await eda.lib_Device.batchSearchDevices([s.lcsc], sysLib).catch(() => []);
-      dev = Array.isArray(hits) && hits.length ? hits[0] : null;
+      const groups = await eda.lib_Device.batchSearchDevices({{
+        uid: 'lcsc',
+        queries: [{{ wd: s.lcsc, limit: 3 }}],
+      }}).catch(() => []);
+      const g0 = Array.isArray(groups) && groups.length ? groups[0] : null;
+      const cand = g0 && Array.isArray(g0.devices) ? g0.devices.find(d => d && d.symbol && d.footprint) : null;
+      dev = cand ? {{ libraryUuid: sysLib, uuid: cand.uuid }} : null;
     }}
     if (!dev) {{ errors.push(`LCSC ${{s.lcsc}} (${{s.ref}}) not found`); continue; }}
     comp = await eda.sch_PrimitiveComponent.create(dev, s.x, s.y, undefined, s.rot, s.mirror, true, true);
@@ -383,9 +392,13 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             wires_out.append({"net": "GND", "seg": [ex, bot_gnds[-1][1], ex, bot_y]})
             flags_out.append({"kind": "Ground", "net": "GND", "x": ex, "y": bot_y, "rot": 0})
 
-    # 4. Cross-zone bus labels: fixed 30-unit stub on 10-grid (NEVER runaway 240-unit stubs!)
+    # 4. Cross-zone bus labels:
+    #    - Horizontal side pins (dx != 0): fixed 30-unit stub on 10-grid
+    #    - Vertical top/bottom pins (dx == 0): when >= 2 crowded pins sit < 50 units apart (e.g., U1 bottom pins),
+    #      auto fan-out outward (left half bends left, right half bends right) with 20-unit row spacing & ZERO crossings!
     stub_len = float(bp.get("label_stub_len", 30.0))
     stub_len = max(20.0, min(40.0, round(stub_len / 10.0) * 10.0))
+    vert_label_groups: Dict[Tuple[str, int], List[Tuple[str, float, float]]] = {}
     for lbl in bp.get("cross_labels", []):
         net = str(lbl.get("net", ""))
         used_lbl: set = set()
@@ -394,18 +407,52 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             if not p:
                 unresolved.append(f"label:{net}:{ref}.{pkey}")
                 continue
-            px, py = float(p["x"]), float(p["y"])
+            px, py = round(float(p["x"]), 1), round(float(p["y"]), 1)
             dx, dy = _pin_dir(p.get("rot", 0))
-            ex, ey = round(px + dx * stub_len, 1), round(py + dy * stub_len, 1)
-            wires_out.append({"net": net, "seg": [px, py, ex, ey]})
-            labels_out.append({"net": net, "x": ex, "y": ey})
+            if dx != 0:
+                ex, ey = round(px + dx * stub_len, 1), round(py + dy * stub_len, 1)
+                wires_out.append({"net": net, "seg": [px, py, ex, ey]})
+                labels_out.append({"net": net, "x": ex, "y": ey})
+            else:
+                vert_label_groups.setdefault((str(ref), dy), []).append((net, px, py))
+
+    for (_, dy), items in vert_label_groups.items():
+        items_sorted = sorted(items, key=lambda it: it[1])
+        is_crowded = len(items_sorted) >= 2 and any(
+            abs(items_sorted[i + 1][1] - items_sorted[i][1]) < 50.0 for i in range(len(items_sorted) - 1)
+        )
+        if not is_crowded:
+            for net, px, py in items_sorted:
+                ey = round(py + dy * stub_len, 1)
+                wires_out.append({"net": net, "seg": [px, py, px, ey]})
+                labels_out.append({"net": net, "x": px, "y": ey})
+        else:
+            min_x = items_sorted[0][1]
+            max_x = items_sorted[-1][1]
+            mid = len(items_sorted) // 2
+            left_grp = items_sorted[:mid]              # outermost = index 0 (shortest drop)
+            right_grp = list(reversed(items_sorted[mid:]))  # outermost = index 0 (shortest drop)
+            for lvl, (net, px, py) in enumerate(left_grp):
+                drop = 20.0 + lvl * 20.0
+                ey = round(py + dy * drop, 1)
+                ex = round(min_x - 30.0, 1)
+                wires_out.append({"net": net, "seg": [px, py, px, ey]})
+                wires_out.append({"net": net, "seg": [px, ey, ex, ey]})
+                labels_out.append({"net": net, "x": ex, "y": ey})
+            for lvl, (net, px, py) in enumerate(right_grp):
+                drop = 20.0 + lvl * 20.0
+                ey = round(py + dy * drop, 1)
+                ex = round(max_x + 30.0, 1)
+                wires_out.append({"net": net, "seg": [px, py, px, ey]})
+                wires_out.append({"net": net, "seg": [px, ey, ex, ey]})
+                labels_out.append({"net": net, "x": ex, "y": ey})
 
     sheet_size = str(bp.get("sheet_size", pins_data.get("sheet_size", "A3" if len(bp.get("components", [])) >= 10 else "A4"))).upper()
     tb_default = {"Version": "V1.0", "Size": sheet_size, "Drawed": "ESP32-Forge", "Reviewed": "自动门禁通过"}
     tb_merged = {**tb_default, **(bp.get("title_block") or {})}
     tb_merged["Size"] = sheet_size
 
-    return {
+    plan = {
         "pageUuid": pins_data.get("pageUuid", ""),
         "sheet_size": sheet_size,
         "wires": wires_out,
@@ -418,6 +465,56 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
         "nc_pins": bp.get("nc_pins", {}),
         "unresolved": unresolved,
     }
+    plan["collisions"] = check_wire_plan_collisions(plan, pins_data)
+    return plan
+
+
+def check_wire_plan_collisions(plan: Dict[str, Any], pins_data: Dict[str, Any]) -> List[str]:
+    """Static geometric pre-check: detect wire-through-foreign-pin & collinear multi-net overlap shorts."""
+    def _on_seg(px: float, py: float, s: List[float], tol: float = 0.6) -> bool:
+        x1, y1, x2, y2 = s[0], s[1], s[2], s[3]
+        if abs(x1 - x2) < tol:
+            return abs(px - x1) < tol and min(y1, y2) - tol <= py <= max(y1, y2) + tol
+        if abs(y1 - y2) < tol:
+            return abs(py - y1) < tol and min(x1, x2) - tol <= px <= max(x1, x2) + tol
+        return False
+
+    all_pins = []
+    for c in pins_data.get("components", []):
+        for p in c.get("pins", []):
+            all_pins.append((str(c["ref"]), str(p.get("num", "")), round(float(p["x"]), 1), round(float(p["y"]), 1)))
+
+    wires = plan.get("wires", [])
+    pin_nets: Dict[Tuple[str, str], set] = {}
+    for w in wires:
+        s = w["seg"]
+        for ref, num, px, py in all_pins:
+            if (abs(px - s[0]) < 0.6 and abs(py - s[1]) < 0.6) or (abs(px - s[2]) < 0.6 and abs(py - s[3]) < 0.6):
+                pin_nets.setdefault((ref, num), set()).add(w["net"])
+
+    problems: List[str] = []
+    for w in wires:
+        s = w["seg"]
+        for ref, num, px, py in all_pins:
+            if not _on_seg(px, py, s):
+                continue
+            nets = pin_nets.get((ref, num), set())
+            if nets and w["net"] not in nets:
+                problems.append(f"NET-SHORT: wire '{w['net']}' {s} hits foreign pin {ref}.{num} (nets={sorted(nets)})")
+
+    for i in range(len(wires)):
+        w1, s1 = wires[i], wires[i]["seg"]
+        for j in range(i + 1, len(wires)):
+            w2, s2 = wires[j], wires[j]["seg"]
+            if w1["net"] == w2["net"]:
+                continue
+            if abs(s1[1] - s1[3]) < 0.6 and abs(s2[1] - s2[3]) < 0.6 and abs(s1[1] - s2[1]) < 0.6:
+                if min(max(s1[0], s1[2]), max(s2[0], s2[2])) - max(min(s1[0], s1[2]), min(s2[0], s2[2])) > 0.6:
+                    problems.append(f"OVERLAP-SHORT: '{w1['net']}' {s1} overlaps '{w2['net']}' {s2}")
+            elif abs(s1[0] - s1[2]) < 0.6 and abs(s2[0] - s2[2]) < 0.6 and abs(s1[0] - s2[0]) < 0.6:
+                if min(max(s1[1], s1[3]), max(s2[1], s2[3])) - max(min(s1[1], s1[3]), min(s2[1], s2[3])) > 0.6:
+                    problems.append(f"OVERLAP-SHORT: '{w1['net']}' {s1} overlaps '{w2['net']}' {s2}")
+    return problems[:40]
 
 
 def build_wire_js(plan: Dict[str, Any]) -> str:
@@ -430,7 +527,7 @@ if (plan.pageUuid) {{
   await eda.dmt_EditorControl.waitForDocumentReady(tab).catch(() => {{}});
 }}
 
-// Clear old wires, rectangles, texts, standalone NetLabel attributes, and net flags (preserve sheet & real components!)
+// Clear old wires (also removes wire-bound NetLabels), rectangles, texts, orphan NetLabels, and net flags
 for (const api of [eda.sch_PrimitiveWire, eda.sch_PrimitiveRectangle, eda.sch_PrimitiveText]) {{
   try {{
     const items = await api.getAll();
@@ -445,7 +542,9 @@ try {{
     const key = String(a.getState_Key ? a.getState_Key() : '');
     return pt.includes('netlabel') || (!parentId && (key === 'Net' || key === 'Name' || key === ''));
   }});
-  if (oldLabels.length) await eda.sch_PrimitiveAttribute.delete(oldLabels.map(a => a.getState_PrimitiveId()));
+  for (const a of oldLabels) {{
+    await eda.sch_SourcePrimitiveAttribute.removeNetLabel({{ primitiveId: a.getState_PrimitiveId() }}).catch(() => {{}});
+  }}
 }} catch (e) {{}}
 const allC = await eda.sch_PrimitiveComponent.getAll(undefined, true).catch(() => []);
 const oldFlags = allC.filter(c => {{
@@ -518,13 +617,25 @@ for (const line of plan.notes || []) {{
   ny -= 20;
 }}
 
-// 7. Title block (showValue: false to prevent double-rendered ghost text)
-if (plan.pageUuid && plan.title_block) {{
+// 7. Title block (V4.1.126 signature: first arg is boolean showTitleBlock=true, filter unknown keys safely!)
+if (plan.title_block) {{
+  let allowedKeys = null;
+  try {{
+    const pInfo = plan.pageUuid
+      ? await eda.dmt_Schematic.getSchematicPageInfo(plan.pageUuid)
+      : await eda.dmt_Schematic.getCurrentSchematicPageInfo();
+    if (pInfo && pInfo.titleBlockData && typeof pInfo.titleBlockData === 'object') {{
+      allowedKeys = new Set([...Object.keys(pInfo.titleBlockData), 'Size']);
+    }}
+  }} catch (e) {{}}
   const tbObj = {{}};
   for (const [k, v] of Object.entries(plan.title_block)) {{
+    if (allowedKeys && !allowedKeys.has(k)) continue;
     tbObj[k] = {{ showTitle: false, showValue: false, value: String(v) }};
   }}
-  await eda.dmt_Schematic.modifySchematicPageTitleBlock(plan.pageUuid, tbObj).catch(() => {{}});
+  if (Object.keys(tbObj).length) {{
+    await eda.dmt_Schematic.modifySchematicPageTitleBlock(true, tbObj).catch(() => {{}});
+  }}
 }}
 
 await eda.sch_Document.save();
@@ -592,15 +703,22 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "flag_count": len(plan["flags"]),
                 "label_count": len(plan["labels"]),
                 "unresolved": plan["unresolved"],
+                "collisions": plan.get("collisions", []),
             }, ensure_ascii=False, indent=2))
-            return 0 if not plan["unresolved"] else 1
+            return 0 if not plan["unresolved"] and not plan.get("collisions") else 1
         if not args.session:
             print(json.dumps({"ok": False, "error": "--session is required unless --dry-run is set"}))
             return 2
         res = invoke_js_body(args.session, js)
         val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
         if res.get("ok") and isinstance(val, dict):
-            print(json.dumps({"ok": True, "unresolved": plan["unresolved"], **val}, ensure_ascii=False, indent=2))
+            print(json.dumps({
+                "ok": True,
+                "unresolved": plan["unresolved"],
+                "collisions": plan.get("collisions", []),
+                "next_visual_check": f"python scripts/eda_bridge.py audit-live --session {args.session} --kind sch --out-dir hardware/reports",
+                **val,
+            }, ensure_ascii=False, indent=2))
             return 0 if val.get("ercPassed") and not plan["unresolved"] else 1
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1

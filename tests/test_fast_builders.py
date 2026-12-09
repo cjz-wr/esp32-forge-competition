@@ -114,12 +114,52 @@ class TestFastBuilders(unittest.TestCase):
         wire_js = build_wire_js(plan)
         # MUST NOT call nonexistent eda.sch_PrimitiveNetLabel and MUST NOT pass w.net to sch_PrimitiveWire.create (prevents 81 ERC warnings & doubled text!)
         self.assertNotIn("sch_PrimitiveNetLabel", wire_js)
+        self.assertNotIn("sch_PrimitiveAttribute.delete", wire_js)
+        self.assertIn("sch_SourcePrimitiveAttribute.removeNetLabel", wire_js)
         self.assertIn("eda.sch_PrimitiveWire.create([w.seg]);", wire_js)
         self.assertNotIn("eda.sch_PrimitiveWire.create([w.seg], w.net)", wire_js)
         self.assertIn("createNetFlag", wire_js)
         self.assertIn("setState_NoConnected(true)", wire_js)
         self.assertIn("1, 0, 'none'", wire_js)  # SOLID thin lineType=0!
         self.assertIn("showValue: false", wire_js)
+        self.assertIn("modifySchematicPageTitleBlock(true, tbObj)", wire_js)
+        self.assertNotIn("modifySchematicPageTitleBlock(plan.pageUuid", wire_js)
+        self.assertEqual(plan.get("collisions"), [])
+
+        # Verify crowded bottom pins (rot=270, e.g., U1 bottom LCD bus) fan out cleanly with 20-unit row spacing & 0 collisions
+        bot_bp = {
+            "sheet_size": "A3",
+            "components": [{"ref": "U1", "lcsc": "C2913202", "x": 650, "y": 800}],
+            "cross_labels": [
+                {"net": "LCD_DC", "pins": [["U1", "18"]]},
+                {"net": "LCD_CS", "pins": [["U1", "19"]]},
+                {"net": "LCD_MOSI", "pins": [["U1", "20"]]},
+                {"net": "LCD_SCK", "pins": [["U1", "21"]]},
+            ],
+        }
+        bot_pins = {
+            "pageUuid": "p1",
+            "components": [
+                {
+                    "ref": "U1",
+                    "pins": [
+                        {"num": "18", "name": "IO8", "x": 610, "y": 700, "rot": 270},
+                        {"num": "19", "name": "IO10", "x": 620, "y": 700, "rot": 270},
+                        {"num": "20", "name": "IO11", "x": 630, "y": 700, "rot": 270},
+                        {"num": "21", "name": "IO12", "x": 640, "y": 700, "rot": 270},
+                    ],
+                }
+            ],
+        }
+        bot_plan = compile_wire_plan(bot_bp, bot_pins)
+        self.assertEqual(bot_plan["unresolved"], [])
+        self.assertEqual(bot_plan["collisions"], [])
+        # Left two fan left to x=580 (y=680, 660), right two fan right to x=670 (y=680, 660) -> zero overlapping labels!
+        lbl_by_net = {l["net"]: (l["x"], l["y"]) for l in bot_plan["labels"]}
+        self.assertEqual(lbl_by_net["LCD_DC"], (580.0, 680.0))
+        self.assertEqual(lbl_by_net["LCD_CS"], (580.0, 660.0))
+        self.assertEqual(lbl_by_net["LCD_SCK"], (670.0, 680.0))
+        self.assertEqual(lbl_by_net["LCD_MOSI"], (670.0, 660.0))
 
         # Verify inverted header order (Pin 1 = GND at top, Pin 2 = +3V3 below) escapes without crossing!
         inv_bp = {
@@ -179,6 +219,12 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("pcb_PrimitivePolyline.create('', 11", lay_js)
         self.assertIn("pcb_PrimitivePolyline.create('', 3", lay_js)
         self.assertIn("pcb_PrimitivePad.create(12", lay_js)
+        # MUST NOT call nonexistent getAllPadsByPrimitiveId; MUST use getState_Pads() + pcb_PrimitivePad.getAll()
+        self.assertNotIn("getAllPadsByPrimitiveId", lay_js)
+        self.assertIn("getState_Pads", lay_js)
+        self.assertIn("pad_bbox_mil", lay_js)
+        self.assertIn("center_offset_mil", lay_js)
+        self.assertIn("board_overflow", lay_js)
 
         route_plan = {
             "vias": [{"net": "GND", "x": 1000, "y": 1000, "hole": 12, "diameter": 24}],

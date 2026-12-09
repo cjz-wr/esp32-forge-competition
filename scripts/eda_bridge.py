@@ -171,23 +171,56 @@ return {
 """.strip()
 
 BUILTIN_SNAPSHOT_PCB_JS = """
-const components = (await eda.pcb_PrimitiveComponent.getAll()).map(c => ({
-  des: c.getState_Designator(),
-  x: c.getState_X(),
-  y: c.getState_Y(),
-  rot: c.getState_Rotation() || 0,
-  layer: c.getState_Layer(),
-}));
-const pads = (await eda.pcb_PrimitivePad.getAll()).map(p => ({
-  des: p.getState_ComponentDesignator ? (p.getState_ComponentDesignator() || '') : '',
-  num: p.getState_PadNumber(),
-  net: p.getState_Net() || '',
-  x: p.getState_X(),
-  y: p.getState_Y(),
-  layer: p.getState_Layer(),
-  size: p.getState_Pad(),
-}));
-const tracks = (await eda.pcb_PrimitiveLine.getAll()).map(t => ({
+const rawComps = await eda.pcb_PrimitiveComponent.getAll().catch(() => []);
+const rawPads = await eda.pcb_PrimitivePad.getAll().catch(() => []);
+const padGeo = {};
+for (const p of rawPads) {
+  padGeo[String(p.getState_PrimitiveId())] = {
+    x: Math.round(p.getState_X() * 10) / 10,
+    y: Math.round(p.getState_Y() * 10) / 10,
+    layer: p.getState_Layer(),
+    size: p.getState_Pad(),
+    net: String(p.getState_Net() || ''),
+    num: String(p.getState_PadNumber()),
+    used: false,
+  };
+}
+const components = [];
+const pads = [];
+for (const c of rawComps) {
+  const des = String(c.getState_Designator ? c.getState_Designator() : '');
+  const cid = String(c.getState_PrimitiveId ? c.getState_PrimitiveId() : '');
+  components.push({
+    des,
+    x: c.getState_X(),
+    y: c.getState_Y(),
+    rot: c.getState_Rotation() || 0,
+    layer: c.getState_Layer(),
+  });
+  let plist = [];
+  try { plist = c.getState_Pads ? (c.getState_Pads() || []) : []; } catch (e) { plist = []; }
+  for (const ref of plist) {
+    const shortId = String(ref && ref.primitiveId !== undefined ? ref.primitiveId : ref);
+    const g = padGeo[cid + shortId] || padGeo[shortId];
+    if (!g) continue;
+    g.used = true;
+    pads.push({
+      des,
+      num: String(ref && ref.padNumber !== undefined ? ref.padNumber : g.num),
+      net: g.net,
+      x: g.x,
+      y: g.y,
+      layer: g.layer,
+      size: g.size,
+    });
+  }
+}
+for (const g of Object.values(padGeo)) {
+  if (!g.used) {
+    pads.push({ des: '', num: g.num, net: g.net, x: g.x, y: g.y, layer: g.layer, size: g.size });
+  }
+}
+const tracks = (await eda.pcb_PrimitiveLine.getAll().catch(() => [])).map(t => ({
   net: t.getState_Net() || '',
   layer: t.getState_Layer(),
   x1: t.getState_StartX(),
@@ -196,7 +229,7 @@ const tracks = (await eda.pcb_PrimitiveLine.getAll()).map(t => ({
   y2: t.getState_EndY(),
   width: t.getState_LineWidth(),
 }));
-const vias = (await eda.pcb_PrimitiveVia.getAll()).map(v => ({
+const vias = (await eda.pcb_PrimitiveVia.getAll().catch(() => [])).map(v => ({
   net: v.getState_Net() || '',
   x: v.getState_X(),
   y: v.getState_Y(),
@@ -218,18 +251,106 @@ return { kind: 'sch', ercPassed, ercCount: (ercDetails || []).length, ercDetails
 """.strip()
 
 BUILTIN_AUDIT_PCB_JS = """
+const pcbs = await eda.dmt_Pcb.getAllPcbsInfo().catch(() => []);
+let tabId;
+if (pcbs && pcbs.length) {
+  tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid).catch(() => undefined);
+  if (tabId) await eda.dmt_EditorControl.waitForDocumentReady(tabId).catch(() => {});
+}
 const drcPassed = await eda.pcb_Drc.check(true, false, false);
 const drcDetails = await eda.pcb_Drc.check(true, false, true);
-const tab = await eda.dmt_EditorControl.getCurrentTab?.();
-const tabId = tab?.tabId;
-if (tabId) { await eda.dmt_EditorControl.zoomToAllPrimitives(tabId).catch(() => {}); }
-await new Promise(r => setTimeout(r, 250));
-const img = await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tabId);
-const buf = new Uint8Array(await img.arrayBuffer());
-let bin = '';
-for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-return { kind: 'pcb', drcPassed, drcCount: (drcDetails || []).length, drcDetails: (drcDetails || []).slice(0, 20), pngBase64: btoa(bin) };
+await eda.dmt_EditorControl.zoomToAllPrimitives(tabId).catch(() => {});
+await new Promise(r => setTimeout(r, 300));
+const toB64 = async (img) => {
+  if (!img) return '';
+  const buf = new Uint8Array(await img.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+const pngBase64 = await toB64(await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tabId).catch(() => null));
+let png2dBase64 = '';
+try {
+  const tab2d = await eda.dmt_EditorControl.openPcb2DPreview(tabId);
+  if (tab2d) {
+    await eda.dmt_EditorControl.waitForDocumentReady(tab2d).catch(() => {});
+    await eda.dmt_EditorControl.zoomToAllPrimitives(tab2d).catch(() => {});
+    await new Promise(r => setTimeout(r, 500));
+    png2dBase64 = await toB64(await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tab2d).catch(() => null));
+    await eda.dmt_EditorControl.closeDocument(tab2d).catch(() => {});
+    if (tabId) await eda.dmt_EditorControl.activateDocument(tabId).catch(() => {});
+  }
+} catch (e) {}
+return { kind: 'pcb', drcPassed, drcCount: (drcDetails || []).length, drcDetails: (drcDetails || []).slice(0, 20), pngBase64, png2dBase64 };
 """.strip()
+
+
+def build_search_parts_js(queries: List[str], *, limit: int = 5, basic_only: bool = False) -> str:
+    """Build zero-JS official JLCEDA System Library (uid='lcsc') batchSearchDevices query."""
+    norm_queries = []
+    for raw in queries[:100]:
+        wd = str(raw).strip()
+        if not wd:
+            continue
+        if basic_only and ("basic" not in wd.lower() and "基础" not in wd):
+            wd = f"{wd} basic"
+        norm_queries.append({"wd": wd, "limit": max(1, min(20, int(limit)))})
+    q_json = json.dumps(norm_queries, ensure_ascii=False)
+    return f"""
+// Official JLCEDA Pro System Library batch search (uid='lcsc' ONLY; rejects user/community pseudo-IDs)
+const sysLibUuid = await eda.lib_LibrariesList.getSystemLibraryUuid();
+const groups = await eda.lib_Device.batchSearchDevices({{
+  uid: 'lcsc',
+  queries: {q_json},
+}});
+const extractLcsc = (dev) => {{
+  const op = (dev && dev.otherProperty) || {{}};
+  const raw = String(
+    op['Supplier Part'] || op['LCSC Part'] || dev.supplierId || dev.supplierPart || ''
+  ).trim().toUpperCase();
+  if (/^C\\d+$/.test(raw)) return raw;
+  const m = String(dev.displayTitle || dev.name || '').toUpperCase().match(/\\b(C\\d{{4,9}})\\b/);
+  return m ? m[1] : '';
+}};
+const results = (groups || []).map(g => {{
+  const cands = (g.devices || [])
+    .filter(d => d && d.symbol && d.footprint)
+    .map(d => {{
+      const lcsc = extractLcsc(d);
+      const isPseudo = /^C99\\d{{6,}}$/.test(lcsc);
+      const op = d.otherProperty || {{}};
+      return {{
+        lcsc,
+        uuid: d.uuid,
+        libraryUuid: sysLibUuid,
+        title: d.displayTitle || d.name || '',
+        symbol: d.symbol ? (d.symbol.displayTitle || d.symbol.name || true) : null,
+        footprint: d.footprint ? (d.footprint.displayTitle || d.footprint.name || true) : null,
+        manufacturer: op['Manufacturer'] || d.manufacturer || '',
+        manufacturer_part: op['Manufacturer Part'] || d.manufacturerId || '',
+        smt_basic: /basic|基础/i.test(JSON.stringify(op) + ' ' + (d.displayTitle || '')),
+        is_pseudo_community_id: isPseudo,
+      }};
+    }})
+    .filter(c => !c.is_pseudo_community_id);
+  return {{ wd: g.wd, total: g.total || 0, candidates: cands }};
+}});
+return {{ source: 'lcsc_official_system_library', sysLibUuid, groups: results }};
+""".strip()
+
+
+def select_matching_session(sessions: List[Dict[str, Any]], match: str) -> Optional[Dict[str, Any]]:
+    """Return the first alive session matching project title or path (case-insensitive)."""
+    needle = match.strip().lower()
+    if not needle:
+        return None
+    for s in sessions:
+        if str(s.get("status", "")).lower() not in ("alive", ""):
+            continue
+        hay = f"{s.get('title') or ''} {s.get('path') or ''}".lower()
+        if needle in hay:
+            return s
+    return None
 
 
 def invoke_js_body(session: str, js_body: str, *, ext_uuid: str = "eda", timeout_ms: int = 60000) -> Dict[str, Any]:
@@ -524,6 +645,17 @@ def main() -> int:
     p_audit.add_argument("--kind", choices=["sch", "pcb"], required=True)
     p_audit.add_argument("--out-dir", required=True, help="Directory to save JSON report and PNG preview")
 
+    p_sp = sub.add_parser("search-parts", help="Zero-JS batch search in JLCEDA Official System Library (uid='lcsc' ONLY)")
+    p_sp.add_argument("--session", required=True)
+    p_sp.add_argument("--queries", nargs="+", required=True, help="One or more part keywords or C-numbers (up to 100)")
+    p_sp.add_argument("--limit", type=int, default=5, help="Max candidates per query (default: 5)")
+    p_sp.add_argument("--basic-only", action="store_true", help="Filter for JLCPCB SMT Basic library parts")
+
+    p_sb = sub.add_parser("session-bind", help="Safely bind to a dedicated EDA session by project name/path (prevents multi-project session hijacking)")
+    p_sb.add_argument("--match", required=True, help="Substring of target project title or .eprj3 path")
+    p_sb.add_argument("--open-path", help="Optional .eprj3 path to open in a dedicated window if no session matches")
+    p_sb.add_argument("--headless", action="store_true", help="Open dedicated window in headless mode when using --open-path")
+
     args = parser.parse_args()
     if args.cmd == "detect":
         res = detect_cli(probe_help=not args.no_probe)
@@ -611,14 +743,66 @@ def main() -> int:
             out_dir = Path(args.out_dir)
             out_dir.mkdir(parents=True, exist_ok=True)
             png_b64 = val.pop("pngBase64", "")
+            png2d_b64 = val.pop("png2dBase64", "")
             png_name = "schematic_preview.png" if args.kind == "sch" else "pcb_preview.png"
             rep_name = "live_sch_audit.json" if args.kind == "sch" else "live_pcb_audit.json"
             if png_b64:
                 (out_dir / png_name).write_bytes(base64.b64decode(png_b64))
+            preview_2d = None
+            if png2d_b64 and args.kind == "pcb":
+                p2d = out_dir / "pcb_2d_preview.png"
+                p2d.write_bytes(base64.b64decode(png2d_b64))
+                preview_2d = str(p2d)
             (out_dir / rep_name).write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print(json.dumps({"ok": True, "report": str(out_dir / rep_name), "preview": str(out_dir / png_name) if png_b64 else None, "summary": val}, ensure_ascii=False, indent=2))
+            out_obj: Dict[str, Any] = {
+                "ok": True,
+                "report": str(out_dir / rep_name),
+                "preview": str(out_dir / png_name) if png_b64 else None,
+                "summary": val,
+            }
+            if preview_2d:
+                out_obj["preview_2d"] = preview_2d
+            print(json.dumps(out_obj, ensure_ascii=False, indent=2))
             return 0
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
+    if args.cmd == "search-parts":
+        js = build_search_parts_js(args.queries, limit=args.limit, basic_only=args.basic_only)
+        res = invoke_js_body(args.session, js)
+        val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
+        if res.get("ok") and isinstance(val, dict):
+            print(json.dumps({"ok": True, **val}, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
+    if args.cmd == "session-bind":
+        sl = run_cli_command(["session", "list"])
+        sessions = (sl.get("parsed") or {}).get("value") if isinstance(sl.get("parsed"), dict) else []
+        if not isinstance(sessions, list):
+            sessions = []
+        hit = select_matching_session(sessions, args.match)
+        if hit:
+            print(json.dumps({"ok": True, "matched": True, "opened_new": False, "sessionId": hit.get("sessionId"), "title": hit.get("title"), "path": hit.get("path")}, ensure_ascii=False, indent=2))
+            return 0
+        if args.open_path:
+            cli_args = ["open", "--path", str(Path(args.open_path).resolve())]
+            if args.headless:
+                cli_args.extend(["--headless", "true"])
+            opened = run_cli_command(cli_args)
+            val = (opened.get("parsed") or {}).get("value") if isinstance(opened.get("parsed"), dict) else None
+            sid = val.get("sessionId") if isinstance(val, dict) else (val if isinstance(val, str) else None)
+            if opened.get("ok") and sid:
+                print(json.dumps({"ok": True, "matched": False, "opened_new": True, "sessionId": sid, "path": str(Path(args.open_path).resolve())}, ensure_ascii=False, indent=2))
+                return 0
+            print(json.dumps(opened, ensure_ascii=False, indent=2))
+            return 1
+        print(json.dumps({
+            "ok": False,
+            "matched": False,
+            "match": args.match,
+            "available_sessions": [{"sessionId": s.get("sessionId"), "title": s.get("title"), "path": s.get("path")} for s in sessions],
+            "hint": "No alive JLCEDA session matches your project. Refusing to hijack another project's session! Pass --open-path <your.eprj3> to open an isolated window.",
+        }, ensure_ascii=False, indent=2))
         return 1
     return 1
 

@@ -97,11 +97,40 @@ def _boxes_gap_mil(a: Tuple[float, float, float, float], b: Tuple[float, float, 
     return max(dx, dy)
 
 
+def _pad_bbox_from_pads(comp: Dict[str, Any], comp_pads: List[Dict[str, Any]]) -> Optional[Tuple[float, float, float, float]]:
+    """Compute real outer bounding box in mil from pad_bbox_mil or live component pads."""
+    if "pad_bbox_mil" in comp and isinstance(comp["pad_bbox_mil"], (list, tuple)) and len(comp["pad_bbox_mil"]) == 4:
+        x1, y1, x2, y2 = [float(v) for v in comp["pad_bbox_mil"]]
+        return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+    if len(comp_pads) >= 2:
+        xs: List[float] = []
+        ys: List[float] = []
+        for p in comp_pads:
+            px, py = float(p["x"]), float(p["y"])
+            sz = p.get("size")
+            if isinstance(sz, list) and len(sz) >= 3:
+                try:
+                    pw, ph = float(sz[1]), float(sz[2])
+                except Exception:
+                    pw, ph = 36.0, 36.0
+            else:
+                pw = float(p.get("width", p.get("w", 36.0)))
+                ph = float(p.get("height", p.get("h", 36.0)))
+            xs.extend([px - pw / 2.0, px + pw / 2.0])
+            ys.extend([py - ph / 2.0, py + ph / 2.0])
+        return (min(xs), min(ys), max(xs), max(ys))
+    return None
+
+
 def _compute_component_courtyard_mil(
     comp: Dict[str, Any],
     comp_pads: List[Dict[str, Any]],
 ) -> Tuple[float, float, float, float]:
-    """Compute a PCB component's 2D courtyard bounding box (x1, y1, x2, y2) in mil."""
+    """Compute a PCB component's 2D courtyard bounding box (x1, y1, x2, y2) in mil.
+
+    ALWAYS unions real pad extents (pad_bbox_mil / live pads) with any declared width_mm/height_mm
+    so undersized plastic-body guesses or Pin-1-origin headers can NEVER mask true pad collisions!
+    """
     if "bbox_mil" in comp and isinstance(comp["bbox_mil"], (list, tuple)) and len(comp["bbox_mil"]) == 4:
         x1, y1, x2, y2 = [float(v) for v in comp["bbox_mil"]]
         return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
@@ -110,23 +139,26 @@ def _compute_component_courtyard_mil(
     cy = float(comp.get("y", 0.0))
     rot = int(round(float(comp.get("rot", comp.get("rotation", 0))))) % 360
 
+    real_pad_box = _pad_bbox_from_pads(comp, comp_pads)
+    body_box: Optional[Tuple[float, float, float, float]] = None
     if "width_mm" in comp and "height_mm" in comp:
         w = float(comp["width_mm"]) * MM_TO_MIL
         h = float(comp["height_mm"]) * MM_TO_MIL
         if rot in (90, 270):
             w, h = h, w
-        return (cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0)
+        body_box = (cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0)
 
-    if len(comp_pads) >= 2:
-        xs: List[float] = []
-        ys: List[float] = []
-        for p in comp_pads:
-            px, py = float(p["x"]), float(p["y"])
-            pw = float(p.get("width", p.get("w", 36.0)))
-            ph = float(p.get("height", p.get("h", 36.0)))
-            xs.extend([px - pw / 2.0, px + pw / 2.0])
-            ys.extend([py - ph / 2.0, py + ph / 2.0])
-        return (min(xs), min(ys), max(xs), max(ys))
+    if real_pad_box is not None and body_box is not None:
+        return (
+            min(real_pad_box[0], body_box[0]),
+            min(real_pad_box[1], body_box[1]),
+            max(real_pad_box[2], body_box[2]),
+            max(real_pad_box[3], body_box[3]),
+        )
+    if real_pad_box is not None:
+        return real_pad_box
+    if body_box is not None:
+        return body_box
 
     # Compact conservative fallback when snapshot omits bbox_mil, width_mm/height_mm, and pads
     des = str(comp.get("des", comp.get("designator", ""))).upper()

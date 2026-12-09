@@ -437,27 +437,38 @@ def _route_pcb_single_pass(
                     return False
         return True
 
-    # Precompute monotonic symmetric fanout for fine-pitch USB1 top-row pins (0.5mm pitch)
-    usb_top_pads = sorted(
-        [p for p in enriched if p["des"] == "USB1" and p["y"] > 240 and p["net"] and p["net"] != "GND"],
-        key=lambda item: item["x"],
-    )
+    # Precompute monotonic symmetric fanout for fine-pitch USB* signal pins (0.5mm = 19.7mil pitch)
+    # Dynamically detects the fine-pitch SMD row at ANY USB1 Y coordinate (never hardcoded to y > 240!)
+    usb_smd_cands = [
+        p for p in enriched
+        if str(p["des"]).upper().startswith("USB")
+        and BOT not in p["layers"]
+        and p["net"]
+        and p["net"] != "GND"
+        and p["hw"] <= 18.0
+    ]
+    usb_top_pads = sorted(usb_smd_cands, key=lambda item: item["x"])
     usb_fanout_map: Dict[int, Tuple[int, int, List[Tuple[float, float, float, float, int, float]]]] = {}
     if usb_top_pads:
+        row_max_y = max(p["y"] + p["hh"] for p in usb_top_pads)
+        base_ty = math.ceil((row_max_y + 55.0) / GRID_MIL) * GRID_MIL
         mid_idx = len(usb_top_pads) // 2
         for rank, up in enumerate(usb_top_pads):
             # Spread fanout tips >= 60mil (3 grid cells) apart horizontally & >= 40mil vertically so zero halos ever collide!
             if rank < mid_idx:
                 depth = rank
-                ty = 340.0 + depth * 40.0 + (20.0 if rank == mid_idx - 1 else 0.0)
+                ty = base_ty + depth * 40.0 + (20.0 if rank == mid_idx - 1 else 0.0)
                 tx = math.floor((up["x"] - (mid_idx - rank) * 58.0) / GRID_MIL) * GRID_MIL
             else:
                 depth = (len(usb_top_pads) - 1) - rank
-                ty = 340.0 + depth * 40.0 + (60.0 if rank == mid_idx else 20.0 if rank == mid_idx + 1 else 0.0)
+                ty = base_ty + depth * 40.0 + (60.0 if rank == mid_idx else 20.0 if rank == mid_idx + 1 else 0.0)
                 tx = math.ceil((up["x"] + (rank - mid_idx + 1) * 58.0) / GRID_MIL) * GRID_MIL
+            tx = max(40.0, min(board_w - 40.0, tx))
+            ty = max(40.0, min(antenna_keepout_y - 40.0, ty))
             gx, gy = int(round(tx / GRID_MIL)), int(round(ty / GRID_MIL))
             is_vbus = up["net"] in {"VBUS_5V", "+5V", "+3V3"}
-            stem_w = 8.0 if is_vbus else 6.0
+            # Use 5.5mil fine-pitch stem width (JLCPCB >=5mil safe) so 19.7mil Type-C pitch keeps >=6mil clearance!
+            stem_w = 8.0 if is_vbus else 5.5
             arm_w = 16.0 if is_vbus else 6.0
             segs = [(up["x"], up["y"], up["x"], ty, TOP, stem_w)]
             if abs(up["x"] - tx) > 0.1:
@@ -760,18 +771,22 @@ def _route_pcb_single_pass(
     }
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="2-Layer A* Manhattan PCB Router")
-    parser.add_argument("--pads-json", required=True, help="JSON file containing pad geometries")
-    parser.add_argument("--out", required=True, help="Output route plan JSON")
-    parser.add_argument("--width-mil", type=float, default=2362.0)
-    parser.add_argument("--height-mil", type=float, default=1969.0)
-    parser.add_argument("--antenna-keepout-y", type=float, default=1650.0)
-    args = parser.parse_args()
+    parser.add_argument("--pads-json", "--input", "-i", dest="pads_json", required=True, help="JSON file containing pad geometries")
+    parser.add_argument("--out", "--output", "-o", dest="out", required=True, help="Output route plan JSON")
+    parser.add_argument("--width-mil", type=float, default=None, help="Board width in mil (auto-read from JSON if omitted)")
+    parser.add_argument("--height-mil", type=float, default=None, help="Board height in mil (auto-read from JSON if omitted)")
+    parser.add_argument("--antenna-keepout-y", type=float, default=None, help="Antenna keepout Y in mil (auto-read from JSON if omitted)")
+    args = parser.parse_args(argv)
 
     raw = json.loads(Path(args.pads_json).read_text(encoding="utf-8"))
-    pads = raw["parsed"]["value"]["pads"] if "parsed" in raw else raw["pads"]
-    plan = route_pcb_from_pads(pads, args.width_mil, args.height_mil, args.antenna_keepout_y)
+    payload = raw["parsed"]["value"] if "parsed" in raw and isinstance(raw["parsed"], dict) else raw
+    pads = payload["pads"]
+    w_mil = float(args.width_mil if args.width_mil is not None else payload.get("board_w", 2362.0))
+    h_mil = float(args.height_mil if args.height_mil is not None else payload.get("board_h", 1969.0))
+    ant_y = float(args.antenna_keepout_y if args.antenna_keepout_y is not None else payload.get("antenna_keepout_y", max(400.0, h_mil - 420.0)))
+    plan = route_pcb_from_pads(pads, w_mil, h_mil, ant_y)
     Path(args.out).write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     summary = {k: plan[k] for k in ("passed", "routed_nets", "track_count", "chamfered_corners", "via_count", "gnd_stitch_vias", "failed_connections")}
     print(json.dumps(summary, ensure_ascii=False, indent=2))

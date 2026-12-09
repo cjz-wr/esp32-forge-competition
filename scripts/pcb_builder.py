@@ -124,24 +124,86 @@ for (const m of courtyards) {{
 
 await eda.pcb_Document.save();
 
-// 5. Dump exact post-placement pads for scripts/pcb_router.py
+// 5. Dump exact post-placement pads using getState_Pads() + pcb_PrimitivePad.getAll() (V4.1.126 verified real API)
+const allPadsAfter = await eda.pcb_PrimitivePad.getAll().catch(() => []);
+const padGeo = {{}};
+for (const p of allPadsAfter) {{
+  padGeo[String(p.getState_PrimitiveId())] = {{
+    x: Math.round(p.getState_X() * 10) / 10,
+    y: Math.round(p.getState_Y() * 10) / 10,
+    layer: p.getState_Layer(),
+    size: p.getState_Pad(),
+    net: String(p.getState_Net() || ''),
+    num: String(p.getState_PadNumber()),
+    used: false,
+  }};
+}}
 const padsOut = [];
+const compPadBoxes = {{}};
 for (const c of comps) {{
   const des = String(c.getState_Designator ? c.getState_Designator() : '');
-  const cpads = await eda.pcb_PrimitiveComponent.getAllPadsByPrimitiveId(c.getState_PrimitiveId()).catch(() => []);
-  for (const p of cpads) {{
+  const cid = String(c.getState_PrimitiveId ? c.getState_PrimitiveId() : '');
+  let plist = [];
+  try {{ plist = c.getState_Pads ? (c.getState_Pads() || []) : []; }} catch (e) {{ plist = []; }}
+  let xMin = Infinity, yMin = Infinity, xMax = -Infinity, yMax = -Infinity;
+  let pin1 = null;
+  for (const ref of plist) {{
+    const shortId = String(ref && ref.primitiveId !== undefined ? ref.primitiveId : ref);
+    const g = padGeo[cid + shortId] || padGeo[shortId];
+    if (!g) continue;
+    g.used = true;
+    const pnum = String(ref && ref.padNumber !== undefined ? ref.padNumber : g.num);
+    const hw = (Array.isArray(g.size) && g.size.length >= 3) ? (Number(g.size[1]) / 2 || 18) : 18;
+    const hh = (Array.isArray(g.size) && g.size.length >= 3) ? (Number(g.size[2]) / 2 || 18) : 18;
+    xMin = Math.min(xMin, g.x - hw);
+    yMin = Math.min(yMin, g.y - hh);
+    xMax = Math.max(xMax, g.x + hw);
+    yMax = Math.max(yMax, g.y + hh);
+    if (!pin1 && (pnum === '1' || pnum === 'A1' || pnum === 'A1B12')) pin1 = [g.x, g.y];
     padsOut.push({{
       des,
-      num: String(p.getState_PadNumber()),
-      net: String(p.getState_Net() || ''),
-      x: Math.round(p.getState_X() * 10) / 10,
-      y: Math.round(p.getState_Y() * 10) / 10,
-      layer: p.getState_Layer(),
-      size: p.getState_Pad(),
+      num: pnum,
+      net: g.net,
+      x: g.x,
+      y: g.y,
+      layer: g.layer,
+      size: g.size,
     }});
   }}
+  if (Number.isFinite(xMin)) {{
+    compPadBoxes[des] = {{
+      pad_bbox_mil: [Math.round(xMin * 10) / 10, Math.round(yMin * 10) / 10, Math.round(xMax * 10) / 10, Math.round(yMax * 10) / 10],
+      pin1_xy: pin1,
+    }};
+  }}
 }}
-return {{ board_w: {w_mil}, board_h: {h_mil}, component_count: placed.length, pad_count: padsOut.length, components: placed, pads: padsOut }};
+for (const pc of placed) {{
+  const info = compPadBoxes[pc.des];
+  if (info) {{
+    const bb = info.pad_bbox_mil;
+    pc.pad_bbox_mil = bb;
+    pc.pin1_xy = info.pin1_xy;
+    pc.center_offset_mil = [Math.round(((bb[0] + bb[2]) / 2 - pc.x) * 10) / 10, Math.round(((bb[1] + bb[3]) / 2 - pc.y) * 10) / 10];
+    pc.board_overflow = (bb[0] < 0 || bb[1] < 0 || bb[2] > {w_mil} || bb[3] > {h_mil});
+  }}
+}}
+for (const g of Object.values(padGeo)) {{
+  if (!g.used) {{
+    padsOut.push({{ des: '', num: g.num, net: g.net, x: g.x, y: g.y, layer: g.layer, size: g.size }});
+  }}
+}}
+return {{
+  board_w: {w_mil},
+  board_h: {h_mil},
+  antenna_keepout_y: {json.dumps(bp.get("antenna_keepout_y", round(h_mil - 420.0, 1)))},
+  assembly_mode: {json.dumps(bp.get("assembly_mode", "discrete_smt"))},
+  mounting_holes: holesSpec.map(h => ({{ ref: h.ref, x: h.x, y: h.y, keepout_radius_mil: h.keepout_radius_mil || 118.0 }})),
+  module_envelopes: {json.dumps(bp.get("module_envelopes", []), ensure_ascii=False)},
+  component_count: placed.length,
+  pad_count: padsOut.length,
+  components: placed,
+  pads: padsOut,
+}};
 """.strip()
 
 
@@ -237,7 +299,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out_p = Path(args.pads_out)
                 out_p.parent.mkdir(parents=True, exist_ok=True)
                 out_p.write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print(json.dumps({"ok": True, "component_count": val.get("component_count", 0), "pad_count": val.get("pad_count", 0), "pads_out": args.pads_out}, ensure_ascii=False, indent=2))
+            print(json.dumps({
+                "ok": True,
+                "component_count": val.get("component_count", 0),
+                "pad_count": val.get("pad_count", 0),
+                "pads_out": args.pads_out,
+                "next_visual_check": f"python scripts/eda_bridge.py audit-live --session {args.session} --kind pcb --out-dir hardware/reports",
+            }, ensure_ascii=False, indent=2))
             return 0
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1
@@ -255,7 +323,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         res = invoke_js_body(args.session, js)
         val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
         if res.get("ok") and isinstance(val, dict):
-            print(json.dumps({"ok": True, **val}, ensure_ascii=False, indent=2))
+            print(json.dumps({
+                "ok": True,
+                "next_visual_check": f"python scripts/eda_bridge.py audit-live --session {args.session} --kind pcb --out-dir hardware/reports",
+                **val,
+            }, ensure_ascii=False, indent=2))
             return 0 if val.get("drcPassed") and not val.get("errs") else 1
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1

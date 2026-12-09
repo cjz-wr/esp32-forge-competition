@@ -187,6 +187,236 @@ LCSC_CATALOG: List[Dict[str, Any]] = [
         "unit_price_cny": 0.20,
         "keywords": ["header", "female", "1x4", "2.54mm", "排母", "oled", "i2c"],
     },
+    {
+        "lcsc_part": "C701342",
+        "name": "ESP32-WROOM-32E-N4",
+        "category": "mcu",
+        "package": "SMD-38P (18x25.5mm)",
+        "smt_basic": False,
+        "in_stock": True,
+        "unit_price_cny": 13.5,
+        "keywords": ["esp32", "esp32-wroom-32e", "classic", "wifi", "bt", "mcu"],
+    },
+    {
+        "lcsc_part": "C23162",
+        "name": "4.7kΩ ±1% 0603",
+        "category": "resistor",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.01,
+        "keywords": ["4.7k", "i2c", "pullup", "resistor", "0603"],
+    },
+    {
+        "lcsc_part": "C23345",
+        "name": "22Ω ±1% 0603",
+        "category": "resistor",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.01,
+        "keywords": ["22r", "22ohm", "usb", "series", "resistor", "0603"],
+    },
+    {
+        "lcsc_part": "C22775",
+        "name": "100Ω ±1% 0603",
+        "category": "resistor",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.01,
+        "keywords": ["100r", "100ohm", "resistor", "0603"],
+    },
+    {
+        "lcsc_part": "C22975",
+        "name": "2.2kΩ ±1% 0603",
+        "category": "resistor",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.01,
+        "keywords": ["2.2k", "i2c", "pullup", "resistor", "0603"],
+    },
+    {
+        "lcsc_part": "C25803",
+        "name": "100kΩ ±1% 0603",
+        "category": "resistor",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.01,
+        "keywords": ["100k", "pulldown", "resistor", "0603"],
+    },
+    {
+        "lcsc_part": "C19666",
+        "name": "4.7uF 16V X5R 0603",
+        "category": "capacitor",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.04,
+        "keywords": ["4.7uf", "decoupling", "ldo", "capacitor", "0603"],
+    },
+    {
+        "lcsc_part": "C45783",
+        "name": "22uF 16V X5R 0805",
+        "category": "capacitor",
+        "package": "0805",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.09,
+        "keywords": ["22uf", "bulk", "ldo", "wifi", "capacitor", "0805"],
+    },
+    {
+        "lcsc_part": "C15849",
+        "name": "1uF 16V X5R 0603",
+        "category": "capacitor",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.02,
+        "keywords": ["1uf", "decoupling", "en", "capacitor", "0603"],
+    },
+    {
+        "lcsc_part": "C7519",
+        "name": "USBLC6-2SC6 USB ESD Protection",
+        "category": "esd",
+        "package": "SOT-23-6",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.45,
+        "keywords": ["esd", "tvs", "usb", "usblc6", "protection", "sot-23-6"],
+    },
+    {
+        "lcsc_part": "C20917",
+        "name": "AO3400A 30V 5.7A N-MOSFET",
+        "category": "mosfet",
+        "package": "SOT-23",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.14,
+        "keywords": ["mosfet", "nmos", "ao3400", "switch", "relay", "pwm", "sot-23"],
+    },
+    {
+        "lcsc_part": "C8678",
+        "name": "SS34 40V 3A Schottky Diode",
+        "category": "diode",
+        "package": "SMA",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.12,
+        "keywords": ["diode", "schottky", "ss34", "flyback", "power", "sma"],
+    },
+    {
+        "lcsc_part": "C81598",
+        "name": "1N4148WS Fast Switching Diode",
+        "category": "diode",
+        "package": "SOD-323",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.05,
+        "keywords": ["diode", "1n4148", "flyback", "signal", "sod-323"],
+    },
+    {
+        "lcsc_part": "C2286",
+        "name": "LED Red 0603",
+        "category": "led",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.04,
+        "keywords": ["led", "red", "power", "0603", "指示灯"],
+    },
+    {
+        "lcsc_part": "C72041",
+        "name": "LED Blue 0603",
+        "category": "led",
+        "package": "0603",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.04,
+        "keywords": ["led", "blue", "status", "0603", "指示灯"],
+    },
+    {
+        "lcsc_part": "C2761795",
+        "name": "WS2812B-2020 Addressable RGB LED",
+        "category": "led",
+        "package": "SMD-2020",
+        "smt_basic": False,
+        "in_stock": True,
+        "unit_price_cny": 0.40,
+        "keywords": ["ws2812", "rgb", "neopixel", "led", "灯珠"],
+    },
+    {
+        "lcsc_part": "C23659",
+        "name": "ME6211C33M5G-N 3.3V 500mA LDO",
+        "category": "ldo",
+        "package": "SOT-23-5",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.28,
+        "keywords": ["ldo", "3.3v", "me6211", "low-dropout", "battery", "power"],
+    },
+    {
+        "lcsc_part": "C78989",
+        "name": "SY8089AAAC 2A Sync Buck Converter",
+        "category": "dcdc",
+        "package": "SOT-23-5",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.65,
+        "keywords": ["buck", "dcdc", "sy8089", "3.3v", "2a", "power"],
+    },
+    {
+        "lcsc_part": "C16581",
+        "name": "TP4056 1A Li-Ion Battery Charger",
+        "category": "charger",
+        "package": "SOP-8-EP",
+        "smt_basic": True,
+        "in_stock": True,
+        "unit_price_cny": 0.45,
+        "keywords": ["tp4056", "charger", "lipo", "battery", "锂电池", "充电"],
+    },
+    {
+        "lcsc_part": "C295747",
+        "name": "PH2.0-2P Horizontal Battery Connector",
+        "category": "connector",
+        "package": "CONN-TH_2P-P2.00",
+        "smt_basic": False,
+        "in_stock": True,
+        "unit_price_cny": 0.15,
+        "keywords": ["jst", "ph2.0", "battery", "2p", "connector", "锂电池座"],
+    },
+    {
+        "lcsc_part": "C492395",
+        "name": "1x2P 2.54mm Female Header",
+        "category": "header",
+        "package": "HDR-F-2.54_1x2",
+        "smt_basic": False,
+        "in_stock": True,
+        "unit_price_cny": 0.14,
+        "keywords": ["header", "female", "1x2", "2.54mm", "排母"],
+    },
+    {
+        "lcsc_part": "C492399",
+        "name": "1x6P 2.54mm Female Header",
+        "category": "header",
+        "package": "HDR-F-2.54_1x6",
+        "smt_basic": False,
+        "in_stock": True,
+        "unit_price_cny": 0.25,
+        "keywords": ["header", "female", "1x6", "2.54mm", "排母"],
+    },
+    {
+        "lcsc_part": "C96552",
+        "name": "SMD Passive Buzzer 5x5mm",
+        "category": "buzzer",
+        "package": "BUZZER-SMD_5x5",
+        "smt_basic": False,
+        "in_stock": True,
+        "unit_price_cny": 1.20,
+        "keywords": ["buzzer", "beeper", "audio", "蜂鸣器"],
+    },
 ]
 
 _LCSC_RE = re.compile(r"^C\d{3,10}$", re.IGNORECASE)
@@ -245,7 +475,8 @@ def validate_bom(bom: Dict[str, Any]) -> Dict[str, Any]:
     for it in items:
         ref = str(it.get("ref", it.get("designator", "UNKNOWN")))
         item_type = str(it.get("item_type", "onboard_component")).lower()
-        if item_type == "external_module":
+        src_plat = str(it.get("source_platform", "lcsc")).lower()
+        if item_type == "external_module" or src_plat in ("taobao", "pinduoduo", "jd"):
             continue
         onboard_total += 1
         part = str(it.get("lcsc_part", "")).strip()
@@ -255,6 +486,20 @@ def validate_bom(bom: Dict[str, Any]) -> Dict[str, Any]:
                     "ref": ref,
                     "severity": "error",
                     "message": f"Onboard component {ref} missing valid LCSC C-number (got '{part}').",
+                }
+            )
+            continue
+
+        if part.upper().startswith("C99") and len(part) >= 9 and part[1:].isdigit():
+            issues.append(
+                {
+                    "ref": ref,
+                    "severity": "error",
+                    "lcsc_part": part,
+                    "message": (
+                        f"Component {ref} uses community pseudo-ID '{part}'; MUST select from JLCEDA Official "
+                        "System Library via `eda_bridge.py search-parts --session <UUID> --queries ...`!"
+                    ),
                 }
             )
             continue
@@ -307,12 +552,24 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.part:
         hit = lookup_by_part(args.part)
-        print(json.dumps({"found": hit is not None, "part": hit}, ensure_ascii=False, indent=2))
+        out: Dict[str, Any] = {"found": hit is not None, "part": hit}
+        if not hit:
+            out["live_search_hint"] = (
+                f"Part '{args.part}' is not in the offline quick catalog; query JLCEDA Official System Library live via: "
+                f"python scripts/eda_bridge.py search-parts --session <SESSION_UUID> --queries \"{args.part}\""
+            )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0 if hit else 1
 
     if args.query:
         hits = search_catalog(args.query, basic_only=args.basic_only)
-        print(json.dumps({"query": args.query, "count": len(hits), "matches": hits}, ensure_ascii=False, indent=2))
+        out = {"query": args.query, "count": len(hits), "matches": hits}
+        if not hits:
+            out["live_search_hint"] = (
+                f"No offline quick-catalog hit for '{args.query}'; query JLCEDA Official System Library live via: "
+                f"python scripts/eda_bridge.py search-parts --session <SESSION_UUID> --queries \"{args.query}\""
+            )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0 if hits else 1
 
     if args.validate_bom:

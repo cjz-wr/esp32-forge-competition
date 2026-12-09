@@ -15,19 +15,31 @@
 >
 > **⛔ 反探测螺旋铁律**：严禁写 `probe_*` / `geom_*` / `calibrate_*` / `png_probe` 等脚本去反复放删器件测坐标！`sch_builder.py place` 会一次性放完所有器件并吐出精确 `pins.json`，**原理图首版 ≤ 3 条命令、PCB 首版 ≤ 3 条命令必须出图**！
 ```bash
-# 0. 探测 CLI、Session 与在线/半离线模式
+# 0. 探测 CLI、绑定专属 Session（多项目防串台）与探测在线/半离线模式
 python <skill_dir>/scripts/eda_bridge.py detect
-python <skill_dir>/scripts/eda_bridge.py session-list
+python <skill_dir>/scripts/eda_bridge.py session-bind --match <项目名> --open-path <proj.eprj3>
 python <skill_dir>/scripts/eda_bridge.py env-info --session <SESSION_UUID>
 
-# 1. 原理图 2 步极速成图（批量放件+A3红框+回读引脚 -> 全部正交实线/电源地/短标/NC/细实线分框+原生ERC）
-python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json --session <SESSION_UUID> --pins-out pins.json
-python <skill_dir>/scripts/sch_builder.py wire  --blueprint sch_blueprint.json --pins pins.json --session <SESSION_UUID>
+# 0.5 查嘉立创官方系统库（uid='lcsc' ONLY，自带 SMT basic 过滤与符号/封装完整性校验，严禁手猜 C 编号！）
+python <skill_dir>/scripts/eda_bridge.py search-parts --session <SESSION_UUID> --queries "10k 0603 basic" "1x3P 2.54mm 排母" "CH340C"
 
-# 2. PCB 2 步极速成板（同步网表+圆角板框+定位孔+摆件+模块角标 -> A* 45°布线 -> 写过孔/走线/铺铜+原生DRC）
+# 1. 原理图极速成图 + 视觉多轮验收（放件+A3红框 -> 0.2s自动撑蓝框 -> 正交实线/电源地/NC+原生ERC -> 导出PNG看图修2~5轮）
+python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json --session <SESSION_UUID> --pins-out pins.json
+python <skill_dir>/scripts/sch_autofix.py --blueprint sch_blueprint.json --pins pins.json --auto-fit
+python <skill_dir>/scripts/sch_builder.py wire  --blueprint sch_blueprint.json --pins pins.json --session <SESSION_UUID>
+python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
+# 👁️ 必须用视觉工具查看 hardware/reports/schematic_preview.png；有遮挡/越界就调蓝图并重跑 place/wire/audit-live（2~5 轮直至整洁）！
+
+# 2. PCB 极速成板 + 布线前后视觉多轮验收（同步网表+板框+定位孔+摆件 -> 可选先看布局图 -> A* 45°布线 -> 写过孔/走线/铺铜+原生DRC -> 导出PNG看图修2~5轮）
 python <skill_dir>/scripts/pcb_builder.py layout --blueprint pcb_blueprint.json --session <SESSION_UUID> --pads-out pcb_pads.json
+python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --out-dir hardware/reports
 python <skill_dir>/scripts/pcb_router.py --input pcb_pads.json --output route_plan.json
 python <skill_dir>/scripts/pcb_builder.py apply-route --plan route_plan.json --session <SESSION_UUID>
+python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --out-dir hardware/reports
+# 👁️ 必须用视觉工具同时查看 hardware/reports/pcb_preview.png（全板走线/铺铜）与 pcb_2d_preview.png（真实阻焊/丝印/器件朝向）；有瑕疵调蓝图重跑（2~5 轮直至整洁）！
+
+# 3. 1 秒全项目体检与进度导航
+python <skill_dir>/scripts/quick_inspect.py --project <project_dir>
 ```
 
 ### 底层自定义 3 步 CLI 调用模板（仅需高级定制时使用）
@@ -73,7 +85,7 @@ let boards = (await eda.dmt_Board.getAllBoardsInfo()) || [];
 if (boards.length === 0) {
   const schUuid = await eda.dmt_Schematic.createSchematic('Schematic1');
   const pcbUuid = await eda.dmt_Pcb.createPcb('PCB1');
-  await eda.dmt_Board.createBoard(schUuid, pcbUuid, 'Board1');
+  await eda.dmt_Board.createBoard(schUuid, pcbUuid);
   boards = (await eda.dmt_Board.getAllBoardsInfo()) || [];
 }
 const board = info.data.find(d => d.itemType === 'Board') || boards[0];
@@ -82,11 +94,26 @@ const pcbUuid = board.pcb.uuid;
 return { projectUuid: info.uuid, schPageUuid, pcbUuid, boardCount: boards.length };
 ```
 
-### 配方 B：动态获取立创系统库 UUID 并实时检索现货料号（严禁写死 `'lcsc'`！）
+### 配方 B：查询嘉立创官方系统库（官方 CLI 首推 `batchSearchDevices({ uid: 'lcsc' })`，严禁调 `search()` 抓社区伪编号 `C99xxxxxxx`！）
+> **🚀 零手写 JS 一键搜官方系统库（最推荐）**：
+> ```bash
+> python <skill_dir>/scripts/eda_bridge.py search-parts --session <SESSION_UUID> --queries "10k 0603 basic" "1x3P 2.54mm 排母" "AMS1117-3.3"
+> ```
 ```js
+// 1. 批量选型首选（V4.1.103+ 官方专门为 CLI / AI 自动选型打造的接口，一次最多 100 词）：
+//    uid: 'lcsc' 严格锁死立创官方系统库；'basic'/'基础' 自动触发 SMT 基础库过滤；symbol/footprint 为 null 说明器件残缺应丢弃！
+const groups = await eda.lib_Device.batchSearchDevices({
+  uid: 'lcsc',
+  queries: [
+    { wd: 'ESP32-S3-WROOM-1-N16R8', limit: 3 },
+    { wd: '10k 0603 basic', limit: 3 },
+    { wd: '1x3P 2.54mm 排母', limit: 3 },
+  ],
+});
+// 2. 已知准确立创 C 编号时精确读取（必须先调 getSystemLibraryUuid()）：
 const sysLibUuid = await eda.lib_LibrariesList.getSystemLibraryUuid();
-const hits = await eda.lib_Device.batchSearchDevices(['C2913202', 'C6186', 'C84681'], sysLibUuid);
-return { sysLibUuid, hits };
+const exactDev = await eda.lib_Device.getByLcscIds('C2913202', sysLibUuid);
+return { sysLibUuid, groups, exactDev };
 ```
 
 ### 配方 C：标准红框图纸（A3/A4）、细实线分框与标题栏设置（避坑必读！）
@@ -95,8 +122,9 @@ const tabSch = await eda.dmt_EditorControl.openDocument(schPageUuid);
 await eda.dmt_EditorControl.waitForDocumentReady(tabSch).catch(() => {});
 // ⚠️ 升级 A3 图框（1655x1170）MUST 通过系统库搜索/替换 Drawing-Symbol_A3 图元；
 //    严禁只靠 modifySchematicPageTitleBlock 改 Width/Size 文字假装切换 A3！
-// ⚠️ 设置标题栏字段时 MUST 用 showValue: false（否则画布出现双层重叠重影文字！）
-await eda.dmt_Schematic.modifySchematicPageTitleBlock(schPageUuid, {
+// ⚠️ V4.1.126 签名：第 1 参数为 boolean showTitleBlock（不是 pageUuid！），且 showValue: false 防止双层重影文字！
+await eda.dmt_Schematic.modifySchematicPageTitleBlock(true, {
+  'Size':     { showTitle: false, showValue: false, value: 'A3' },
   'Version':  { showTitle: false, showValue: false, value: 'V1.0' },
   'Drawed':   { showTitle: false, showValue: false, value: 'ESP32-Forge' },
   'Reviewed': { showTitle: false, showValue: false, value: '自动门禁通过' },

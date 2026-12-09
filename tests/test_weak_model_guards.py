@@ -35,8 +35,16 @@ class TestWeakModelGuards(unittest.TestCase):
         self.assertIn("sheet_bbox", BUILTIN_SNAPSHOT_SCH_JS)
         self.assertIn("title_block", BUILTIN_SNAPSHOT_SCH_JS)
         self.assertIn("pcb_PrimitivePad.getAll", BUILTIN_SNAPSHOT_PCB_JS)
+        self.assertIn("getState_Pads", BUILTIN_SNAPSHOT_PCB_JS)
+        self.assertNotIn("getAllPadsByPrimitiveId", BUILTIN_SNAPSHOT_PCB_JS)
         self.assertIn("sch_Drc.check", BUILTIN_AUDIT_SCH_JS)
         self.assertIn("pcb_Drc.check", BUILTIN_AUDIT_PCB_JS)
+        self.assertNotIn("getCurrentTab", BUILTIN_AUDIT_PCB_JS)
+        self.assertIn("zoomToAllPrimitives", BUILTIN_AUDIT_PCB_JS)
+        self.assertIn("openPcb2DPreview", BUILTIN_AUDIT_PCB_JS)
+        self.assertIn("closeDocument", BUILTIN_AUDIT_PCB_JS)
+        self.assertIn("activateDocument", BUILTIN_AUDIT_PCB_JS)
+        self.assertIn("png2dBase64", BUILTIN_AUDIT_PCB_JS)
 
     def test_anti_deepseek_guards_block_pnp_c2150_floating_flags_and_5v_3v3_short(self) -> None:
         # 1. R016 + lcsc_lookup MUST block PNP C2150 (SS8550) in auto-download Q1/Q2
@@ -180,6 +188,8 @@ class TestWeakModelGuards(unittest.TestCase):
 
     def test_run_gate_pre_delivery_passes_on_real_cybertank_demo(self) -> None:
         cyber_dir = ROOT / "examples" / "cybertank_antigravity"
+        if not cyber_dir.exists():
+            cyber_dir = ROOT / "examples" / "cybertank_gemini_antigravity"
         rep = run_stage_gate("pre-delivery", cyber_dir)
         self.assertTrue(rep["passed"], rep)
         self.assertEqual(rep["details"]["delivery_check"]["docs_present"], 5)
