@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Deterministic End-to-End Hardware Pipeline for ESP32-Forge (Zero Black-Box Autorouter).
+
+Supports two coordinated delivery tracks sharing the same SSOT (`spec/` + `.workflow/` + `.eprj3`):
+  1. `--mode speed` (Fast-Track, 5-8 min even on lightweight models like DeepSeek):
+     Runs pre-eda -> sch_builder place -> sch_autofix --auto-fit -> sch_builder wire -> audit-live sch
+     -> pcb_builder layout -> pcb_router (v2 decoupling-first + 20mil power + 12mil fallback)
+     -> pcb_builder apply-route (auto-silkscreen + dual solid GND pours) -> audit-live pcb (2D PNG + siPiAudit).
+     Always enforces R001-R017, ERC=0, DRC=0, and emits a structured post-delivery prompt asking whether
+     the user wants to upgrade in-place to full Quality-First production deliverables.
+  2. `--mode quality` / `--mode quality-upgrade`:
+     In-place upgrade on an existing Fast-Track or greenfield project (never redraws from scratch!):
+     runs full 45-rule gates (`pre-eda`, `post-sch`, `post-pcb`, `pre-delivery`), checks visual & firmware
+     readiness, and emits exact next actions for 2-5 round visual polish, ESP-IDF build, and 5-doc delivery.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+SKILL_DIR = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = SKILL_DIR / "scripts"
+
+
+def build_speed_commands(project: Path, session: Optional[str]) -> List[Dict[str, Any]]:
+    """Build the ordered deterministic Fast-Track command sequence."""
+    py = sys.executable
+    hw = project / "hardware"
+    rep = hw / "reports"
+    sch_bp = hw / "sch_blueprint.json"
+    sch_bp_fixed = hw / "sch_blueprint_autofit.json"
+    pins_json = hw / "pins.json"
+    pcb_bp = hw / "pcb_blueprint.json"
+    pads_json = hw / "pcb_pads.json"
+    route_json = hw / "route_plan.json"
+
+    sess_args = ["--session", session] if session else []
+    steps = [
+        {
+            "id": "pre_eda_gate",
+            "title": "Run pre-eda 17-rule gate (R001-R017)",
+            "cmd": [py, str(SCRIPTS_DIR / "run_gate.py"), "--stage", "pre-eda", "--project", str(project)],
+        },
+        {
+            "id": "sch_place",
+            "title": "Place schematic parts & dump exact pins",
+            "cmd": [py, str(SCRIPTS_DIR / "sch_builder.py"), "place", "--blueprint", str(sch_bp), *sess_args, "--pins-out", str(pins_json)],
+        },
+        {
+            "id": "sch_autofix",
+            "title": "Auto-fit zone boxes & prevent label/pin collisions",
+            "cmd": [py, str(SCRIPTS_DIR / "sch_autofix.py"), "--blueprint", str(sch_bp), "--pins", str(pins_json), "--auto-fit", "--out", str(sch_bp_fixed)],
+        },
+        {
+            "id": "sch_wire",
+            "title": "Wire schematic cleanly & check native ERC",
+            "cmd": [py, str(SCRIPTS_DIR / "sch_builder.py"), "wire", "--blueprint", str(sch_bp_fixed), "--pins", str(pins_json), *sess_args],
+        },
+        {
+            "id": "audit_sch",
+            "title": "Run live schematic ERC + PNG preview",
+            "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "audit-live", *sess_args, "--kind", "sch", "--out-dir", str(rep)],
+        },
+        {
+            "id": "pcb_layout",
+            "title": "Sync netlist, place PCB parts & dump exact pads",
+            "cmd": [py, str(SCRIPTS_DIR / "pcb_builder.py"), "layout", "--blueprint", str(pcb_bp), *sess_args, "--pads-out", str(pads_json)],
+        },
+        {
+            "id": "pcb_route",
+            "title": "Route PCB via deterministic 45-deg A* router (decoupling-first + 20mil power + rip-up)",
+            "cmd": [py, str(SCRIPTS_DIR / "pcb_router.py"), "--pads-json", str(pads_json), "--out", str(route_json)],
+        },
+        {
+            "id": "pcb_apply",
+            "title": "Apply 45-deg tracks, vias, GND pours & auto-silkscreen",
+            "cmd": [py, str(SCRIPTS_DIR / "pcb_builder.py"), "apply-route", "--plan", str(route_json), *sess_args],
+        },
+        {
+            "id": "audit_pcb",
+            "title": "Run live PCB DRC + siPiAudit + 2D render preview",
+            "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "audit-live", *sess_args, "--kind", "pcb", "--out-dir", str(rep)],
+        },
+    ]
+    return steps
+
+
+def build_quality_upgrade_commands(project: Path) -> List[Dict[str, Any]]:
+    """Build the ordered in-place Quality Upgrade verification sequence (never redraws from scratch)."""
+    py = sys.executable
+    return [
+        {
+            "id": "gate_pre_eda",
+            "title": "Verify pre-eda gate (R001-R017)",
+            "cmd": [py, str(SCRIPTS_DIR / "run_gate.py"), "--stage", "pre-eda", "--project", str(project)],
+        },
+        {
+            "id": "gate_post_sch",
+            "title": "Verify post-sch 10-rule gate (SCH-L01-L10)",
+            "cmd": [py, str(SCRIPTS_DIR / "run_gate.py"), "--stage", "post-sch", "--project", str(project)],
+        },
+        {
+            "id": "gate_post_pcb",
+            "title": "Verify post-pcb 18-rule gate (PCB-Q01-Q13 + S001-S005)",
+            "cmd": [py, str(SCRIPTS_DIR / "run_gate.py"), "--stage", "post-pcb", "--project", str(project)],
+        },
+        {
+            "id": "gate_pre_delivery",
+            "title": "Verify pre-delivery gate (DFM + 5-doc bundle + firmware pinmap sync)",
+            "cmd": [py, str(SCRIPTS_DIR / "run_gate.py"), "--stage", "pre-delivery", "--project", str(project)],
+        },
+    ]
+
+
+POST_SPEED_UPGRADE_PROMPT = (
+    "⚡ 极速版已交付（原生 ERC=0、DRC=0、2D 渲染图与基础制造文件已就绪）！"
+    "当前极速版省略或精简了：2~5 轮多模态视觉精修、45 条规则零 Warning 全项复检（含 PCB-Q11~Q13 高速 SI/PI 与丝印精排）、"
+    "ESP-IDF 固件真实编译以及 5 件套小白交付文档。"
+    "是否现在直接在当前 .eprj3 工程上【原地无损升级】为「🏆 质量优先完整打板版」？（不推倒重画，只补精修、全检、固件与文档）"
+)
+
+
+def run_pipeline(
+    project: Path,
+    *,
+    mode: str = "speed",
+    session: Optional[str] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    steps = build_speed_commands(project, session) if mode == "speed" else build_quality_upgrade_commands(project)
+    if dry_run:
+        result: Dict[str, Any] = {
+            "ok": True,
+            "mode": mode,
+            "dry_run": True,
+            "project": str(project),
+            "step_count": len(steps),
+            "steps": [{"id": s["id"], "title": s["title"], "cmd": s["cmd"]} for s in steps],
+        }
+        if mode == "speed":
+            result["post_delivery_upgrade_prompt"] = POST_SPEED_UPGRADE_PROMPT
+            result["upgrade_command"] = f"python {SCRIPTS_DIR / 'fast_pipeline.py'} --project {project} --mode quality-upgrade"
+        else:
+            result["quality_polish_checklist"] = [
+                "Run 2-5 rounds of multimodal visual inspection on schematic_preview.png + pcb_2d_preview.png",
+                "Resolve all PCB-Q01~Q13 (including GND plane integrity & decoupling proximity) and S001~S005 silkscreen warnings",
+                "Compile official ESP-IDF firmware synced with spec/pinmap.json",
+                "Complete all 5 user delivery docs in docs/ (final-report, procurement-list, jlcpcb-order-guide, bringup-flashing-guide, user-manual)",
+                "Re-export final Gerber ZIP, BOM CSV, and CPL CSV",
+            ]
+        return result
+
+    if mode == "speed" and not session:
+        return {"ok": False, "error": "--session is required for live --mode speed execution (or pass --dry-run)"}
+
+    results = []
+    for s in steps:
+        proc = subprocess.run(s["cmd"], capture_output=True, text=True)
+        entry = {
+            "id": s["id"],
+            "title": s["title"],
+            "returncode": proc.returncode,
+            "ok": proc.returncode == 0,
+            "stdout_tail": (proc.stdout or "")[-600:],
+            "stderr_tail": (proc.stderr or "")[-400:],
+        }
+        results.append(entry)
+        if proc.returncode != 0:
+            return {
+                "ok": False,
+                "mode": mode,
+                "failed_step": s["id"],
+                "results": results,
+            }
+
+    out: Dict[str, Any] = {"ok": True, "mode": mode, "results": results}
+    if mode == "speed":
+        out["post_delivery_upgrade_prompt"] = POST_SPEED_UPGRADE_PROMPT
+        out["upgrade_command"] = f"python {SCRIPTS_DIR / 'fast_pipeline.py'} --project {project} --mode quality-upgrade"
+    return out
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="ESP32-Forge Fast-Track & In-Place Quality-Upgrade Pipeline")
+    parser.add_argument("--project", required=True, help="Target hardware project directory")
+    parser.add_argument(
+        "--mode",
+        choices=["speed", "quality", "quality-upgrade"],
+        default="speed",
+        help="Execution mode: 'speed' (Fast-Track 5-8 min) or 'quality-upgrade' (in-place full 45-rule upgrade)",
+    )
+    parser.add_argument("--session", help="Live JLCEDA Pro session UUID (required for live --mode speed)")
+    parser.add_argument("--dry-run", action="store_true", help="Print resolved pipeline plan without running commands")
+    args = parser.parse_args(argv)
+
+    norm_mode = "speed" if args.mode == "speed" else "quality-upgrade"
+    report = run_pipeline(Path(args.project).resolve(), mode=norm_mode, session=args.session, dry_run=args.dry_run)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

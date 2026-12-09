@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from scripts.eda_bridge import BUILTIN_AUDIT_PCB_JS
+from scripts.fast_pipeline import POST_SPEED_UPGRADE_PROMPT, main as fast_pipeline_main, run_pipeline
 from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as pcb_main, validate_pcb_blueprint
 from scripts.sch_builder import (
     A3_SHEET_UUID,
@@ -245,6 +246,10 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("pcb_PrimitiveLine.create", rt_js)
         self.assertIn("pcb_PrimitivePour.create('GND', 1", rt_js)
         self.assertIn("rebuildAllCopperRegions", rt_js)
+        # Verify automatic pad/via/edge-avoiding silkscreen designator cleanup is included!
+        self.assertIn("auto_silkscreen", rt_js)
+        self.assertIn("silkMoved", rt_js)
+        self.assertIn("Designator", rt_js)
 
         with tempfile.TemporaryDirectory() as tmp:
             bp_p = Path(tmp) / "pcb_bp.json"
@@ -256,6 +261,49 @@ class TestFastBuilders(unittest.TestCase):
             self.assertEqual(pcb_main(["layout", "--blueprint", str(bp_p), "--dry-run", str(out_lay)]), 0)
             self.assertEqual(pcb_main(["apply-route", "--plan", str(rp_p), "--dry-run", str(out_rt)]), 0)
             self.assertTrue(out_lay.exists() and out_rt.exists())
+
+    def test_fast_pipeline_speed_and_in_place_quality_upgrade_dry_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "demo_proj"
+            proj.mkdir()
+
+            speed_plan = run_pipeline(proj, mode="speed", session="sess-123", dry_run=True)
+            self.assertTrue(speed_plan["ok"])
+            self.assertEqual(speed_plan["step_count"], 9)
+            step_ids = [s["id"] for s in speed_plan["steps"]]
+            self.assertEqual(
+                step_ids,
+                [
+                    "pre_eda_gate",
+                    "sch_place",
+                    "sch_autofix",
+                    "sch_wire",
+                    "audit_sch",
+                    "pcb_layout",
+                    "pcb_route",
+                    "pcb_apply",
+                    "audit_pcb",
+                ],
+            )
+            # Never invokes black-box native autorouter
+            all_cmds = " ".join(" ".join(s["cmd"]) for s in speed_plan["steps"])
+            self.assertNotIn("startAutoRouting", all_cmds)
+            self.assertIn("pcb_router.py", all_cmds)
+            self.assertEqual(speed_plan["post_delivery_upgrade_prompt"], POST_SPEED_UPGRADE_PROMPT)
+            self.assertIn("--mode quality-upgrade", speed_plan["upgrade_command"])
+
+            up_plan = run_pipeline(proj, mode="quality-upgrade", dry_run=True)
+            self.assertTrue(up_plan["ok"])
+            self.assertEqual(up_plan["step_count"], 4)
+            self.assertEqual(
+                [s["id"] for s in up_plan["steps"]],
+                ["gate_pre_eda", "gate_post_sch", "gate_post_pcb", "gate_pre_delivery"],
+            )
+            self.assertGreaterEqual(len(up_plan["quality_polish_checklist"]), 4)
+
+            # Verify CLI exits 0 on both speed & quality-upgrade dry-run
+            self.assertEqual(fast_pipeline_main(["--project", str(proj), "--mode", "speed", "--dry-run"]), 0)
+            self.assertEqual(fast_pipeline_main(["--project", str(proj), "--mode", "quality-upgrade", "--dry-run"]), 0)
 
 
 if __name__ == "__main__":

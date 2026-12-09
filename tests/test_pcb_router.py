@@ -69,6 +69,39 @@ class TestPcbRouter(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertTrue(out_p.exists())
 
+    def test_v2_power_20mil_decoupling_priority_and_crystal_zero_via(self):
+        pads = [
+            # Crystal net on Top layer should stay single-layer (0 vias)
+            {"des": "U1", "num": "10", "net": "XTAL_IN", "x": 400, "y": 500, "layer": 1, "size": ["RECT", 24, 24, 0]},
+            {"des": "Y1", "num": "1", "net": "XTAL_IN", "x": 580, "y": 500, "layer": 1, "size": ["RECT", 24, 24, 0]},
+            {"des": "U1", "num": "11", "net": "XTAL_OUT", "x": 400, "y": 580, "layer": 1, "size": ["RECT", 24, 24, 0]},
+            {"des": "Y1", "num": "3", "net": "XTAL_OUT", "x": 580, "y": 580, "layer": 1, "size": ["RECT", 24, 24, 0]},
+            # Power rail +3V3 with primary IC U1, local decoupling cap C1, and distant load J1
+            {"des": "U1", "num": "2", "net": "+3V3", "x": 400, "y": 760, "layer": 1, "size": ["RECT", 30, 30, 0]},
+            {"des": "C1", "num": "1", "net": "+3V3", "x": 500, "y": 760, "layer": 1, "size": ["RECT", 28, 28, 0]},
+            {"des": "J1", "num": "2", "net": "+3V3", "x": 960, "y": 760, "layer": 1, "size": ["ELLIPSE", 55, 55]},
+        ]
+        plan = route_pcb_from_pads(pads, board_w=1200, board_h=1200, antenna_keepout_y=1050)
+        self.assertTrue(plan["passed"], plan["failed_connections"])
+        self.assertEqual(plan["power_width_mil"], 20.0)
+        pwr_tracks = [t for t in plan["tracks"] if t["net"] == "+3V3"]
+        self.assertTrue(pwr_tracks)
+        self.assertTrue(all(abs(t["width"] - 20.0) < 0.1 for t in pwr_tracks), pwr_tracks)
+        # Crystal nets must be routed with 0 vias on Top layer
+        xtal_vias = [v for v in plan["vias"] if v["net"] in ("XTAL_IN", "XTAL_OUT")]
+        self.assertEqual(xtal_vias, [])
+        xtal_tracks = [t for t in plan["tracks"] if t["net"] in ("XTAL_IN", "XTAL_OUT")]
+        self.assertTrue(xtal_tracks and all(t["layer"] == 1 for t in xtal_tracks), xtal_tracks)
+
+    def test_v2_finer_grid_12mil_routing_supported(self):
+        pads = [
+            {"des": "U1", "num": "1", "net": "SPI_SCK", "x": 240, "y": 300, "layer": 1, "size": ["RECT", 24, 24, 0]},
+            {"des": "U2", "num": "1", "net": "SPI_SCK", "x": 720, "y": 420, "layer": 1, "size": ["RECT", 24, 24, 0]},
+        ]
+        plan = route_pcb_from_pads(pads, board_w=1000, board_h=1000, antenna_keepout_y=850, grid_mil=12.0)
+        self.assertTrue(plan["passed"], plan["failed_connections"])
+        self.assertEqual(plan["grid_mil"], 12.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,7 @@ description: >
   rules (R001-R017, SCH-L01-L10, PCB-Q01-Q13, S001-S005), LCSC-primary onboard parts &
   Taobao/JD/PDD zero-hallucination module sourcing, ERC/DRC + visual inspection loop,
   and pinmap-synced firmware generation (ESP-IDF official primary, Arduino/PlatformIO optional).
-version: "1.3.0"
+version: "1.4.0"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -91,22 +91,35 @@ metadata:
 - **场景 A：绿地许愿新建（Bootstrap）** — 空目录或无 `.eprj3` 工程 → 初始化 `.workflow/`（运行 `scripts/workflow_init.py`）并按第 3.1 节 8 步闭环推进。
 - **场景 B：已有工程增量改版（Feature Change ECO）** — 工作区已有 `.eprj3` 或 `.workflow/` → 按第 3.2 节 6 阶段 ECO 改版流程推进（工作区 `git status`/`git diff` 保护 → `feature/rev-*` 分支 → Before Snapshot → `hw_impact_graph.py` Blast Radius → 分单元改图/同步/验证/验收）。
 
-### 2.2 三档托管模式（开场一次定调，每步均可一键切全自动）
-- **🪄 `auto`（一键许愿全自动）**：AI 自动选推荐方案并走完全链路，每次自动拍板 MUST 记入 `.workflow/decision.md`；遇到强电红线、模块缺准确资料、不可自愈硬错误或 Git 冲突时转 `WAIT_USER`。
-- **🧭 `gated`（关键节点确认，默认推荐）**：仅在 **3 个核心闸门**暂停确认（① 方案与组装形态选型、② 架构与引脚锁定、③ PCB 层数/尺寸/颜色与丝印），每个闸门均提供「采纳推荐」与「此后切换全自动」。
-- **🛠️ `expert`（专家自定义）**：全参数开放微调。
+### 2.2 交付策略（质量优先 vs 速度优先 · 开场必问 + 极速后支持原地升级）
+在 **Step 0** 开场合并询问用户（与托管模式、执行模式合为 **1 张清晰开场确认卡片**，绝不拆成多轮连环盘问），并给出明确建议：
 
-### 2.3 执行模式选择（开场可选：单智能体 vs 多子智能体并行）
-在 **Step 0** 与托管模式一同让用户选择（默认 `single`）：
-- **👤 `single`（单智能体顺序执行 · 默认）**：最省 Token、结构简单，100% 适配所有模型与无子智能体平台。
-- **🧩 `multi_agent`（多子智能体协同并行 · 复杂板/提速可选）**：由主智能体作为 **Coordinator（总控 + 唯一 EDA Writer）** 派发专职子智能体并行开发，可显著压缩“多页原理图 + ESP-IDF 固件 + 审图/文档”总耗时：
-  - **Subagent A（ESP-IDF 固件工程师）**：Step 3 锁定 `spec/pinmap.json`（SSOT）并通过 `R001~R017` 后立即发车，与硬件画图**完全并行**编写 `board_pins.h`、驱动、Bring-up 与业务固件并编译自检；
-  - **Subagent B（多模块/多页原理图脚本员）**：可按功能区或多页（`P1` 电源与烧录 / `P2` 主控与外设）**并行设计电路拓扑 JSON、器件坐标与 `invoke` 脚本**并跑离线预检；
-  - **Subagent C（异构只读审图与交付文档员）**：并行执行手册核对/ESP32 规则审查/PNG 视觉复核，并同步起草 `docs/` 5 件套交付文档。
-- **多子智能体 3 条硬防撞纪律（MUST）**：
-  1. **SSOT 先锁后发车**：`spec/architecture.json`、`spec/pinmap.json`、`spec/bom.json` 未通过 `validate_esp32_rules.py`（0 Error）前，MUST NOT 派发固件或画图子智能体；
-  2. **EDA Single-Writer Lock（单写锁铁律）**：本机 `lceda-pro` CLI 绑定单一窗口 Session，**任意时刻只允许 Coordinator（唯一 EDA Writer）执行 `eda_bridge.py invoke`**；多页原理图/双方案 MUST 采用「子智能体并行写本地脚本 → 主协调者按队列顺序注入 EDA」模式，严禁多个子智能体同时发 `invoke` 抢占激活页或触发 `openProject()` 重载冲突；
-  3. **跨平台优雅降级**：若当前运行平台不支持子智能体（或触发配额限制），MUST 自动无痛降级为 `single` 顺序执行并记录说明，严禁阻塞主流程。
+- **🏆 `quality`（质量优先 · 默认强烈推荐，约 12~20 分钟）**：
+  - **适用场景**：准备直接嘉立创打板焊接、SMT 贴片或需要一次点亮/完整交付文档的正式项目；
+  - **完整闭环**：`R001~R017` 架构硬校验 + `SCH-L01~L10` 正规化原理图 + `PCB-Q01~Q13`（含高速 SI/PI 地平面/去耦/晶振/差分校验）+ `S001~S005` 丝印精排 + **2~5 轮多模态视觉看图精修** + 官方 `ESP-IDF` 真实编译 + `docs/` 5 件套小白交付文档。
+- **⚡ `speed`（速度优先 Fast-Track · 5~8 分钟，一键 `scripts/fast_pipeline.py --mode speed`）**：
+  - **适用场景**：快速验证创意、看 2D 实物板子效果或使用轻量/低速模型（如 DeepSeek）跑通首版；
+  - **底线绝不妥协**：仍严格执行 `R001~R017`（防烧板/强电/封装冲突）、原生 `ERC = 0`、`DRC = 0`、自研确定性 45° 路由器（去耦优先 + `20mil` 主电源干线 + 晶振顶层 0 过孔 + `12mil` 自动加密降级）与 `auto_silkscreen` 自动防压焊盘丝印；精简为 1 轮 2D 视觉复核，跳过固件编译与 5 件套长文档；
+  - **严禁黑盒原生自动布线**：**MUST NOT** 对 ESP32 板卡调用嘉立创黑盒原生自动布线（`startAutoRouting`），因其无视 2.4GHz 天线净空区且易割裂参考地平面；无论质量优先还是速度优先，统一使用升级版确定性 `scripts/pcb_router.py` + `scripts/pcb_builder.py apply-route`。
+- **🔁 极速交付后强制原地升级询问铁律（Post-Fast-Track Quality Upgrade Rule）**：
+  - 凡用户选择 **`⚡ 速度优先`** 并交付首版 2D 渲染图与 `ERC=0 / DRC=0` 后，AI **MUST 主动展示极速版与完整打板版的 4 项精简差异清单**，并询问用户：**「是否现在直接在当前 `.eprj3` 工程上原地无损升级为 `🏆 质量优先完整打板版`？」**
+  - 一旦用户同意，**严禁推倒重画**，直接基于当前工程与同一份 `spec/` 运行 **`python <skill_dir>/scripts/fast_pipeline.py --project <dir> --mode quality-upgrade`**，依次补齐 45 条全量门禁零 Warning、2~5 轮视觉精修、官方 ESP-IDF 编译与 5 件套文档并重新导出生产 Gerber。
+
+### 2.3 三档托管模式与执行模式（同在 Step 0 卡片内定调，每步均可一键切全自动）
+- **托管模式**：
+  - **🪄 `auto`（一键许愿全自动）**：AI 自动选推荐方案并走完全链路，每次自动拍板 MUST 记入 `.workflow/decision.md`；遇到强电红线、模块缺准确资料、不可自愈硬错误或 Git 冲突时转 `WAIT_USER`。
+  - **🧭 `gated`（关键节点确认，默认推荐）**：仅在 **3 个核心闸门**暂停确认（① 方案与组装形态选型、② 架构与引脚锁定、③ PCB 层数/尺寸/颜色与丝印），每个闸门均提供「采纳推荐」与「此后切换全自动」。
+  - **🛠️ `expert`（专家自定义）**：全参数开放微调。
+- **执行模式（默认 `single`）**：
+  - **👤 `single`（单智能体顺序执行 · 默认）**：最省 Token、结构简单，100% 适配所有模型与无子智能体平台。
+  - **🧩 `multi_agent`（多子智能体协同并行 · 复杂板/提速可选）**：由主智能体作为 **Coordinator（总控 + 唯一 EDA Writer）** 派发专职子智能体并行开发，可显著压缩“多页原理图 + ESP-IDF 固件 + 审图/文档”总耗时：
+    - **Subagent A（ESP-IDF 固件工程师）**：Step 3 锁定 `spec/pinmap.json`（SSOT）并通过 `R001~R017` 后立即发车，与硬件画图**完全并行**编写 `board_pins.h`、驱动、Bring-up 与业务固件并编译自检；
+    - **Subagent B（多模块/多页原理图脚本员）**：可按功能区或多页（`P1` 电源与烧录 / `P2` 主控与外设）**并行设计电路拓扑 JSON、器件坐标与 `invoke` 脚本**并跑离线预检；
+    - **Subagent C（异构只读审图与交付文档员）**：并行执行手册核对/ESP32 规则审查/PNG 视觉复核，并同步起草 `docs/` 5 件套交付文档。
+  - **多子智能体 3 条硬防撞纪律（MUST）**：
+    1. **SSOT 先锁后发车**：`spec/architecture.json`、`spec/pinmap.json`、`spec/bom.json` 未通过 `validate_esp32_rules.py`（0 Error）前，MUST NOT 派发固件或画图子智能体；
+    2. **EDA Single-Writer Lock（单写锁铁律）**：本机 `lceda-pro` CLI 绑定单一窗口 Session，**任意时刻只允许 Coordinator（唯一 EDA Writer）执行 `eda_bridge.py invoke`**；多页原理图/双方案 MUST 采用「子智能体并行写本地脚本 → 主协调者按队列顺序注入 EDA」模式，严禁多个子智能体同时发 `invoke` 抢占激活页或触发 `openProject()` 重载冲突；
+    3. **跨平台优雅降级**：若当前运行平台不支持子智能体（或触发配额限制），MUST 自动无痛降级为 `single` 顺序执行并记录说明，严禁阻塞主流程。
 
 ### 2.4 轻量 / 弱模型防翻车模式（Weak / Small / Text-Only Model Guard）
 当运行在参数较小、工具调用易错或纯文本无视觉能力的模型上时，**MUST 启用确定性防翻车护栏**（把流程记忆、API 写法与坐标排错交给脚本，严禁模型盲猜）：
@@ -116,7 +129,7 @@ metadata:
    - 任何时刻迷路或想检查进度，直接跑 1 条命令 **`python <skill_dir>/scripts/quick_inspect.py --project <dir>`**（1 秒输出 8 门禁红绿灯 + 百分制得分 + `Next Exact Command`）或 `scripts/run_gate.py --stage pre-eda|post-sch|post-pcb|pre-delivery --project <dir>`，照 `fix_hint` 逐项修（同一错误最多重试 **3 轮**）；
 3. **官方元件库自查 + 零手写 JS 绘图 + 自动撑框防越界**：
    - 查料 MUST 用 **`scripts/eda_bridge.py search-parts --session <UUID> --queries ...`**（锁定嘉立创官方系统库 `uid: 'lcsc'`）或 `scripts/lcsc_lookup.py`，严禁手猜 `C` 编号或抓社区伪编号 `C99xxxxxxx`；
-   - 原理图用 **`sch_builder.py place` → `scripts/sch_autofix.py --auto-fit`（按真实引脚外框 0.2 秒自动撑大蓝框/防越界/升 A3）→ `sch_builder.py wire`**；PCB 用 **`pcb_builder.py layout` → `pcb_router.py` → `pcb_builder.py apply-route`**；验收直接用 `eda_bridge.py env-info | snapshot-sch | snapshot-pcb | audit-live`；
+   - 原理图用 **`sch_builder.py place` → `scripts/sch_autofix.py --auto-fit`（按真实引脚外框 0.2 秒自动撑大蓝框/防越界/升 A3）→ `sch_builder.py wire`**；PCB 用 **`pcb_builder.py layout` → `pcb_router.py`（去耦优先 + `20mil` 主电源 + 晶振顶层 0 过孔 + `12mil` 自动降级）→ `pcb_builder.py apply-route`（含自动防压焊盘丝印 `auto_silkscreen`）**；若用户选择 `⚡ 速度优先`，直接运行 1 条命令 **`python <skill_dir>/scripts/fast_pipeline.py --project <dir> --mode speed --session <UUID>`** 一键跑通全链并在交付后询问是否 **`--mode quality-upgrade`** 原地升级；验收直接用 `eda_bridge.py env-info | snapshot-sch | snapshot-pcb | audit-live`；
 4. **弱模型更要善用视觉多轮迭代（2~5 轮，不轻易放弃）**：现代模型普遍具备视觉看图能力；轻量/弱模型单次空间想象力有限，**MUST 积极依赖 `audit-live` 导出的 `schematic_preview.png` / `pcb_preview.png` 进行 2~5 轮“看图找茬 → 调大蓝图 `x/y` 间距与分框宽高 → 重跑 `sch_builder`/`pcb_builder` → 重新看图”自愈修复**，切忌只出 1 轮粗糙截图就停手汇报失败！仅纯文本无视觉模型才降级为导出 PNG 请用户肉眼复核。
 
 ---
@@ -127,7 +140,10 @@ metadata:
 
 ### 3.1 场景 A：绿地新建 8 步标准工作流（Bootstrap）
 
-1. **Step 0 — 许愿接收、托管模式与并行模式定调（`INIT`）**：记录用户一句话想法、托管模式（`auto / gated / expert`）以及是否启用多子智能体协同并行（`single` 默认 vs `multi_agent` 并行）。
+1. **Step 0 — 许愿接收、交付策略与执行模式定调（`INIT`）**：记录用户一句话想法，用 **1 张开场确认卡片**同步确认：
+   - **交付策略**（附推荐建议）：**`🏆 质量优先（默认 · 强烈推荐，适合直接打板）`** vs **`⚡ 速度优先（Fast-Track 5~8 分钟，适合先看 2D 实物效果，跑完后随时可原地无损升级为质量版）`**；
+   - **托管模式**（`gated` 默认 / `auto` / `expert`）与 **执行模式**（`single` 默认 / `multi_agent` 并行）。
+   - 若用户明确选 **`⚡ 速度优先`**，Step 3 落盘 `spec/` 与 `sch/pcb_blueprint.json` 后直接执行 `scripts/fast_pipeline.py --project <dir> --mode speed --session <UUID>`，交付 2D 渲染图与 `ERC=0 / DRC=0` 后 **MUST 主动询问是否执行 `--mode quality-upgrade` 原地升级为质量优先完整版**。
 2. **Step 1 — 需求澄清与组装形态前置（`ANALYZE`）**：确认功能、供电、尺寸偏好（**默认强优先嘉立创 `≤ 10cm × 10cm` 免费打样窗口，推荐按 `≤ 99×99mm` 预留 1mm 公差，在窗口内适度舒展布局忌硬挤**；如确需大板须用户确认并设 `free_prototype_eligible: false`），并确认**板卡组装形态**：
    - `module_only`（纯成品模块插接/直焊底板）
    - `discrete_hand`（纯元器件上板 · 手焊 0805/SOP）
@@ -174,7 +190,7 @@ metadata:
        - **IC / 模组 / 高大件 / 按键 / 接口周边**：SMT 模式硬底线 **`≥ 0.50 mm`**（推荐 `≥ 1.00 mm`）；手焊模式硬底线 **`≥ 1.00 mm`**（推荐 `≥ 1.50 mm`），防止回流焊阴影效应、风枪返修干涉与按键/插头阻挡；
        - **螺丝定位孔禁布圈**：M2.5 定位孔（`H1~H4`）周边半径 **`≥ 3.0 mm`（`118 mil`）** 内严禁摆放任何元器件，防拧螺丝压碎电容或短路；
        - **常规贴片器件距板边**：非靠边连接器/按键/天线模组的常规贴片器件外框距板边硬底线 **`≥ 0.50 mm`**（推荐 `≥ 1.00 mm`，V-Cut 拼板 `≥ 1.50 mm`）；
-   - **极速零手写 JS 落盘与 45° 自动布线（首选，2 步成板）**：写一份极简 `pcb_blueprint.json` 直接调 **`scripts/pcb_builder.py layout`**（自动 `importChanges` + 圆角板框 + 四角 M2.5 孔 + 器件定位 + 模块丝印角标框 + 导出焊盘），再用 **`scripts/pcb_router.py`** 计算 45° 钝角倒角走线与天线边界 GND 缝合孔，最后调 **`scripts/pcb_builder.py apply-route`** 一键写入过孔/45° 走线/双面避天线 GND 铺铜并跑原生 DRC；所有铜箔拐角 MUST 为 **135°（45° 倒角）或圆弧走线**，主 5V/3.3V 电源干线宽度 ≥15~20mil（本工具默认 `16mil`），全部导线与过孔距板边 ≥12mil（0.3mm），运行 **`scripts/pcb_layout_checker.py`**（`PCB-Q01~Q10`）与 **`scripts/check_jlcpcb_dfm.py`**（统一 DFM 汇总）校验达到 **0 Error / 0 Warning**；
+   - **极速零手写 JS 落盘与 45° 自动布线（首选，2 步成板 · 严禁调用黑盒原生自动布线）**：写一份极简 `pcb_blueprint.json` 直接调 **`scripts/pcb_builder.py layout`**（自动 `importChanges` + 圆角板框 + 四角 M2.5 孔 `MH1~MH4` + 器件定位 + 模块丝印角标框 + 导出焊盘），再用 **`scripts/pcb_router.py`** 计算 45° 钝角倒角走线（内置去耦电容短回路优先、`20mil` 主电源干线、晶振顶层 0 过孔优先、高密板 `12mil` 自动加密降级与天线边界 GND 缝合孔），最后调 **`scripts/pcb_builder.py apply-route`** 一键写入过孔/45° 走线/双面避天线 GND 铺铜、**执行 `auto_silkscreen` 自动避焊盘/过孔/板边正放位号**并跑原生 DRC；所有铜箔拐角 MUST 为 **135°（45° 倒角）或圆弧走线**，主 5V/3.3V 电源干线宽度 ≥15~20mil（本工具默认 `20mil`），全部导线与过孔距板边 ≥12mil（0.3mm），运行 **`scripts/pcb_layout_checker.py`**（`PCB-Q01~Q13`）与 **`scripts/check_jlcpcb_dfm.py`**（统一 DFM 汇总）校验达到 **0 Error / 0 Warning**；
    - **丝印防重叠与语言自适应强制门禁**：功能丝印与底层品牌/防呆丝印跟随用户语言（中文用户用中文如 `复位`/`下载`/`状态灯`/`天线净空区 禁铺铜`），多针排母保留 1 对 1 引脚对齐短丝印（`GND/3V3/SCL/...`），运行 `scripts/silkscreen_checker.py --auto-fix` 校验达到 **0 丝印互叠、0 压焊盘、0 器件遮挡、0 超板框、字高 ≥30mil / 线宽 ≥6mil / 禁 180° 倒置**；
    - 调用 EDA CLI 跑 **DRC = 0 & 飞线 = 0**；
    - **PCB 多模态视觉多轮自愈闭环（强制 2~5 轮，布线前+布线后双看图）**：运行 `eda_bridge.py audit-live --kind pcb` 同步导出全板走线编辑图 `reports/pcb_preview.png` **与高对比度 2D 实物阻焊丝印预览图 `reports/pcb_2d_preview.png`**（布线前先看裸布局防摆歪/错位，布线后结合 2D 实物图防红铜遮眼），随后用视觉工具查看图片并逐项核验 6 点清单：① 所有元器件位号（如 `U1`/`USB1`/`R3`/`R4`）均严格位于板框内，且不压焊盘、过孔或器件外框；② 顶层功能丝印与排母/按键清晰对应，底层多行品牌/防呆丝印成块整齐对齐、不散乱；③ 全板 45° 钝角走线自然流畅、无杂乱绕线或孤立死铜；④ 天线净空区、边界 GND 缝合过孔与四角定位孔一目了然；⑤ **所有插件模块的实体投影体型**（屏幕/传感器机身）清晰避开按键、Type-C 拔插、定位孔、RF 天线与其他模块，无现实装不上的撞件风险；⑥ 顶/底层语言标注与用户语言一致且无裁切。**若检出任何视觉瑕疵，MUST 调整 `pcb_blueprint.json` / 丝印位号并重跑 `pcb_builder.py` → 重新出图复检（迭代 2~5 轮直至整洁）**（纯文本模型导出截图后显式提示用户复核）；
@@ -221,12 +237,13 @@ metadata:
 | `scripts/sch_autofix.py` | **原理图蓝图 0.2 秒离线体检 & 自动撑框器**：按 `place` 实测 `pins.json` 检测器件越出蓝框/拥挤/压标题栏，并 `--auto-fit` 一键撑大分框与自动升 A3 |
 | `scripts/quick_inspect.py` | **1 秒全项目 8 门禁体检仪 & 多模型打榜对比器**：输出 0~100 分仪表盘、`Next Exact Command` 及 `--compare` 多模型横向对比表 |
 | `scripts/sch_builder.py` | **极速零手写 JS 原理图编译器**（`place` + `wire` 2 步完成批量查料放置、A3 红框、全部正交电源/地/信号实线、固定短标、NC、细实线分框与原生 ERC，内置防 PNP/防 5V↔3.3V 短路预检） |
-| `scripts/pcb_builder.py` | **极速零手写 JS PCB 编译器**（`layout` + `apply-route` 2 步完成同步网表、圆角板框、四角定位孔、器件摆位、模块丝印角标、写入 45° 走线/过孔/双面避天线铺铜与原生 DRC） |
+| `scripts/pcb_builder.py` | **极速零手写 JS PCB 编译器**（`layout` + `apply-route` 2 步完成同步网表、圆角板框、四角定位孔 `MH1~MH4`、器件摆位、模块丝印角标、写入 45° 走线/过孔/双面避天线铺铜、**自动避焊盘丝印 `auto_silkscreen`** 与原生 DRC） |
+| `scripts/fast_pipeline.py` | **速度优先 Fast-Track 与原地升级编排器**（`--mode speed` 一键 9 步极速出板并交付后自动触发原地升级询问；`--mode quality-upgrade` 不推倒重画、原地补齐 45 条全检/视觉精修/固件与 5 件套文档） |
 | `scripts/run_gate.py` | 轻量/弱模型防翻车单一门禁总控（`pre-eda`/`post-sch`/`post-pcb`/`pre-delivery`），每条报错均附精确 `fix_hint` 与 `next_action` |
 | `scripts/schematic_layout_checker.py` | 确定性原理图布局规范校验器（`SCH-L01~L10`：网格与 ≥10/20 格间距、正交防穿体、细实线分框禁虚线与互叠、电源地朝向、必带红框、禁 4 线十字、禁文本 GND、反碎片化直连） |
-| `scripts/pcb_router.py` | 确定性双层 A* PCB 自动布线器（45° 钝角自动倒角禁直角、拆线重布、细间距 Type-C 扇出、通孔禁重孔、天线净空与 GND 缝合过孔） |
-| `scripts/pcb_layout_checker.py` | 确定性 PCB 布局与走线质量校验器（`PCB-Q01~Q10`：0 直角/锐角、天线净空、去耦距离、主电源加粗、板边净距、模块 3D 防撞与 SMT/手焊元件/定位孔间距硬限制） |
-| `scripts/check_jlcpcb_dfm.py` | 统一嘉立创 DFM 总检聚合器（汇总 `R015` 10×10cm 免费窗 + `PCB-Q01~Q10` + `S001~S005` 输出总报告） |
+| `scripts/pcb_router.py` | 确定性双层 A* PCB 自动布线器（45° 钝角自动倒角禁直角、去耦短回路优先、`20mil` 主电源干线、晶振顶层 0 过孔优先、拆线重布 + `12mil` 自动加密降级、细间距 Type-C 扇出、天线净空与 GND 缝合过孔） |
+| `scripts/pcb_layout_checker.py` | 确定性 PCB 布局与走线质量校验器（`PCB-Q01~Q13`：0 直角/锐角、天线净空、去耦距离、主电源加粗、板边净距、模块 3D 防撞、SMT/手焊间距与高速 SI/PI 地平面/BGA 去耦/晶振差分门禁） |
+| `scripts/check_jlcpcb_dfm.py` | 统一嘉立创 DFM 总检聚合器（汇总 `R015` 10×10cm 免费窗 + `PCB-Q01~Q13` + `S001~S005` 输出总报告） |
 | `scripts/silkscreen_prep.py` | 校验自定义丝印图片路径、尺寸、比例与焊盘/天线避让建议 |
 | `scripts/silkscreen_checker.py` | 确定性丝印防重叠校验与自动避让重排器（`S001~S005`：检出并自动规避丝印互叠、压焊盘、压过孔、器件遮挡与超板框） |
 | `scripts/firmware_gen.py` | 由 `spec/pinmap.json` 生成 `board_pins.h`、官方 ESP-IDF / Arduino / PlatformIO 固件工程并调用本机编译链验证 |

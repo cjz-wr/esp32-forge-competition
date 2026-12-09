@@ -267,10 +267,96 @@ if (plan.gnd_pour_rect) {{
   await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
 }}
 
+// Auto-place component designator silkscreens cleanly outside pads/vias/board edges with upright 0/90-deg orientation (S001-S005)
+let silkMoved = 0;
+if (plan.auto_silkscreen !== false) {{
+  try {{
+    const allComps = await eda.pcb_PrimitiveComponent.getAll().catch(() => []);
+    const allPadsNow = await eda.pcb_PrimitivePad.getAll().catch(() => []);
+    const allViasNow = await eda.pcb_PrimitiveVia.getAll().catch(() => []);
+    const allAttrs = await eda.pcb_PrimitiveAttribute.getAll().catch(() => []);
+    const padBoxes = allPadsNow.map(p => {{
+      const s = p.getState_Pad ? p.getState_Pad() : null;
+      const hw = (Array.isArray(s) && s.length >= 3) ? (Number(s[1]) || 24) / 2 : 16;
+      const hh = (Array.isArray(s) && s.length >= 3) ? (Number(s[2]) || 24) / 2 : 16;
+      return [p.getState_X() - hw - 8, p.getState_Y() - hh - 8, p.getState_X() + hw + 8, p.getState_Y() + hh + 8];
+    }});
+    const viaPts = allViasNow.map(v => [v.getState_X(), v.getState_Y(), (v.getState_Diameter ? v.getState_Diameter() : 24) / 2 + 8]);
+    const bw = Number(plan.board_w || (plan.gnd_pour_rect ? plan.gnd_pour_rect[3] + 40 : 3300));
+    const bh = Number(plan.board_h || (plan.gnd_pour_rect ? plan.gnd_pour_rect[2] + 420 : 2360));
+    const placedTextBoxes = [];
+    const compBoxById = {{}};
+    const padGeoById = {{}};
+    for (const p of allPadsNow) {{
+      padGeoById[String(p.getState_PrimitiveId())] = p;
+    }}
+    for (const c of allComps) {{
+      const cid = String(c.getState_PrimitiveId ? c.getState_PrimitiveId() : '');
+      const plist = c.getState_Pads ? (c.getState_Pads() || []) : [];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const r of plist) {{
+        const sid = String(r && r.primitiveId !== undefined ? r.primitiveId : r);
+        const p = padGeoById[cid + sid] || padGeoById[sid];
+        if (!p) continue;
+        const s = p.getState_Pad ? p.getState_Pad() : null;
+        const hw = (Array.isArray(s) && s.length >= 3) ? (Number(s[1]) || 24) / 2 : 16;
+        const hh = (Array.isArray(s) && s.length >= 3) ? (Number(s[2]) || 24) / 2 : 16;
+        x0 = Math.min(x0, p.getState_X() - hw);
+        y0 = Math.min(y0, p.getState_Y() - hh);
+        x1 = Math.max(x1, p.getState_X() + hw);
+        y1 = Math.max(y1, p.getState_Y() + hh);
+      }}
+      if (Number.isFinite(x0)) compBoxById[cid] = [x0, y0, x1, y1];
+    }}
+    const overlapBox = (a, b) => !(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]);
+    const textClear = (cx, cy, tw, th) => {{
+      const tb = [cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2];
+      if (tb[0] < 24 || tb[1] < 24 || tb[2] > bw - 24 || tb[3] > bh - 24) return false;
+      for (const pb of padBoxes) if (overlapBox(tb, pb)) return false;
+      for (const vp of viaPts) {{
+        if (cx + tw / 2 > vp[0] - vp[2] && cx - tw / 2 < vp[0] + vp[2] && cy + th / 2 > vp[1] - vp[2] && cy - th / 2 < vp[1] + vp[2]) return false;
+      }}
+      for (const ob of placedTextBoxes) if (overlapBox(tb, ob)) return false;
+      return true;
+    }};
+    for (const a of allAttrs) {{
+      const k = String(a.getState_Key ? a.getState_Key() : '');
+      if (k !== 'Designator') continue;
+      const pid = String(a.getState_ParentPrimitiveId ? a.getState_ParentPrimitiveId() : '');
+      const cb = compBoxById[pid];
+      if (!cb) continue;
+      const val = String(a.getState_Value ? a.getState_Value() : 'U1');
+      const tw = Math.max(48, val.length * 28);
+      const th = 42;
+      const midX = (cb[0] + cb[2]) / 2;
+      const midY = (cb[1] + cb[3]) / 2;
+      const cands = [
+        [midX, cb[3] + th / 2 + 16, 0],
+        [midX, cb[1] - th / 2 - 16, 0],
+        [cb[0] - tw / 2 - 16, midY, 0],
+        [cb[2] + tw / 2 + 16, midY, 0],
+        [midX, cb[3] + th / 2 + 44, 0],
+        [midX, cb[1] - th / 2 - 44, 0],
+      ];
+      for (const [tx, ty, rot] of cands) {{
+        if (textClear(tx, ty, tw, th)) {{
+          if (a.setState_X) a.setState_X(Math.round(tx));
+          if (a.setState_Y) a.setState_Y(Math.round(ty));
+          if (a.setState_Rotation) a.setState_Rotation(rot);
+          if (a.done) await a.done();
+          placedTextBoxes.push([tx - tw / 2 - 4, ty - th / 2 - 4, tx + tw / 2 + 4, ty + th / 2 + 4]);
+          silkMoved++;
+          break;
+        }}
+      }}
+    }}
+  }} catch (e) {{}}
+}}
+
 await eda.pcb_Document.save();
 const drcPassed = await eda.pcb_Drc.check(true, false, false);
 const drcDetails = await eda.pcb_Drc.check(true, false, true);
-return {{ viaOk, trackOk, errs: errs.slice(0, 20), drcPassed, drcCount: (drcDetails || []).length }};
+return {{ viaOk, trackOk, silkMoved, errs: errs.slice(0, 20), drcPassed, drcCount: (drcDetails || []).length }};
 """.strip()
 
 
