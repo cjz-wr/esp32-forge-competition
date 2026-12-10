@@ -112,7 +112,7 @@ def inspect_blueprint_geometry(
         zr = zrects[zidx]
         for ref in refs:
             bb = bboxes[ref]
-            if bb[0] < zr[0] + 5.0 or bb[1] < zr[1] + 5.0 or bb[2] > zr[2] - 5.0 or bb[3] > zr[3] - 20.0:
+            if bb[0] < zr[0] + 5.0 or bb[1] < zr[1] + 5.0 or bb[2] > zr[2] - 5.0 or bb[3] > zr[3] - 35.0:
                 issues.append({
                     "code": "ZONE_PROTRUSION",
                     "component": ref,
@@ -192,16 +192,16 @@ def autofit_blueprint(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Tuple[Di
 
     buckets = _assign_components_to_zones(bboxes, zones)
 
-    # 1. Expand each zone box to comfortably wrap every member component (extra +45 top for title & flags, +50 sides for stubs, +35 bottom)
+    # 1. Expand each zone box to comfortably wrap every member component (+80 top for title & VBUS flags, +80 right / +65 left for net labels, +40 bottom)
     for zidx, refs in buckets.items():
         if not refs:
             continue
         z = zones[zidx]
         old_r = _zone_rect(z)
-        min_x = min(bboxes[r][0] for r in refs) - 50.0
-        min_y = min(bboxes[r][1] for r in refs) - 35.0
-        max_x = max(bboxes[r][2] for r in refs) + 50.0
-        max_y = max(bboxes[r][3] for r in refs) + 55.0
+        min_x = min(bboxes[r][0] for r in refs) - 65.0
+        min_y = min(bboxes[r][1] for r in refs) - 40.0
+        max_x = max(bboxes[r][2] for r in refs) + 80.0
+        max_y = max(bboxes[r][3] for r in refs) + 80.0
 
         new_x0 = _snap10(min(old_r[0], min_x))
         new_y0 = _snap10(min(old_r[1], min_y))

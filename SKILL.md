@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.5.3"
+version: "1.5.4"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -39,9 +39,9 @@ metadata:
    - **MUST NOT** 调用嘉立创黑盒原生自动布线（`startAutoRouting`）——全程统一用自研确定性 **`scripts/pcb_router.py`**（45° 倒角 + 去耦短回路优先 + `20mil` 主电源 + 晶振 0 过孔 + `12mil` 自动降级）+ **`scripts/pcb_builder.py apply-route`**（含 `auto_silkscreen` 自动避焊盘位号）；
    - **MUST NOT** 编写 `tmp_*.js` / `probe_*` / `calibrate_*` 试探脚本反复探测 API 或坐标！
 3. **原生双零底线、通用 PCB 摆放常识 & 标注跟随语言**：
-   - 任何档位交付前 MUST 实机验证嘉立创原生 **`ERC = 0`** 与 **`DRC = 0`（飞线 = 0）**，严禁伪造日志；
-   - **6 条通用 PCB 摆放常识（所有板子通用）**：① 所有对外物理接口（`USB / DC / TF / 网口 / 音频 / 电池座 / 按键 / 拨动开关 / 排母`）**MUST 贴齐板边且插口/拨柄朝向板外**，严禁开口对着板内芯片；② 按「供电输入 → 稳压/充电 → 主控 → 负载/显示」单向能量与信号流分区铺开；③ 去耦电容贴 IC 电源脚、晶振贴 MCU、CC/ESD 贴接口引脚侧外面（**绝不塞进金属壳体内**）、限流电阻贴 LED；④ 按键/开关靠板边易操作区、指示灯成排对齐、大电流发热件远离热敏传感器；⑤ `discrete_smt` 贴片板 IC 优先贴片封装（SOIC/QFN/SOT-23），避免混入大体积直插 DIP；⑥ 调整坐标后 MUST 确认 `pcb_builder.py layout` 返回 `body_overlaps == []`（零器件外框撞件）再布线；
-   - 面向人类阅读的分区标题、说明与功能丝印跟随用户对话语言（中文对话用中文，电气网名保持 ASCII）。
+   - 任何档位交付前 MUST 实机验证嘉立创原生 **`ERC = 0`** 与 **`DRC = 0`（飞线 = 0）**，同时落盘留档 `hardware/reports/live_sch_audit.json`、`schematic_preview.png`、`live_pcb_audit.json` 与 `pcb_2d_preview.png`，严禁跳过原理图留档或伪造日志；
+   - **6 条通用 PCB 摆放常识（所有板子通用）**：① 所有对外物理接口（`USB / DC / TF / 网口 / 音频 / 电池座 / 按键 / 拨动开关 / 排母`）**MUST 贴齐板边且插口/拨柄朝向板外**，严禁开口对着板内芯片；② 按「供电输入 → 稳压/充电 → 主控 → 负载/显示」单向能量与信号流分区铺开；③ 去耦电容贴 IC 电源脚、晶振贴 MCU、CC/ESD 贴接口引脚侧外面（**绝不塞进金属壳体内**）、限流电阻贴 LED；④ 按键/开关靠板边易操作区、指示灯成排对齐、大电流发热件远离热敏传感器；⑤ `discrete_smt` 贴片板 IC 优先贴片封装（SOIC/QFN/SOT-23），避免混入大体积直插 DIP；⑥ 信任 `netlist_to_board.py` 生成的 4 角定位孔（**严禁手工把 `MH1~MH4` 排成板中央一字线**），调整坐标后 MUST 确认 `pcb_builder.py layout` 返回 `body_overlaps == []`（零器件外框撞件）再布线；
+   - **禁止套娃子目录**：直接在当前工作区根目录下创建 `hardware/`（不要在工作区内再多套一层项目同名子目录）；面向人类阅读的分区标题、说明与功能丝印跟随用户对话语言（中文对话用中文，电气网名保持 ASCII）。
 
 ---
 
@@ -116,4 +116,4 @@ metadata:
 | `scripts/schematic_layout_checker.py` / `pcb_layout_checker.py` / `silkscreen_checker.py` / `check_jlcpcb_dfm.py` | 质量优先模式全量确定性检查器（`SCH-L01~L10`、`PCB-Q01~Q13` 含高速 SI/PI、`S001~S005` 丝印自动避让、嘉立创 DFM 总检） |
 | `scripts/workflow_init.py` / `hw_impact_graph.py` / `knowledge_index.py` | `.workflow/` 初始化 / 改版 Blast Radius & ECO 图谱 / 本地 SQLite 知识索引 |
 | `scripts/lcsc_lookup.py` / `module_sourcing.py` / `datasheet_extractor.py` / `silkscreen_prep.py` | 立创白名单与缺货替代 / 四平台模块溯源 / Datasheet 零幻觉抽取 / 彩色丝印预处理 |
-| `scripts/firmware_gen.py` / `model_compat_bench.py` / `install_skill.py` | 官方 ESP-IDF / Arduino / PlatformIO 固件生成与编译 / 多模型实测打榜 / 一键同步 4 大 AI 平台 |
+| `scripts/firmware_gen.py` / `model_compat_bench.py` / `install_skill.py` | 官方 ESP-IDF / Arduino / PlatformIO 固件生成与编译 / 多模型实测打榜 / 一键同步 7 大 AI 平台（Antigravity/Copilot/Codex/Claude/DSH/TRAE CN/WorkBuddy） |

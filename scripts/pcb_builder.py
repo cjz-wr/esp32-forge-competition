@@ -39,6 +39,14 @@ def validate_pcb_blueprint(bp: Dict[str, Any]) -> List[str]:
         )
     if not bp.get("components"):
         errors.append("PCB blueprint must provide a 'components' placement map {ref: {x, y, rot}}.")
+    holes = bp.get("mounting_holes") or []
+    if len(holes) >= 3:
+        xs = [float(h.get("x", 0.0)) for h in holes]
+        ys = [float(h.get("y", 0.0)) for h in holes]
+        if (max(xs) - min(xs) < 80.0) or (max(ys) - min(ys) < 80.0):
+            errors.append(
+                "Mounting holes are collinear (all share nearly identical X or Y); place 4 mounting holes near the 4 board corners instead of a straight line across the board."
+            )
     return errors
 
 

@@ -114,6 +114,10 @@ class TestWeakModelHelpers(unittest.TestCase):
         self.assertGreaterEqual(len(actions), 2)
         self.assertEqual(fixed["sheet_size"], "A3")
         self.assertEqual(fixed["title_block"]["Size"], "A3")
+        # Expanded zone provides generous >=70 top clearance (for zone titles & VBUS) and >=70 right clearance (for net labels)
+        z_u1 = fixed["zones"][1]
+        self.assertGreaterEqual(z_u1["y"] - 870.0, 70.0)
+        self.assertGreaterEqual((z_u1["x"] + z_u1["w"]) - 860.0, 70.0)
         after = inspect_blueprint_geometry(fixed, pins)
         self.assertTrue(after["passed"], after)
 

@@ -291,17 +291,19 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
         ics = [p for p in members if p["ref"].upper().startswith(("U", "USB", "J", "BT"))]
         passives = [p for p in members if p not in ics]
         ordered = ics + passives
-        cols = max(1, min(len(ordered), int(max(1, (gw - 100.0) // 140.0))))
+        cols = max(1, min(len(ordered), int(max(1, (gw - 150.0) // 140.0))))
         rows = max(1, math.ceil(len(ordered) / cols))
-        usable_w = max(80.0, gw - 140.0)
-        usable_h = max(80.0, gh - 140.0)
+        # Leave generous top clearance (+120) for zone titles & tall USB-C symbols,
+        # and extra right clearance (+100) so right-side net labels (e.g. OSC_DIS) never touch zone borders.
+        usable_w = max(80.0, gw - 190.0)
+        usable_h = max(80.0, gh - 180.0)
         dx = usable_w / max(1, cols - 1) if cols > 1 else 0.0
         dy = usable_h / max(1, rows - 1) if rows > 1 else 0.0
         for idx, p in enumerate(ordered):
             r_idx = idx // cols
             c_idx = idx % cols
-            cx = _snap10(gx + 70.0 + (c_idx * dx if cols > 1 else usable_w / 2.0))
-            cy = _snap10(gy_top - 80.0 - (r_idx * dy if rows > 1 else usable_h / 2.0))
+            cx = _snap10(gx + 90.0 + (c_idx * dx if cols > 1 else usable_w / 2.0))
+            cy = _snap10(gy_top - 120.0 - (r_idx * dy if rows > 1 else usable_h / 2.0))
             sch_components.append(
                 {
                     "ref": p["ref"],

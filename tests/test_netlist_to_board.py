@@ -160,6 +160,29 @@ class TestNetlistToBoard(unittest.TestCase):
         self.assertEqual(pcb_bp["components"]["J2"]["rot"], 90)    # PH2.0 -> right edge facing +X
         self.assertEqual(pcb_bp["components"]["SW1"]["rot"], 270)  # Slide switch -> left edge facing -X
 
+        # Schematic components keep >=110 top clearance (for zone titles & USB-C) and >=90 right clearance (for labels)
+        z_by_title = {z["title"]: z for z in sch_bp["zones"]}
+        z_pwr = z_by_title["1. Power"]
+        for c in sch_bp["components"]:
+            if c["ref"] in ("J1", "J2", "SW1"):
+                self.assertLessEqual(c["y"], z_pwr["y"] - 110.0, c)
+                self.assertLessEqual(c["x"], z_pwr["x"] + z_pwr["w"] - 90.0, c)
+
+    def test_validate_pcb_blueprint_blocks_collinear_mounting_holes(self) -> None:
+        bad_bp = {
+            "width_mm": 80,
+            "height_mm": 50,
+            "components": {"U1": {"x": 1000, "y": 1000, "rot": 0}},
+            "mounting_holes": [
+                {"ref": "MH1", "x": 700.0, "y": 1020.0},
+                {"ref": "MH2", "x": 1600.0, "y": 1020.0},
+                {"ref": "MH3", "x": 2500.0, "y": 1020.0},
+                {"ref": "MH4", "x": 3400.0, "y": 1020.0},
+            ],
+        }
+        errs = validate_pcb_blueprint(bad_bp)
+        self.assertTrue(any("collinear" in e.lower() for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()
