@@ -292,18 +292,18 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             widths[-1] = _snap10(max(min_w, avail - sum(widths[:-1])))
         return widths
 
-    # Allocate Top Row across X = [90 .. 1600] (y=1120, h=490 -> bottom=630; generous top margin inside A3 border!)
-    cur_x = 90.0
-    for gid, w in zip(top_groups, _alloc_row_widths(top_groups, 1510.0, min_w=240.0)):
+    # Allocate Top Row across X = [100 .. 1590] (y=1120, h=490 -> bottom=630; generous left/top margin inside A3 border!)
+    cur_x = 100.0
+    for gid, w in zip(top_groups, _alloc_row_widths(top_groups, 1490.0, min_w=240.0)):
         z = {"x": cur_x, "y": 1120.0, "w": w, "h": 490.0, "title": group_titles[gid]}
         zones.append(z)
         zone_bounds[gid] = (z["x"], z["y"], z["w"], z["h"])
         cur_x = _snap10(cur_x + w + corridor)
 
-    # Allocate Bottom Row across X = [90 .. 1580] (y=610, h=380 -> bottom=230, cleanly above notes_origin y=195 & title block y=185!)
+    # Allocate Bottom Row across X = [100 .. 1570] (y=610, h=380 -> bottom=230, cleanly above notes_origin y=195 & title block y=185!)
     if bot_groups:
-        cur_x = 90.0
-        for gid, w in zip(bot_groups, _alloc_row_widths(bot_groups, 1490.0, min_w=230.0)):
+        cur_x = 100.0
+        for gid, w in zip(bot_groups, _alloc_row_widths(bot_groups, 1470.0, min_w=230.0)):
             z = {"x": cur_x, "y": 610.0, "w": w, "h": 380.0, "title": group_titles[gid]}
             zones.append(z)
             zone_bounds[gid] = (z["x"], z["y"], z["w"], z["h"])
@@ -318,8 +318,8 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
         transistors = [p for p in members if p not in ics and p["ref"].upper().startswith("Q")]
         passives = [p for p in members if p not in ics and p not in transistors]
         ordered = ics + passives + transistors
-        # Top row has taller ICs (USB1/TP4056 + top VBUS flags -> top_pad=140 clears zone title cleanly!); bottom row uses top_pad=110
-        left_pad = 105.0
+        # Top row has taller ICs (USB1/W5500/TP4056 + top VBUS flags -> top_pad=140 clears zone title cleanly!); left_pad=120 keeps IC stubs safely >= x=160!
+        left_pad = 120.0
         right_pad = 95.0
         top_pad = 140.0 if gh >= 450.0 else 110.0
         bot_pad = 50.0

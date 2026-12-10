@@ -357,7 +357,14 @@ class TestV171FieldBugFixes(unittest.TestCase):
         js = sch_builder.build_reposition_js(bp, page_index=2)
         self.assertIn("setState_X", js)
         self.assertNotIn("batchSearchDevices", js)
-        self.assertNotIn("sch_PrimitiveComponent.delete", js)
+        # v1.7.4: reposition clears stale wires & old NetFlags ONLY (never real components!), scopes to current page (false), and settles 250ms
+        self.assertIn("sch_PrimitiveWire", js)
+        self.assertIn("ct === 'netflag' || ct === 'netport'", js)
+        self.assertIn("getAll(undefined, false)", js)
+        self.assertNotIn("getAll(undefined, true)", js)
+        self.assertIn("setTimeout(r, 250)", js)
+        js_keep = sch_builder.build_reposition_js(bp, page_index=2, clear_wires=False)
+        self.assertIn('"clearWires": false', js_keep)
 
         pins_data = {
             "pageUuid": "pg-1",
@@ -416,6 +423,103 @@ class TestV171FieldBugFixes(unittest.TestCase):
         self.assertEqual(diag["total_rules_detected"], 3)
         diag_ids = {d["node_id"] for d in diag["diagnoses"]}
         self.assertEqual(diag_ids, {"SCH-ERC-01", "SCH-ERC-02", "SCH-ERC-06"})
+
+    def test_v174_multipin_ic_zero_flagtonet_and_out_of_sheet(self) -> None:
+        """Regression test for W5500 / ESP32-S3 48-pin ICs near left border:
+        MUST NEVER stack Ground flags 10mil apart (FLAGTONET) or push flags/wires to x < 40 (OBJECTOUTSIDESHEET)."""
+        # Build a realistic 48-pin W5500-like symbol at x=160 with left pins at x=95 (rot=180)
+        left_spec = [
+            ("1", "TXN", "ETH_TXN"),
+            ("2", "TXP", "ETH_TXP"),
+            ("3", "AGND", "GND"),
+            ("4", "AVDD", "+3V3"),
+            ("5", "RXN", "ETH_RXN"),
+            ("6", "RXP", "ETH_RXP"),
+            ("7", "AGND", "GND"),
+            ("8", "AVDD", "+3V3"),
+            ("9", "AGND", "GND"),
+            ("10", "EXRES1", "ETH_EXRES"),
+            ("11", "AVDD", "+3V3"),
+            ("12", "NC", None),
+            ("14", "AGND", "GND"),
+            ("15", "AVDD", "+3V3"),
+            ("16", "AGND", "GND"),
+            ("17", "AVDD", "+3V3"),
+            ("20", "TOCAP", "ETH_TOCAP"),
+            ("21", "AVDD", "+3V3"),
+            ("28", "VDD", "+3V3"),
+            ("29", "GND", "GND"),
+        ]
+        pins = []
+        gnd_pins = []
+        pwr_pins = []
+        cross_labels = []
+        y_top = 1005.0
+        for idx, (pnum, pname, net) in enumerate(left_spec):
+            py = y_top - idx * 15.0
+            pins.append({"num": pnum, "name": pname, "x": 95.0, "y": py, "rot": 180})
+            if net == "GND":
+                gnd_pins.append(["U3", pnum])
+            elif net == "+3V3":
+                pwr_pins.append(["U3", pnum])
+            elif net:
+                cross_labels.append({"net": net, "pins": [["U3", pnum]]})
+        # Add 20 right-side pins so total pin count reflects a 40+ pin IC
+        for idx in range(20):
+            pins.append({"num": str(30 + idx), "name": f"IO{idx}", "x": 225.0, "y": y_top - idx * 15.0, "rot": 0})
+
+        bp = {
+            "sheet_size": "A3",
+            "components": [{"ref": "U3", "lcsc": "C32843", "x": 160.0, "y": 850.0, "rot": 0}],
+            "wires": [],
+            "power_rails": [{"net": "+3V3", "pins": pwr_pins}],
+            "gnd_pins": gnd_pins,
+            "cross_labels": cross_labels,
+            "nc_pins": {},
+        }
+        pins_data = {"pageUuid": "pg-w5500", "components": [{"ref": "U3", "x": 160.0, "y": 850.0, "pins": pins}]}
+        plan = sch_builder.compile_wire_plan(bp, pins_data, auto_nc=True)
+        self.assertEqual(plan["unresolved"], [])
+        self.assertEqual(plan["collisions"], [])
+
+        # 1. ZERO out-of-sheet wires, flags, or labels (x >= 40, y <= 1130)
+        for w in plan["wires"]:
+            x1, y1, x2, y2 = w["seg"]
+            self.assertGreaterEqual(min(x1, x2), 40.0, f"Wire escaped left edge: {w}")
+            self.assertLessEqual(max(y1, y2), 1130.0, f"Wire escaped top edge: {w}")
+        for f in plan["flags"]:
+            self.assertGreaterEqual(f["x"], 40.0, f"Flag escaped left edge: {f}")
+            self.assertLessEqual(f["y"], 1130.0, f"Flag escaped top edge: {f}")
+        for l in plan["labels"]:
+            self.assertGreaterEqual(l["x"], 40.0, f"Label escaped left edge: {l}")
+            self.assertLessEqual(l["y"], 1130.0, f"Label escaped top edge: {l}")
+
+        # 2. ZERO stacked colliding Ground flags (no two Ground flags within 25mil vertically on same X band)
+        gnd_flags = [f for f in plan["flags"] if f["kind"] == "Ground"]
+        for i in range(len(gnd_flags)):
+            for j in range(i + 1, len(gnd_flags)):
+                dx = abs(gnd_flags[i]["x"] - gnd_flags[j]["x"])
+                dy = abs(gnd_flags[i]["y"] - gnd_flags[j]["y"])
+                self.assertFalse(dx < 25.0 and dy < 25.0, f"Stacked Ground flags collide: {gnd_flags[i]} vs {gnd_flags[j]}")
+
+        # 3. Mid-side GND & +3V3 pins cleanly converted to compact 20-mil NetLabels
+        lbl_nets = {l["net"] for l in plan["labels"]}
+        self.assertIn("GND", lbl_nets)
+        self.assertIn("+3V3", lbl_nets)
+
+    def test_v174_sch_placer_enforces_heavy_ic_left_margin(self) -> None:
+        from scripts import sch_placer
+        bp = {
+            "sheet_size": "A3",
+            "components": [
+                {"ref": "U3", "lcsc": "C32843", "x": 80.0, "y": 800.0, "rot": 0},
+                {"ref": "R1", "lcsc": "C25804", "x": 400.0, "y": 800.0, "rot": 0},
+            ],
+            "wires": [],
+        }
+        placed, _ = sch_placer.auto_place_schematic(bp)
+        u3 = next(c for c in placed["components"] if c["ref"] == "U3")
+        self.assertGreaterEqual(u3["x"], 160.0, f"Heavy IC U3 too close to left border: x={u3['x']}")
 
 
 if __name__ == "__main__":

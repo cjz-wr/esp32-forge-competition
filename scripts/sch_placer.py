@@ -35,8 +35,8 @@ def _snap(val: float, grid: float = GRID) -> float:
 
 def _sheet_usable_bounds(sheet_size: str) -> Tuple[float, float, float, float]:
     if str(sheet_size).upper() == "A3":
-        return (60.0, 230.0, 1590.0, 1090.0)
-    return (60.0, 220.0, 1100.0, 770.0)
+        return (90.0, 230.0, 1580.0, 1080.0)
+    return (80.0, 220.0, 1100.0, 770.0)
 
 
 def _title_block_rect(sheet_size: str) -> Tuple[float, float, float, float]:
@@ -101,7 +101,10 @@ def _clamp_to_sheet(
 ) -> None:
     xmin, ymin, xmax, ymax = _sheet_usable_bounds(sheet_size)
     tb = _title_block_rect(sheet_size)
-    cx = max(xmin + ext[0], min(xmax - ext[2], float(comp["x"])))
+    ref_u = str(comp.get("ref", "")).upper()
+    # Multi-pin ICs / connectors need extra left stub room so left NetLabels / flags NEVER approach x = 0
+    extra_left = 40.0 if (ref_u.startswith(("U", "J", "USB", "CN")) or ext[0] >= 55.0) else 0.0
+    cx = max(xmin + ext[0] + extra_left, min(xmax - ext[2], float(comp["x"])))
     cy = max(ymin + ext[1], min(ymax - ext[3], float(comp["y"])))
     # Keep strictly clear of bottom-right title block
     if (cx + ext[2] > tb[0]) and (cy - ext[1] < tb[3]):

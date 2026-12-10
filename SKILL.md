@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.7.2"
+version: "1.7.4"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -107,7 +107,7 @@ metadata:
 ### 3.1 弱模型 / 实机 CLI 避坑速查（详见 [`references/jlceda-cli-cookbook.md`](references/jlceda-cli-cookbook.md)）
 - **1 秒起盘 / 1 秒体检**：ESP32 绿地项目可用 `scripts/quick_scaffold.py` 1 秒生成合规骨架；任何时刻迷路跑 `scripts/quick_inspect.py --project <dir>` 看红绿灯与精确下一步命令；
 - **全在线 / 半离线先探测**：多项目并行先用 `eda_bridge.py session-bind --match <项目名>` 防串台，再用 `eda_bridge.py env-info` 查模式（全在线模式交付前须导出 `.eprj3` 备份）；
-- **安全 API 铁律**：`openProject()` 必须独立一次 `invoke`（直接用 `eda_bridge.py create-project` 自动处理重载）；标 `NC` 只能用 `pinObj.setState_NoConnected(true); await pinObj.done()`；自动烧录三极管必选 NPN `C2149`（SS8050），严禁误选 PNP `C2150`；**原理图局部挪位避让/ECO 腾空间直接用 `sch_builder.py move-group --zone/--box/--refs --dx/--dy`**，无需推倒重画全页（严禁调失效的 `sch_PrimitiveWire.setState_Line().done()`）。
+- **安全 API 与视觉批量移件铁律**：`openProject()` 必须独立一次 `invoke`（直接用 `eda_bridge.py create-project` 自动处理重载）；标 `NC` 只能用 `pinObj.setState_NoConnected(true); await pinObj.done()`；自动烧录三极管必选 NPN `C2149`（SS8050），严禁误选 PNP `C2150`；**原理图摆件/连线完成后，严禁再把 2 页二次拆成 3~4 页或手写 `compact_layout.py` / `polish_sch.py` 盲改坐标**（极易引发批量悬空与返工！），遇到局部拥挤/偏边直接看图用 **3 秒批量移件 `sch_builder.py move-group --group/--refs --dx/--dy --pins-out pins.json`**（自动同步拉伸导线、标签与电源旗；严禁调失效的 `sch_PrimitiveWire.setState_Line().done()`）。
 
 ### 3.2 高频命令精确参数速查（免跑 `--help` / `rg`，拿来即用！）
 ```bash

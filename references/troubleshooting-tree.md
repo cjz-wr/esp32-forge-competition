@@ -1,4 +1,4 @@
-# ESP32-Forge 实战故障与硬件避坑树型速查手册 (v1.7.2)
+# ESP32-Forge 实战故障与硬件避坑树型速查手册 (v1.7.4)
 
 > **定位**：汇总嘉立创 EDA 专业版（JLCEDA Pro）官方文档/社区实操经验 + 工业 4 层板（ESP32 / W5500 / 隔离 RS485 / 24V Buck / Type-C）硬件工程师避坑清单 + 实机测试排雷沉淀。
 > **秒查命令**：AI 遇到任何 ERC / DRC 报错或硬件疑问，**严禁手写 5~6 个试探脚本盲猜**，直接 0.05 秒查树：
@@ -65,9 +65,9 @@ ESP32-Forge 决策树
 | 节点 | 原生 ERC 规则码 / 症状 | 精确根因（嘉立创专业版实测） | 确定性 1 步修法 |
 | :--- | :--- | :--- | :--- |
 | **SCH-ERC-01** | **`SHOWDANDLING`**（匿名网 `$1Nxx`/`$2Nxx` 悬空） | ① 用 `reposition`/`move-group` 挪动元件后**未用最新 `--pins-out` 的 `pins.json` 重连**，导致导线端点落在旧坐标上；② 某器件引脚名/脚号在 `circuit.json` 写错（如 `C165948` 壳体脚实为 `1..4` 非 `EH1..EH4`）；③ 两点线未吸附到 10-mil 格 | 1) 跑 `sch_builder.py reposition --blueprint <page.json> --page-index N --pins-out pins_N.json` 同步最新实时引脚坐标；<br>2) 检查 `wire` 输出的 `unresolved` 列表并修正脚号；<br>3) 用最新 `pins_N.json` 重跑 `sch_builder.py wire --no-zones --auto-nc` |
-| **SCH-ERC-02** | **`FLAGTONET`**（`GND($2I44)` / `+3V3($2I77)`） | 电源旗 / 地旗（NetFlag）没精准落在导线端点或引脚坐标上；或页面残留了上一次布线未清净的孤立 NetFlag | 确保每次挪件后用**最新 `pins.json`** 重跑 `sch_builder.py wire`（会自动清除旧导线与旧 `netflag` 再按真实引脚坐标重放） |
+| **SCH-ERC-02** | **`FLAGTONET`**（`GND($2I44)` / `+3V3($2I77)`） | ① 多脚大芯片（如 48 脚 `W5500` / `ESP32-S3`）同侧多个分散 GND/电源簇堆叠 `Ground` 符号互相碰线（`v1.7.4` `sch_builder.py` 已改用短 20-mil `NetLabel` 彻底根治）；② 挪件后未清旧线或用了过期的 `pins.json` 导致电源旗/地旗落空 | 直接用最新 `pins_N.json` 重跑 `sch_builder.py wire --no-zones --auto-nc`；若已连线后需微调位置，**严禁手写 `compact_layout.py` 或重拆页**，改用 3 秒视觉批量移件 `sch_builder.py move-group --refs ... --dx/--dy --pins-out pins_N.json` |
 | **SCH-ERC-03** | **`GLOBALNETSHORTED`**（两不同网络短接） | ① 直线连线直接横穿了 IC/接插件的一整列引脚（把中间 `NC` 或其它信号脚串连短路）；② 同一根导线上贴了 2 个不同网络名（如 `AGND` 和 `DGND` 混贴，应用 0Ω 电阻或短接符隔离） | 禁止手绘跨越 IC 引脚列的直线；使用 `sch_builder.py wire`（内置 `_safe_orthogonal_wire` 避引脚列绕线 + 危险直连自动降级 `cross_labels`） |
-| **SCH-ERC-04** | **`OBJECTOUTSIDESHEET`** | 器件靠图纸左边过近（`x < 80`）导致左侧 `-30/-60` 引线或电源旗出红框，或 A4 图硬塞过多器件 | 升级 A3 + 跑 `sch_autofix.py --auto-fit` / `sch_placer.py auto`；`> 48` 颗件先 `sch_placer.py split-pages` 分多页 |
+| **SCH-ERC-04** | **`OBJECTOUTSIDESHEET`** | 器件靠图纸左边过近（大芯片 `x < 160`）导致左侧引线或电源旗出红框，或 A4 图硬塞过多器件 | 升级 A3 + `sch_placer.py auto`（`v1.7.4` 自动保留大芯片左侧 `x >= 160` 净空），若局部偏边用 `sch_builder.py move-group --refs <U*> --dx 60 --dy 0 --pins-out pins.json` 3 秒右移 |
 | **SCH-ERC-05** | **`UNCONNECTED`** / 单端网络 | ① 芯片闲置引脚未标非连接标志（No Connect）；② 多页原理图跨页网络名拼写不一致（如 `ETH_RST` vs `W5500_RST`）；③ 网络名含中文/空格（专业版仅允许 ASCII 字母/数字/下划线） | 闲置脚跑 `sch_builder.py wire --auto-nc` 一键标 `NC`；跨页网核对 ASCII 精确一致 |
 | **SCH-ERC-06** | **`ATTRMATCHCODE`** | 修改位号前缀与立创器件库默认属性不一致（如给排针 `C492395` 起非标准前缀或 LED/J 前缀冲突），或跨页位号重复 | 保持标准位号前缀（`U/R/C/L/D/LED/Q/J/JP/SW/Y`）且多页全局唯一；若仅 `warn` 且封装焊盘 100% 匹配可同步校验封装映射 |
 | **SCH-ERC-07** | 原理图 PNG 打不开 / 报非图片 | 多页原理图（≥2 页）下 `getPngFile()` 返回的是 ZIP 压缩包（`PK\x03\x04`） | 始终用 `eda_bridge.py audit-live --kind sch`（已自动识别 ZIP 并解出 `schematic_page_1..N.png`） |

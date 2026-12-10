@@ -688,11 +688,48 @@ def compile_wire_plan(
             flags_out.append({"kind": "Ground", "net": "GND", "x": px + 20.0, "y": py - 10.0, "rot": 0})
 
     # Track the outermost upper-escape X-distance and top Y used by GND flags on each (ref, dx) side
+    sheet_sz_u = str(bp.get("sheet_size", "A3")).upper()
+    sheet_top_limit = 1610.0 if sheet_sz_u == "A2" else (1130.0 if sheet_sz_u == "A3" else 790.0)
     side_gnd_upper_d: Dict[Tuple[str, int], float] = {}
     side_gnd_upper_y: Dict[Tuple[str, int], float] = {}
 
+    def _emit_side_netlabel_cluster(net_name: str, dx_dir: int, cl_pts: List[Tuple[float, float]]) -> None:
+        """Emit a compact 20-mil horizontal stub (+ short contiguous bus) with a crisp NetLabel.
+        Prevents multi-pin ICs (W5500/ESP32) from building escalating -40/-60/-80/-100 staircases
+        that trigger FLAGTONET (stacked Ground symbols) and OBJECTOUTSIDESHEET (x < 0)."""
+        ex_lbl = round(cl_pts[0][0] + dx_dir * 20.0, 1)
+        for px_c, py_c in cl_pts:
+            wires_out.append({"net": net_name, "seg": [px_c, py_c, ex_lbl, py_c]})
+        if len(cl_pts) >= 2:
+            wires_out.append({"net": net_name, "seg": [ex_lbl, cl_pts[0][1], ex_lbl, cl_pts[-1][1]]})
+        labels_out.append({"net": net_name, "x": ex_lbl, "y": cl_pts[0][1]})
+
+    def _split_contiguous_clusters(
+        pts_in: List[Tuple[float, float]], ref_name: str, dx_dir: int
+    ) -> List[List[Tuple[float, float]]]:
+        """Split sorted same-side pins into contiguous clusters with gap <= 25 and zero foreign pins between them."""
+        own_ys = {round(pt[1], 1) for pt in pts_in}
+        foreign_ys = [
+            round(float(op["y"]), 1)
+            for op in pins_by_ref.get(ref_name, [])
+            if _pin_dir(op.get("rot", 0))[0] == dx_dir and round(float(op["y"]), 1) not in own_ys
+        ]
+        clusters_out: List[List[Tuple[float, float]]] = []
+        for pt in pts_in:
+            if not clusters_out:
+                clusters_out.append([pt])
+                continue
+            prev_y = clusters_out[-1][-1][1]
+            has_foreign_between = any(prev_y + 0.5 < fy < pt[1] - 0.5 for fy in foreign_ys)
+            if (pt[1] - prev_y) > 25.0 or has_foreign_between:
+                clusters_out.append([pt])
+            else:
+                clusters_out[-1].append(pt)
+        return clusters_out
+
     for (ref, dx), pts in gnd_side_groups.items():
         pts_sorted = sorted(pts, key=lambda pt: pt[1])
+        is_multi_pin_ic = len(pins_by_ref.get(ref, [])) >= 8
         min_side_y, max_side_y = side_y_bounds.get((ref, dx), (pts_sorted[0][1], pts_sorted[-1][1]))
         pwr_ys = side_pwr_y.get((ref, dx), [])
         max_pwr_y = max(pwr_ys) if pwr_ys else None
@@ -701,61 +738,71 @@ def compile_wire_plan(
         bot_gnds = [pt for pt in pts_sorted if not (max_pwr_y is not None and pt[1] > max_pwr_y + 1.0)]
 
         if top_gnds:
-            # Route top GND strictly inside d <= 40 and UP above max_side_y so outer Power never crosses it
             ex_rise = round(top_gnds[0][0] + dx * 20.0, 1)
             ex_flag = round(top_gnds[0][0] + dx * 40.0, 1)
             top_y = round(max_side_y + 40.0, 1)
-            for px, py in top_gnds:
-                wires_out.append({"net": "GND", "seg": [px, py, ex_rise, py]})
-            wires_out.append({"net": "GND", "seg": [ex_rise, top_gnds[0][1], ex_rise, top_y]})
-            wires_out.append({"net": "GND", "seg": [ex_rise, top_y, ex_flag, top_y]})
-            flags_out.append({"kind": "Ground", "net": "GND", "x": ex_flag, "y": top_y, "rot": 0})
-            side_gnd_upper_d[(ref, dx)] = max(side_gnd_upper_d.get((ref, dx), 0.0), 40.0)
-            side_gnd_upper_y[(ref, dx)] = max(side_gnd_upper_y.get((ref, dx), top_y), top_y)
+            if is_multi_pin_ic or ex_flag < 40.0 or top_y > sheet_top_limit:
+                for cl in _split_contiguous_clusters(top_gnds, ref, dx):
+                    _emit_side_netlabel_cluster("GND", dx, cl)
+            else:
+                # Route top GND on small connectors/headers strictly inside d <= 40 and UP above max_side_y
+                for px, py in top_gnds:
+                    wires_out.append({"net": "GND", "seg": [px, py, ex_rise, py]})
+                wires_out.append({"net": "GND", "seg": [ex_rise, top_gnds[0][1], ex_rise, top_y]})
+                wires_out.append({"net": "GND", "seg": [ex_rise, top_y, ex_flag, top_y]})
+                flags_out.append({"kind": "Ground", "net": "GND", "x": ex_flag, "y": top_y, "rot": 0})
+                side_gnd_upper_d[(ref, dx)] = max(side_gnd_upper_d.get((ref, dx), 0.0), 40.0)
+                side_gnd_upper_y[(ref, dx)] = max(side_gnd_upper_y.get((ref, dx), top_y), top_y)
 
         if bot_gnds:
-            # Split into contiguous vertical clusters (gap <= 25 units) so a GND collector NEVER runs vertically
-            # across horizontal NetLabels (whose text hit-box in JLCEDA attaches to vertical wires crossing them!).
-            clusters: List[List[Tuple[float, float]]] = []
-            for pt in bot_gnds:
-                if not clusters or (pt[1] - clusters[-1][-1][1]) > 25.0:
-                    clusters.append([pt])
-                else:
-                    clusters[-1].append(pt)
-            top_extra_slot = 1 if top_gnds else 0
+            # Split into contiguous vertical clusters (gap <= 25 units, zero foreign pins between) so a GND
+            # collector NEVER runs vertically across horizontal NetLabels or foreign pins!
+            clusters = _split_contiguous_clusters(bot_gnds, ref, dx)
+            top_extra_slot = 1 if (top_gnds and not is_multi_pin_ic) else 0
             for cl in clusters:
                 has_other_below = min_side_y < cl[0][1] - 1.0
                 if not has_other_below:
                     # Bottom-most cluster: clean short d=20 horizontal escape + drop 20 DOWN
                     ex = round(cl[0][0] + dx * 20.0, 1)
                     bot_y = round(cl[0][1] - 20.0, 1)
-                    for px, py in cl:
-                        wires_out.append({"net": "GND", "seg": [px, py, ex, py]})
-                    wires_out.append({"net": "GND", "seg": [ex, cl[-1][1], ex, bot_y]})
-                    flags_out.append({"kind": "Ground", "net": "GND", "x": ex, "y": bot_y, "rot": 0})
+                    if ex < 40.0 or bot_y < 40.0:
+                        _emit_side_netlabel_cluster("GND", dx, cl)
+                    else:
+                        for px, py in cl:
+                            wires_out.append({"net": "GND", "seg": [px, py, ex, py]})
+                        wires_out.append({"net": "GND", "seg": [ex, cl[-1][1], ex, bot_y]})
+                        flags_out.append({"kind": "Ground", "net": "GND", "x": ex, "y": bot_y, "rot": 0})
+                elif is_multi_pin_ic:
+                    # Multi-pin IC mid/upper GND clusters: crisp 20-mil stub + NetLabel("GND") — ZERO staircase!
+                    _emit_side_netlabel_cluster("GND", dx, cl)
                 else:
-                    # Upper/mid cluster with signals below it: escape UP cleanly OUTSIDE any inner d=20 top Power rail!
+                    # Small component upper/mid cluster with signals below it: keep >= 30mil vertical separation
+                    # between stacked Ground flags so symbols never collide (FLAGTONET), and never leave sheet!
                     has_pwr_above = max_pwr_y is not None and cl[-1][1] < max_pwr_y - 1.0
                     start_d = 40.0 if has_pwr_above else 20.0
                     rise_d = start_d + top_extra_slot * 20.0
                     flag_d = rise_d + 20.0
                     ex_rise = round(cl[0][0] + dx * rise_d, 1)
                     ex_flag = round(cl[0][0] + dx * flag_d, 1)
-                    top_y = round(max_side_y + 40.0 + top_extra_slot * 10.0, 1)
-                    top_extra_slot += 1
-                    for px, py in cl:
-                        wires_out.append({"net": "GND", "seg": [px, py, ex_rise, py]})
-                    wires_out.append({"net": "GND", "seg": [ex_rise, cl[0][1], ex_rise, top_y]})
-                    wires_out.append({"net": "GND", "seg": [ex_rise, top_y, ex_flag, top_y]})
-                    flags_out.append({"kind": "Ground", "net": "GND", "x": ex_flag, "y": top_y, "rot": 0})
-                    side_gnd_upper_d[(ref, dx)] = max(side_gnd_upper_d.get((ref, dx), 0.0), flag_d)
-                    side_gnd_upper_y[(ref, dx)] = max(side_gnd_upper_y.get((ref, dx), top_y), top_y)
+                    top_y = round(max_side_y + 40.0 + top_extra_slot * 30.0, 1)
+                    if ex_flag < 40.0 or top_y > sheet_top_limit:
+                        _emit_side_netlabel_cluster("GND", dx, cl)
+                    else:
+                        top_extra_slot += 1
+                        for px, py in cl:
+                            wires_out.append({"net": "GND", "seg": [px, py, ex_rise, py]})
+                        wires_out.append({"net": "GND", "seg": [ex_rise, cl[0][1], ex_rise, top_y]})
+                        wires_out.append({"net": "GND", "seg": [ex_rise, top_y, ex_flag, top_y]})
+                        flags_out.append({"kind": "Ground", "net": "GND", "x": ex_flag, "y": top_y, "rot": 0})
+                        side_gnd_upper_d[(ref, dx)] = max(side_gnd_upper_d.get((ref, dx), 0.0), flag_d)
+                        side_gnd_upper_y[(ref, dx)] = max(side_gnd_upper_y.get((ref, dx), top_y), top_y)
 
     # Track per-(ref, dx) power rail count so two DIFFERENT power rails on the same IC side (e.g., LDO VIN=5V & VOUT=3.3V)
     # NEVER share the same vertical collector X coordinate AND never touch upper-escaped GND flags!
     rail_slot_on_side: Dict[Tuple[str, int], int] = {}
     for (net, ref, dx), pts in pwr_side_groups.items():
         pts_sorted = sorted(pts, key=lambda pt: pt[1])
+        is_multi_pin_ic = len(pins_by_ref.get(ref, [])) >= 8
         _, max_side_y = side_y_bounds.get((ref, dx), (pts_sorted[0][1], pts_sorted[-1][1]))
         has_other_above = max_side_y > pts_sorted[-1][1] + 1.0
         # Check REAL pins on the same side (never assume 10-unit pitch — TP4056 pin4 & pin8 are 30 units apart with 0 pins between!)
@@ -772,21 +819,48 @@ def compile_wire_plan(
         slot = rail_slot_on_side.get((ref, dx), 0)
         rail_slot_on_side[(ref, dx)] = slot + 1
         # Planar nesting rule: if Power is at the top (nothing above it & no foreign pin in between), keep it INNER at d=20;
-        # otherwise stay strictly outside 30-unit labels AND outside every GND upper-escape flag lane!
+        # on multi-pin ICs with interspersed power pins (e.g. W5500 AVDD/3V3), emit crisp 20-mil NetLabels per cluster
+        # instead of pushing an outer collector off-sheet (`x < 0`)!
         if not (has_other_above or spans_other or slot > 0):
             escape_d = 20.0
             top_y = round(pts_sorted[-1][1] + 20.0, 1)
+            ex = round(pts_sorted[0][0] + dx * escape_d, 1)
+            if ex < 40.0 or top_y > sheet_top_limit:
+                for cl in _split_contiguous_clusters(pts_sorted, ref, dx):
+                    _emit_side_netlabel_cluster(net, dx, cl)
+            else:
+                for px, py in pts_sorted:
+                    wires_out.append({"net": net, "seg": [px, py, ex, py]})
+                wires_out.append({"net": net, "seg": [ex, pts_sorted[0][1], ex, top_y]})
+                flags_out.append({"kind": "Power", "net": net, "x": ex, "y": top_y, "rot": 0})
+        elif is_multi_pin_ic:
+            pwr_clusters = _split_contiguous_clusters(pts_sorted, ref, dx)
+            for idx_cl, cl in enumerate(pwr_clusters):
+                is_clean_top = (idx_cl == len(pwr_clusters) - 1) and (not has_other_above) and (slot == 0)
+                ex_top = round(cl[0][0] + dx * 20.0, 1)
+                top_y_cl = round(cl[-1][1] + 20.0, 1)
+                if is_clean_top and ex_top >= 40.0 and top_y_cl <= sheet_top_limit:
+                    for px, py in cl:
+                        wires_out.append({"net": net, "seg": [px, py, ex_top, py]})
+                    wires_out.append({"net": net, "seg": [ex_top, cl[0][1], ex_top, top_y_cl]})
+                    flags_out.append({"kind": "Power", "net": net, "x": ex_top, "y": top_y_cl, "rot": 0})
+                else:
+                    _emit_side_netlabel_cluster(net, dx, cl)
         else:
             gnd_max_d = side_gnd_upper_d.get((ref, dx), 0.0)
             gnd_max_y = side_gnd_upper_y.get((ref, dx), max_side_y + 10.0)
             base_d = max(80.0, gnd_max_d + 20.0)
             escape_d = base_d + slot * 20.0
-            top_y = round(max(max_side_y + 30.0, gnd_max_y + 20.0) + slot * 10.0, 1)
-        ex = round(pts_sorted[0][0] + dx * escape_d, 1)
-        for px, py in pts_sorted:
-            wires_out.append({"net": net, "seg": [px, py, ex, py]})
-        wires_out.append({"net": net, "seg": [ex, pts_sorted[0][1], ex, top_y]})
-        flags_out.append({"kind": "Power", "net": net, "x": ex, "y": top_y, "rot": 0})
+            top_y = round(max(max_side_y + 30.0, gnd_max_y + 20.0) + slot * 25.0, 1)
+            ex = round(pts_sorted[0][0] + dx * escape_d, 1)
+            if ex < 40.0 or top_y > sheet_top_limit:
+                for cl in _split_contiguous_clusters(pts_sorted, ref, dx):
+                    _emit_side_netlabel_cluster(net, dx, cl)
+            else:
+                for px, py in pts_sorted:
+                    wires_out.append({"net": net, "seg": [px, py, ex, py]})
+                wires_out.append({"net": net, "seg": [ex, pts_sorted[0][1], ex, top_y]})
+                flags_out.append({"kind": "Power", "net": net, "x": ex, "y": top_y, "rot": 0})
 
     # Bridge closely grouped local vertical power pins (< 220 units apart) with real copper bus wire
     for net, pts in pwr_vert_by_net.items():
@@ -829,6 +903,10 @@ def compile_wire_plan(
                     if nearest_left_x is not None:
                         max_safe = math.floor((px - nearest_left_x - 50.0) / 10.0) * 10.0
                         eff_stub = max(20.0, min(eff_stub, max_safe))
+                    # Clamp against left sheet border (x >= 40) so long left-facing labels NEVER trigger OBJECTOUTSIDESHEET
+                    max_sheet_safe = math.floor((px - 40.0) / 10.0) * 10.0
+                    if max_sheet_safe >= 10.0:
+                        eff_stub = max(10.0, min(eff_stub, max_sheet_safe))
                 else:
                     eff_stub = stub_len
                 ex, ey = round(px + dx * eff_stub, 1), round(py + dy * eff_stub, 1)
@@ -2081,10 +2159,12 @@ def build_reposition_js(
     *,
     page_index: int = 1,
     page_uuid: str = "",
+    clear_wires: bool = True,
 ) -> str:
     """Build ultra-fast (~2-3s) JLCEDA Pro JS to reposition ALREADY-PLACED schematic components in-place
-    to match updated coordinates from `sch_placer.py auto` (ZERO deleting, ZERO cloud library re-fetching!),
-    and immediately re-dump updated live pin coordinates JSON!"""
+    to match updated coordinates from `sch_placer.py auto` (ZERO deleting components, ZERO cloud library re-fetching!),
+    safely clearing any stale wires/NetFlags/NetLabels on the current sheet first so repositioning NEVER leaves
+    detached SHOWDANDLING / FLAGTONET artifacts, and immediately re-dumping fresh live pin coordinates JSON!"""
     targets = [
         {
             "ref": str(c["ref"]),
@@ -2100,6 +2180,7 @@ def build_reposition_js(
             "pageIndex": int(page_index or 1),
             "pageUuid": str(page_uuid or ""),
             "sheetSize": str(bp.get("sheet_size", "A3" if len(targets) >= 10 else "A4")).upper(),
+            "clearWires": bool(clear_wires),
             "targets": targets,
         },
         ensure_ascii=False,
@@ -2119,15 +2200,48 @@ if (targetPageUuid) {{
   await eda.dmt_EditorControl.openDocument(targetPageUuid).catch(() => {{}});
   await new Promise(r => setTimeout(r, 300));
 }}
+// Safely clear stale wires, zone boxes, orphan NetLabels, and NetFlags on THIS sheet before moving components
+// so repositioning an already-wired sheet NEVER leaves detached SHOWDANDLING / FLAGTONET artifacts!
+let clearedWires = 0;
+if (cfg.clearWires) {{
+  for (const api of [eda.sch_PrimitiveWire, eda.sch_PrimitiveRectangle]) {{
+    try {{
+      const items = (await api.getAll().catch(() => [])) || [];
+      if (items.length) {{
+        await api.delete(items.map(i => i.getState_PrimitiveId()));
+        if (api === eda.sch_PrimitiveWire) clearedWires = items.length;
+      }}
+    }} catch (e) {{}}
+  }}
+  const curComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => [])) || [];
+  const compIds = new Set(curComps.filter(Boolean).map(c => String(c.getState_PrimitiveId())));
+  try {{
+    const allAttrs = (await eda.sch_PrimitiveAttribute.getAll().catch(() => [])) || [];
+    const oldNetLabels = allAttrs.filter(a => {{
+      const k = String(a.getState_Key ? a.getState_Key() : '');
+      const p = String(a.getState_ParentPrimitiveId ? a.getState_ParentPrimitiveId() : '');
+      return k === 'Name' && (!p || !compIds.has(p));
+    }});
+    if (oldNetLabels.length) await eda.sch_PrimitiveAttribute.delete(oldNetLabels.map(a => a.getState_PrimitiveId()));
+  }} catch (e) {{}}
+  const oldFlags = curComps.filter(c => {{
+    const ct = String(c && c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+    return ct === 'netflag' || ct === 'netport';
+  }});
+  if (oldFlags.length) await eda.sch_PrimitiveComponent.delete(oldFlags.map(c => c.getState_PrimitiveId())).catch(() => {{}});
+}}
 const byRef = new Map();
 for (const t of cfg.targets) byRef.set(t.ref.toUpperCase(), t);
-const allComps = (await eda.sch_PrimitiveComponent.getAll(undefined, true).catch(() => [])) || [];
+// Scope strictly to CURRENT schematic page (allSchematicPages = false) for multi-sheet safety!
+const allComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => [])) || [];
 let movedCount = 0;
 const missingRefs = [];
 const matchedSet = new Set();
 const errs = [];
 for (const c of allComps) {{
   if (!c) continue;
+  const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+  if (ct === 'sheet' || ct === 'netflag' || ct === 'netport') continue;
   const des = String(c.getState_Designator ? c.getState_Designator() : '').trim();
   const t = byRef.get(des.toUpperCase());
   if (!t) continue;
@@ -2147,11 +2261,14 @@ for (const t of cfg.targets) {{
   if (!matchedSet.has(t.ref.toUpperCase())) missingRefs.push(t.ref);
 }}
 await eda.sch_Document.save().catch(() => {{}});
-// Dump fresh pin coordinates immediately after repositioning
+await new Promise(r => setTimeout(r, 250));
+// Dump fresh pin coordinates immediately after repositioning (current page only)
 const components = [];
-const freshComps = (await eda.sch_PrimitiveComponent.getAll(undefined, true).catch(() => [])) || [];
+const freshComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => [])) || [];
 for (const c of freshComps) {{
   if (!c) continue;
+  const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+  if (ct === 'sheet' || ct === 'netflag' || ct === 'netport') continue;
   const des = String(c.getState_Designator ? c.getState_Designator() : '').trim();
   if (!byRef.has(des.toUpperCase())) continue;
   const cid = c.getState_PrimitiveId ? c.getState_PrimitiveId() : '';
@@ -2176,6 +2293,7 @@ return {{
   ok: errs.length === 0,
   pageUuid: (pi && pi.uuid) || targetPageUuid,
   sheet_size: cfg.sheetSize,
+  cleared_wires: clearedWires,
   moved_count: movedCount,
   missing_refs: missingRefs,
   errors: errs.slice(0, 20),
@@ -2200,6 +2318,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_rp.add_argument("--blueprint", required=True, help="Path to updated sch_blueprint.json")
     p_rp.add_argument("--page-index", type=int, default=1, help="1-based schematic page index (default 1)")
     p_rp.add_argument("--page-uuid", default="", help="Optional explicit schematic page UUID")
+    p_rp.add_argument("--keep-wires", action="store_true", help="Keep existing wires/NetFlags when repositioning (default clears stale wires to prevent SHOWDANDLING)")
     p_rp.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
     p_rp.add_argument("--pins-out", help="Path to save refreshed live pin coordinates JSON")
     p_rp.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
@@ -2404,7 +2523,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     if args.cmd == "reposition":
-        js = build_reposition_js(bp, page_index=args.page_index, page_uuid=args.page_uuid)
+        js = build_reposition_js(
+            bp,
+            page_index=args.page_index,
+            page_uuid=args.page_uuid,
+            clear_wires=not bool(getattr(args, "keep_wires", False)),
+        )
         if args.dry_run:
             Path(args.dry_run).write_text(js + "\n", encoding="utf-8")
             print(json.dumps({"ok": True, "dry_run": args.dry_run, "page_index": args.page_index, "component_count": len(bp.get("components", []))}, ensure_ascii=False, indent=2))
