@@ -309,7 +309,31 @@ def auto_place_schematic(
             c2["x"] = _snap(p1x - off2[0])
             aligned_pairs.append([r1, r2])
 
-    # 3. Deterministic force-free collision & crowding resolution using real symbol bounding boxes
+    # Map each component to its functional zone bounds (if present) so separation keeps parts inside their zone!
+    comp_zone_bounds: Dict[str, Tuple[float, float, float, float]] = {}
+    for z in out.get("zones", []):
+        if not all(k in z for k in ("x", "y", "w", "h")):
+            continue
+        zx0, zy1 = float(z["x"]), float(z["y"])
+        zx1, zy0 = zx0 + float(z["w"]), zy1 - float(z["h"])
+        z_refs = {str(r).upper() for r in (z.get("refs") or [])}
+        for c in comps:
+            r = str(c.get("ref", ""))
+            cx, cy = float(c.get("x", 0.0)), float(c.get("y", 0.0))
+            if (z_refs and r.upper() in z_refs) or (not z_refs and zx0 - 10 <= cx <= zx1 + 10 and zy0 - 10 <= cy <= zy1 + 10):
+                comp_zone_bounds[r] = (zx0 + 25.0, zy0 + 25.0, zx1 - 25.0, zy1 - 55.0)
+
+    def _clamp_comp(c: Dict[str, Any], ext: Tuple[float, float, float, float]) -> None:
+        _clamp_to_sheet(c, ext, sheet_size)
+        zb = comp_zone_bounds.get(str(c.get("ref", "")))
+        if zb:
+            zx0, zy0, zx1, zy1 = zb
+            if zx1 - zx0 > ext[0] + ext[2] + 20.0:
+                c["x"] = _snap(max(zx0 + ext[0], min(zx1 - ext[2], float(c["x"]))))
+            if zy1 - zy0 > ext[1] + ext[3] + 20.0:
+                c["y"] = _snap(max(zy0 + ext[1], min(zy1 - ext[3], float(c["y"]))))
+
+    # 3. Deterministic force-free collision & crowding resolution with adaptive large-symbol corridors
     for _ in range(max_iters):
         any_push = False
         for i in range(len(comps)):
@@ -322,12 +346,15 @@ def auto_place_schematic(
                 r2 = str(c2.get("ref", ""))
                 e2 = extents.get(r2, (35.0, 30.0, 35.0, 30.0))
                 b2 = _comp_bbox(c2, e2)
+                r1_heavy = r1.upper().startswith(("U", "J", "USB")) or (e1[0] + e1[2] > 100.0)
+                r2_heavy = r2.upper().startswith(("U", "J", "USB")) or (e2[0] + e2[2] > 100.0)
+                # Large IC/connector pairs get wider wiring corridors (>= 90x70 mil) automatically!
+                eff_gx = max(min_gap_x, 90.0) if (r1_heavy and r2_heavy) else (max(min_gap_x, 60.0) if (r1_heavy or r2_heavy) else min_gap_x)
+                eff_gy = max(min_gap_y, 70.0) if (r1_heavy and r2_heavy) else min_gap_y
                 gx, gy = _rects_gap(b1, b2)
-                if gx < min_gap_x and gy < min_gap_y:
-                    need_x = min_gap_x - gx
-                    need_y = min_gap_y - gy
-                    r1_heavy = r1.upper().startswith(("U", "J", "USB"))
-                    r2_heavy = r2.upper().startswith(("U", "J", "USB"))
+                if gx < eff_gx and gy < eff_gy:
+                    need_x = eff_gx - gx
+                    need_y = eff_gy - gy
                     w1 = 0.25 if (r1_heavy and not r2_heavy) else (0.75 if (r2_heavy and not r1_heavy) else 0.5)
                     w2 = 1.0 - w1
                     if need_x <= need_y:
@@ -338,8 +365,8 @@ def auto_place_schematic(
                         sgn = -1.0 if float(c1["y"]) <= float(c2["y"]) else 1.0
                         c1["y"] = _snap(float(c1["y"]) + sgn * max(GRID, math.ceil(need_y * w1 / GRID) * GRID))
                         c2["y"] = _snap(float(c2["y"]) - sgn * max(GRID, math.ceil(need_y * w2 / GRID) * GRID))
-                    _clamp_to_sheet(c1, e1, sheet_size)
-                    _clamp_to_sheet(c2, e2, sheet_size)
+                    _clamp_comp(c1, e1)
+                    _clamp_comp(c2, e2)
                     b1 = _comp_bbox(c1, e1)
                     any_push = True
         if not any_push:
@@ -348,7 +375,7 @@ def auto_place_schematic(
     # 4. Final sheet & title-block clamp
     for c in comps:
         r = str(c.get("ref", ""))
-        _clamp_to_sheet(c, extents.get(r, (35.0, 30.0, 35.0, 30.0)), sheet_size)
+        _clamp_comp(c, extents.get(r, (35.0, 30.0, 35.0, 30.0)))
 
     moved_refs = [
         str(c.get("ref", ""))

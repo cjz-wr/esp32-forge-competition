@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.7.0"
+version: "1.7.1"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -121,11 +121,13 @@ python <S>/scripts/subcircuits.py list
 # 2. 编译零坐标 circuit.json（支持 "uses" 积木块）+ 自动多页拆分（>48件）
 python <S>/scripts/netlist_to_board.py compile --circuit hardware/circuit.json --project .
 python <S>/scripts/sch_placer.py split-pages --blueprint hardware/sch_blueprint.json --out-dir hardware/pages --max-per-page 45
-# 3. 原理图先摆件看图 -> 按功能批量移 -> 连线调线长 -> 最后画蓝框
+# 3. 原理图先摆件 -> 3秒原地重排(严禁删件重放!) -> 看图批量移 -> 连线(--auto-nc自动标悬空NC) -> 最后画蓝框
 python <S>/scripts/sch_builder.py place --blueprint hardware/sch_blueprint.json --session <UUID> --page-index 1 --pins-out hardware/pins.json
+python <S>/scripts/sch_placer.py auto --blueprint hardware/sch_blueprint.json --pins hardware/pins.json --out hardware/sch_blueprint.json
+python <S>/scripts/sch_builder.py reposition --blueprint hardware/sch_blueprint.json --session <UUID> --page-index 1 --pins-out hardware/pins.json
 python <S>/scripts/eda_bridge.py audit-live --session <UUID> --kind sch --stage place --out-dir hardware/reports
 python <S>/scripts/sch_builder.py move-group --blueprint hardware/sch_blueprint.json --session <UUID> --group "<功能>" --dx 40 --dy 0 --pins-out hardware/pins.json
-python <S>/scripts/sch_builder.py wire --blueprint hardware/sch_blueprint.json --pins hardware/pins.json --session <UUID> --no-zones
+python <S>/scripts/sch_builder.py wire --blueprint hardware/sch_blueprint.json --pins hardware/pins.json --session <UUID> --no-zones --auto-nc
 python <S>/scripts/sch_builder.py draw-zones --blueprint hardware/sch_blueprint.json --session <UUID>
 # 4. PCB 引脚级自动摆件 + 自动紧缩裁板 -> 3 秒刷新看图 -> 布线 + 位图自动丝印 -> 制造包
 python <S>/scripts/pcb_builder.py layout --blueprint hardware/pcb_blueprint.json --session <UUID> --layers 4 --pads-out hardware/pcb_pads.json

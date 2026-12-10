@@ -298,5 +298,79 @@ class TestV170BitmapSilkscreen(unittest.TestCase):
                 self.assertFalse(overlaps, f"Designator boxes overlapped: {a} vs {b}")
 
 
+class TestV171FieldBugFixes(unittest.TestCase):
+    def test_v171_subcircuit_live_pin_fixes(self) -> None:
+        # 1. typec_5v_cc uses real C165948 shell pins 1..4 (not EH1..EH4)
+        tc = subcircuits.VERIFIED_BLOCKS["typec_5v_cc"]
+        gnd_pins = [p for _, p in tc["nets"]["@GND"]]
+        self.assertIn("1", gnd_pins)
+        self.assertNotIn("EH1", gnd_pins)
+
+        # 2. w5500_magjack connects Pin 20 -> ETH_TOCAP (not GND!), Pin 29 -> GND, PMODE 43/44/45 -> 3V3
+        w = subcircuits.VERIFIED_BLOCKS["w5500_magjack"]
+        w_gnd = [p for r, p in w["nets"]["@GND"] if r == "U_ETH"]
+        w_3v3 = [p for r, p in w["nets"]["@3V3"] if r == "U_ETH"]
+        self.assertNotIn("20", w_gnd)
+        self.assertIn("29", w_gnd)
+        self.assertIn("43", w_3v3)
+        self.assertIn("44", w_3v3)
+        self.assertIn("45", w_3v3)
+        self.assertIn(["U_ETH", "20"], w["nets"]["ETH_TOCAP"])
+
+        # 3. buck_24v_5v uses 13.3k_0603 (5.08V exact) and rs485_iso uses official hdr_1x2 (not missing C118193)
+        self.assertTrue(any(p["part"] == "13.3k_0603" for p in subcircuits.VERIFIED_BLOCKS["buck_24v_5v"]["parts"]))
+        self.assertTrue(any(p["part"] == "hdr_1x2" for p in subcircuits.VERIFIED_BLOCKS["rs485_iso"]["parts"]))
+
+    def test_sch_builder_reposition_and_auto_nc(self) -> None:
+        bp = {
+            "sheet_size": "A3",
+            "components": [
+                {"ref": "U1", "lcsc": "C32843", "x": 300, "y": 800, "rot": 0},
+                {"ref": "R1", "lcsc": "C25804", "x": 500, "y": 800, "rot": 0},
+            ],
+            "zones": [{"title": "ETH", "x": 150, "y": 950, "w": 500, "h": 300}],
+            "wires": [{"net": "SIG1", "pins": [["U1", "1"], ["R1", "1"]]}],
+            "power_rails": [],
+            "gnd_pins": [["U1", "2"], ["R1", "2"]],
+            "cross_labels": [],
+            "nc_pins": {},
+        }
+        js = sch_builder.build_reposition_js(bp, page_index=2)
+        self.assertIn("setState_X", js)
+        self.assertNotIn("batchSearchDevices", js)
+        self.assertNotIn("sch_PrimitiveComponent.delete", js)
+
+        pins_data = {
+            "pageUuid": "pg-1",
+            "components": [
+                {
+                    "ref": "U1",
+                    "x": 300,
+                    "y": 800,
+                    "pins": [
+                        {"num": "1", "name": "TXN", "x": 360, "y": 810, "rot": 0},
+                        {"num": "2", "name": "GND", "x": 360, "y": 790, "rot": 0},
+                        {"num": "12", "name": "NC", "x": 360, "y": 770, "rot": 0},
+                        {"num": "13", "name": "NC", "x": 360, "y": 750, "rot": 0},
+                    ],
+                },
+                {
+                    "ref": "R1",
+                    "x": 500,
+                    "y": 800,
+                    "pins": [
+                        {"num": "1", "name": "1", "x": 480, "y": 810, "rot": 180},
+                        {"num": "2", "name": "2", "x": 520, "y": 810, "rot": 0},
+                    ],
+                },
+            ],
+        }
+        plan = sch_builder.compile_wire_plan(bp, pins_data, auto_nc=True)
+        self.assertIn("12", plan["nc_pins"].get("U1", []))
+        self.assertIn("13", plan["nc_pins"].get("U1", []))
+        self.assertNotIn("1", plan["nc_pins"].get("U1", []))
+        self.assertNotIn("2", plan["nc_pins"].get("U1", []))
+
+
 if __name__ == "__main__":
     unittest.main()

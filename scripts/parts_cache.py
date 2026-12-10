@@ -72,6 +72,7 @@ SEED_PARTS: Dict[str, Dict[str, Any]] = {
     "5.1k_0603": {"lcsc": "C23186", "desc": "5.1k 0603 basic (USB-C CC)", "pkg": "0603", "cat": "res", "basic": True, "fp_mm": [2.4, 1.3]},
     "10k_0603": {"lcsc": "C25804", "desc": "10k 0603 basic", "pkg": "0603", "cat": "res", "basic": True, "fp_mm": [2.4, 1.3]},
     "12.4k_0603": {"lcsc": "C22865", "desc": "12.4k 1% 0603 (W5500 EXRES1)", "pkg": "0603", "cat": "res", "basic": False, "fp_mm": [2.4, 1.3]},
+    "13.3k_0603": {"lcsc": "C25952", "desc": "13.3k 1% 0603 (TPS54302 5V FB divider)", "pkg": "0603", "cat": "res", "basic": False, "fp_mm": [2.4, 1.3]},
     "15k_0603": {"lcsc": "C22809", "desc": "15k 0603 basic", "pkg": "0603", "cat": "res", "basic": True, "fp_mm": [2.4, 1.3]},
     "20k_0603": {"lcsc": "C4184", "desc": "20k 0603 basic", "pkg": "0603", "cat": "res", "basic": True, "fp_mm": [2.4, 1.3]},
     "22k_0603": {"lcsc": "C31850", "desc": "22k 0603 basic", "pkg": "0603", "cat": "res", "basic": True, "fp_mm": [2.4, 1.3]},

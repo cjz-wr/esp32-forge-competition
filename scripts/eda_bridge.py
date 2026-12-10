@@ -549,18 +549,27 @@ const isOnline = await __safeBool(() => eda.sys_Environment.isOnlineMode());
 const isHalfOffline = await __safeBool(() => eda.sys_Environment.isHalfOfflineMode());
 const mode = isHalfOffline ? 'half_offline' : (isOnline ? 'online' : 'offline');
 const friendlyName = {fn_json};
+const cleanBase = friendlyName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5-]+/g, '-').replace(/^-+|-+$/g, '') || 'ESP32-Forge';
 let slug = {slug_json} || undefined;
 const desc = {desc_json};
-let projectUuid = await eda.dmt_Project.createProject(friendlyName, slug, undefined, undefined, desc).catch(() => undefined);
-if (!projectUuid) {{
-  const suffix = String(Date.now()).slice(-6);
-  const uniqueName = friendlyName + '-' + suffix;
-  const uniqueSlug = slug ? (slug + '-' + suffix) : undefined;
-  projectUuid = await eda.dmt_Project.createProject(uniqueName, uniqueSlug, undefined, undefined, desc).catch(() => undefined);
-  slug = uniqueSlug;
+let projectUuid;
+const attempts = [
+  [friendlyName, slug],
+  [cleanBase, slug],
+  [cleanBase + '-' + String(Date.now()).slice(-6), slug ? (slug + '-' + String(Date.now()).slice(-6)) : undefined],
+  [cleanBase + '-' + String(Date.now() + 7).slice(-6), undefined],
+];
+for (let i = 0; i < attempts.length; i++) {{
+  if (i > 0) await new Promise(r => setTimeout(r, 1500));
+  const [tryName, trySlug] = attempts[i];
+  projectUuid = await eda.dmt_Project.createProject(tryName, trySlug, undefined, undefined, desc).catch(() => undefined);
+  if (projectUuid) {{
+    slug = trySlug;
+    break;
+  }}
 }}
 if (!projectUuid) {{
-  throw new Error('createProject returned undefined for: ' + friendlyName);
+  throw new Error('createProject returned undefined after 4 retries for: ' + friendlyName);
 }}
 await new Promise(r => setTimeout(r, 1200));
 return {{ ok: true, mode, projectUuid, friendlyName, slug: slug || null }};
@@ -677,6 +686,8 @@ def create_and_open_project(
             return opened
         session = str(opened["sessionId"])
         opened_new = True
+        # Give freshly spawned headless Electron renderer 2.0s to finish cloud account & team warmup
+        time.sleep(2.0)
 
     r_create = invoke_js_body(session, create_js, timeout_ms=30000)
     cval = (r_create.get("parsed") or {}).get("value") if isinstance(r_create.get("parsed"), dict) else None
