@@ -170,7 +170,7 @@ def _pcb_footprint_box_mil(ref: str, pkg: str, lcsc: str) -> Tuple[float, float]
     if r.startswith("USB") or "USB-C" in p:
         return 460.0, 400.0
     if "PH2" in p or r.startswith("BT"):
-        return 420.0, 380.0
+        return 440.0, 390.0
     if "HDR-1X8" in p:
         return 920.0, 220.0
     if "HDR-1X6" in p:
@@ -180,25 +180,25 @@ def _pcb_footprint_box_mil(ref: str, pkg: str, lcsc: str) -> Tuple[float, float]
     if "HDR-1X" in p or r.startswith("J"):
         return 420.0, 220.0
     if "SOP-16" in p or "SOIC-16" in p:
-        return 480.0, 320.0
+        return 480.0, 340.0
     if "SOIC-8" in p or "ESOP-8" in p or "SOP-8" in p or "TSSOP-8" in p or "SOT-223" in p:
-        return 340.0, 300.0
+        return 420.0, 380.0
     if r.startswith("SW") or "SMD-7P" in p or "SMD-4P" in p:
         return 380.0, 260.0
     if "BUZZER" in p or "SMA" in p or "1206" in p:
-        return 260.0, 220.0
+        return 250.0, 210.0
     if "SOT-23" in p or "0805" in p:
         return 210.0, 180.0
     if r.startswith("U"):
-        return 340.0, 300.0
-    return 180.0, 150.0  # 0603 / SOD-323 passive with comfortable spacing
+        return 420.0, 380.0
+    return 175.0, 145.0  # 0603 / SOD-323 passive: compact yet >=1.2mm routing clearance
 
 
 def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Compile a zero-coordinate `circuit.json` into validated `sch_blueprint.json` + `pcb_blueprint.json`."""
     project_name = str(circuit.get("project_name") or "ESP32-Forge-Board")
-    width_mm = float(circuit.get("width_mm", 65.0))
-    height_mm = float(circuit.get("height_mm", 50.0))
+    explicit_w = circuit.get("width_mm")
+    explicit_h = circuit.get("height_mm")
     assembly_mode = str(circuit.get("assembly_mode") or "discrete_smt")
     raw_parts = list(circuit.get("parts") or [])
     if not raw_parts:
@@ -252,11 +252,11 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
     zone_bounds: Dict[str, Tuple[float, float, float, float]] = {}  # gid -> (x, top_y, w, h)
     corridor = 30.0
 
-    # Allocate Top Row across X = [50 .. 1600]
-    top_w_total = 1550.0 - corridor * max(0, len(top_groups) - 1)
+    # Allocate Top Row across X = [80 .. 1600] (x>=80 ensures left power-flag escapes never trigger OBJECTOUTSIDESHEET!)
+    top_w_total = 1520.0 - corridor * max(0, len(top_groups) - 1)
     top_weights = [max(2, len([p for p in parts if p["group"] == gid])) for gid in top_groups]
     top_sum = sum(top_weights) or 1
-    cur_x = 50.0
+    cur_x = 80.0
     for idx, gid in enumerate(top_groups):
         w = _snap10(top_w_total * (top_weights[idx] / top_sum))
         if idx == len(top_groups) - 1:
@@ -267,12 +267,12 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
         zone_bounds[gid] = (z["x"], z["y"], z["w"], z["h"])
         cur_x = _snap10(cur_x + w + corridor)
 
-    # Allocate Bottom Row across X = [50 .. 1580] when safe above title block (Y in [220..610], h=390 -> bottom Y=220 > title block Y=205!)
+    # Allocate Bottom Row across X = [80 .. 1580] when safe above title block (Y in [220..610], h=390 -> bottom Y=220 > title block Y=205!)
     if bot_groups:
-        bot_w_total = 1530.0 - corridor * max(0, len(bot_groups) - 1)
+        bot_w_total = 1500.0 - corridor * max(0, len(bot_groups) - 1)
         bot_weights = [max(2, len([p for p in parts if p["group"] == gid])) for gid in bot_groups]
         bot_sum = sum(bot_weights) or 1
-        cur_x = 50.0
+        cur_x = 80.0
         for idx, gid in enumerate(bot_groups):
             w = _snap10(bot_w_total * (bot_weights[idx] / bot_sum))
             if idx == len(bot_groups) - 1:
@@ -342,6 +342,7 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
 
     sch_blueprint: Dict[str, Any] = {
         "sheet_size": "A3",
+        "clear_existing_components": bool(circuit.get("clear_existing_components", False)),
         "title_block": {
             "Title": project_name,
             "Version": "V1.0",
@@ -360,9 +361,29 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
     }
 
     # =========================================================================
-    # 2. AUTO-PCB PLACEMENT (Universal 4-edge outward anchoring, netlist-affinity
-    #    auto-binding, area-weighted 2D quadrant balance, collision-free courtyards)
+    # 2. AUTO-PCB PLACEMENT (Auto-compact board sizing, universal 4-edge outward
+    #    anchoring, netlist-affinity auto-binding, 2D quadrant balance)
     # =========================================================================
+    # Auto-compute compact commercial board size when width_mm / height_mm are not explicitly forced
+    if explicit_w is not None and explicit_h is not None:
+        width_mm = float(explicit_w)
+        height_mm = float(explicit_h)
+    else:
+        total_area_mil2 = sum(
+            _pcb_footprint_box_mil(p["ref"], p["pkg"], p["lcsc"])[0]
+            * _pcb_footprint_box_mil(p["ref"], p["pkg"], p["lcsc"])[1]
+            for p in parts
+        )
+        # Add 4x M2.5 mounting holes + comfortable 1.85x routing factor (~55% courtyard occupancy -> snug commercial board!)
+        target_area_mm2 = (total_area_mil2 + 4 * 260.0 * 260.0) * 1.85 / (MM_TO_MIL * MM_TO_MIL)
+        if has_esp32:
+            target_area_mm2 += 350.0  # Reserve 10mm RF antenna keepout strip
+        aspect = 1.28  # Pleasing ~4:3 compact board ratio
+        auto_w = math.ceil(math.sqrt(target_area_mm2 * aspect) / 2.0) * 2.0
+        auto_h = math.ceil((auto_w / aspect) / 2.0) * 2.0
+        width_mm = float(explicit_w) if explicit_w is not None else max(38.0, min(96.0, auto_w))
+        height_mm = float(explicit_h) if explicit_h is not None else max(30.0, min(96.0, auto_h))
+
     w_mil = width_mm * MM_TO_MIL
     h_mil = height_mm * MM_TO_MIL
     has_ant = bool(circuit.get("has_esp32_antenna", has_esp32))
@@ -492,12 +513,13 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             continue
 
         edge = p["edge"]
+        pkg_u = p["pkg"].upper()
         if not edge:
-            if ru.startswith(("USB", "DC")):
+            if ru.startswith(("USB", "DC")) or "USB-C" in pkg_u:
                 edge = "bottom"  # Default bottom-edge rot=0: USB-C mouth faces outward (-Y), pins face inward (+Y)
-            elif ru.startswith(("SW", "KEY", "BTN")):
-                edge = "bottom"
-            elif ru.startswith(("BT", "BAT", "TF", "SD", "RJ", "ETH", "AUDIO", "HDMI")):
+            elif ru.startswith(("SW", "KEY", "BTN")) or "SMD-7P" in pkg_u:
+                edge = "left"
+            elif ru.startswith(("BT", "BAT", "TF", "SD", "RJ", "ETH", "AUDIO", "HDMI")) or "PH2" in pkg_u:
                 edge = "right"
 
         if edge in OUTWARD_ROT_BY_EDGE:

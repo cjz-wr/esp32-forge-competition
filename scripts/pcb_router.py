@@ -398,10 +398,13 @@ def _route_pcb_single_pass(
 
     for p in enriched:
         owner = p["net"] if p["net"] else f"__NC_{p['idx']}__"
-        # Track clearance margin: pad half-extent + 14mil (handles 8-12mil tracks + >=6mil DRC gap)
-        margin_t = 14.0
-        # Via clearance margin: pad half-extent + 22mil (handles 24mil via outer + >=8mil gap)
-        margin_v = 24.0
+        is_tht = (TOP in p["layers"] and BOT in p["layers"])
+        raw_shape = str(pads[p["idx"]].get("size", [""])[0]).upper() if isinstance(pads[p["idx"]].get("size"), list) and pads[p["idx"]].get("size") else ""
+        is_slot_tht = is_tht and raw_shape in {"OVAL", "SLOT", "RECT"}
+        # Track clearance margin: standard 14mil; wider 22mil on THT OVAL/SLOT shell pads (e.g. Type-C slots with thin 7.9mil annular ring!)
+        margin_t = 22.0 if is_slot_tht else 14.0
+        # Via clearance margin: pad half-extent + 24mil (28mil on THT slot pads)
+        margin_v = 28.0 if is_slot_tht else 24.0
         for lay in p["layers"]:
             gx0 = max(0, int(math.floor((p["x"] - p["hw"] - margin_t) / g_mil)))
             gx1 = min(nx - 1, int(math.ceil((p["x"] + p["hw"] + margin_t) / g_mil)))
@@ -415,7 +418,6 @@ def _route_pcb_single_pass(
         vx1 = min(nx - 1, int(math.ceil((p["x"] + p["hw"] + margin_v) / g_mil)))
         vy0 = max(0, int(math.floor((p["y"] - p["hh"] - margin_v) / g_mil)))
         vy1 = min(ny - 1, int(math.ceil((p["y"] + p["hh"] + margin_v) / g_mil)))
-        is_tht = (TOP in p["layers"] and BOT in p["layers"])
         for gx in range(vx0, vx1 + 1):
             for gy in range(vy0, vy1 + 1):
                 pad_via_block[gx][gy].add(owner)

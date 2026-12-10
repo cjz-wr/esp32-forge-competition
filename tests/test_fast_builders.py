@@ -107,6 +107,8 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("devCache", place_js)
         self.assertIn("batchSearchDevices", place_js)
         self.assertIn("withTimeout", place_js)
+        # NEVER accept fuzzy non-exact hits from batchSearchDevices (corrupts 2-pin LEDs into 65-pin ICs!)
+        self.assertIn("const valid = exact || null;", place_js)
 
         plan = compile_wire_plan(bp, _sample_pins())
         self.assertEqual(plan["unresolved"], [])
@@ -355,6 +357,8 @@ class TestFastBuilders(unittest.TestCase):
             self.assertTrue(cp_plan["ok"])
             self.assertEqual([st["stage"] for st in cp_plan["stages"]], ["1_create_project", "2_open_project", "3_init_board_and_open_sch"])
             self.assertIn("createProject", cp_plan["stages"][0]["js_preview"])
+            self.assertIn("__safeBool", cp_plan["stages"][0]["js_preview"])
+            self.assertNotIn("isOnlineMode().catch", cp_plan["stages"][0]["js_preview"])
             self.assertIn("openProject", cp_plan["stages"][1]["js_preview"])
             self.assertIn("waitForReady", cp_plan["stages"][2]["js_preview"])
             self.assertIn("getAllBoardsInfo", cp_plan["stages"][2]["js_preview"])

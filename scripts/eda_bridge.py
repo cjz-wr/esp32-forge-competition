@@ -438,8 +438,9 @@ def build_create_project_js(
     slug_json = json.dumps(raw_slug if raw_slug else None, ensure_ascii=False)
     desc_json = json.dumps(description.strip() or f"Created by ESP32-Forge: {friendly_name.strip()}", ensure_ascii=False)
     return f"""
-const isOnline = await eda.sys_Environment.isOnlineMode().catch(() => false);
-const isHalfOffline = await eda.sys_Environment.isHalfOfflineMode().catch(() => false);
+const __safeBool = async (fn) => {{ try {{ return !!(await fn()); }} catch (e) {{ return false; }} }};
+const isOnline = await __safeBool(() => eda.sys_Environment.isOnlineMode());
+const isHalfOffline = await __safeBool(() => eda.sys_Environment.isHalfOfflineMode());
 const mode = isHalfOffline ? 'half_offline' : (isOnline ? 'online' : 'offline');
 const friendlyName = {fn_json};
 let slug = {slug_json} || undefined;

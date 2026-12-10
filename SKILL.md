@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.5.2"
+version: "1.5.3"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -45,18 +45,19 @@ metadata:
 
 ---
 
-## 2. 开场一次定调：三档交付策略 + 托管 / 执行模式（Step 0 合并为 1 张卡片）
+## 2. ⛔ Step 0 开场必问硬闸门（MUST STOP & WAIT，严禁跳过！）
 
-开场用 **1 张简洁卡片**让用户一次选择（绝不拆成多轮连环盘问）：
+> **强制停顿铁律**：收到用户的绿地新建需求后，**除非用户在首条消息里已经明确写明交付档位（`quality` / `speed` / `turbo`）**，否则 **MUST NOT 创建任何文件、MUST NOT 调用任何 Python/EDA 工具**！必须先在**第一条回复**中输出下方 **1 张简洁开场确认卡片** 并**暂停等待用户回复选择**后再执行：
 
 | 档位 | 目标耗时 | 适用场景与交付物 | 规则加载策略 |
 | :--- | :---: | :--- | :--- |
 | **🏆 `quality`（质量优先 · 默认强烈推荐）** | 12~20 分钟 | 正式打板 / SMT 贴片：45 条全量规则（`R001~R017` + `SCH-L01~L10` + `PCB-Q01~Q13` + `S001~S005`）+ 2~5 轮视觉精修 + 官方 `ESP-IDF` 编译 + `docs/` 5 件套小白文档 | **MUST 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md)** |
 | **⚡ `speed`（均衡提速）** | 8~12 分钟 | 快速出整洁样板：保留 `R001~R017` + `ERC=0 / DRC=0` + 1 轮 2D 视觉复核 + Gerber；跳过 `.workflow/` 15 份文档、固件编译与 5 件套长文 | 仅走 `fast_pipeline.py --mode speed` |
-| **🚀 `turbo`（极速直出 · 超短链路）** | **3~6 分钟** | 秒验创意 / DeepSeek 等慢思考模型快速出 2D 实物板：只守第 1 节 3 条底线，**硬限 ≤ 5 轮工具调用直出 2D PCB** | **严禁读取 `quality-mode-rules.md`**；按第 2.1 节 4 步直出 |
+| **🚀 `turbo`（极速直出 · 超短链路）** | **3~6 分钟** | 秒验创意 / DeepSeek 等模型快速出 2D 实物板：只守第 1 节 3 条底线，**硬限 ≤ 4 轮工具调用直出 2D PCB** | **严禁读取 `quality-mode-rules.md`**；按第 2.1 节 3 步直出 |
 
 - **托管模式**：`gated`（默认，3 个关键闸门确认）/ `auto`（全自动）/ `expert`（全开放）。
 - **执行模式**：`single`（默认，所有模型零风险）/ `multi_agent`（仅复杂板可选：Coordinator 持唯一 EDA 单写锁，SSOT 锁定后可并行派发固件/脚本/审图子智能体；不支持平台自动降级 `single`）。
+- **紧凑板框原则**：用户未指定板子尺寸时，省略 `width_mm` / `height_mm`（让 `netlist_to_board.py` 按器件总面积自动算出紧凑饱满的小板尺寸，避免画成空旷大板）。
 
 ### 2.1 🚀 `turbo`（极速直出模式）硬执行纪律（2~4 分钟零坐标心算出 2D PCB）
 凡用户选 **`🚀 turbo`** 且为 **≤ 50 颗器件的常规 2 层板**（如 ESP32 物联网板、555、充电/驱动/屏幕底板），严格按以下 **3 步（总轮次 ≤ 4 轮）** 一气呵成，**绝不做任何多余查料、坐标心算与文档**：

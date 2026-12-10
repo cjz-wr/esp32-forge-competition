@@ -128,6 +128,38 @@ class TestNetlistToBoard(unittest.TestCase):
         # ESP32 auto-enables 420mil top RF antenna keepout zone!
         self.assertLess(pcb_bp["antenna_keepout_y"], 55 * 39.3701 - 350.0)
 
+    def test_auto_compact_sizing_and_ph2_socket_edge_and_x80_zone(self) -> None:
+        circuit = {
+            "project_name": "Compact-555",
+            "clear_existing_components": True,
+            "groups": [{"id": "pwr", "title": "1. Power"}, {"id": "core", "title": "2. Core"}],
+            "parts": [
+                {"ref": "J1", "part": "type_c_16p", "group": "pwr"},
+                {"ref": "J2", "part": "ph2_2p", "group": "pwr"},
+                {"ref": "SW1", "part": "slide_sw", "group": "pwr"},
+                {"ref": "U1", "part": "tlc555", "group": "core"},
+                {"ref": "R1", "part": "10k_0603", "group": "core"},
+                {"ref": "C1", "part": "100nf_0603", "group": "core"},
+            ],
+            "nets": {
+                "VBUS_5V": [["J1", "A4B9"], ["U1", "8"]],
+                "GND": [["J1", "A1B12"], ["J2", "2"], ["U1", "1"], ["C1", "2"]],
+            },
+        }
+        sch_bp, pcb_bp = compile_circuit_to_blueprints(circuit)
+        self.assertEqual(validate_sch_blueprint(sch_bp), [])
+        self.assertEqual(validate_pcb_blueprint(pcb_bp), [])
+        self.assertTrue(sch_bp["clear_existing_components"])
+        # Zones start at x>=80 so left-side power flags never escape outside A3 sheet
+        self.assertGreaterEqual(min(z["x"] for z in sch_bp["zones"]), 80.0)
+        # Auto-compact board sizing keeps a 6-part SMD board snug (well below bloated 65x50mm!)
+        self.assertLessEqual(pcb_bp["width_mm"], 54.0)
+        self.assertLessEqual(pcb_bp["height_mm"], 44.0)
+        # Even when named J1/J2 (not USB1/BT1), package auto-detects outward edge rotation!
+        self.assertEqual(pcb_bp["components"]["J1"]["rot"], 0)     # USB-C -> bottom edge facing -Y
+        self.assertEqual(pcb_bp["components"]["J2"]["rot"], 90)    # PH2.0 -> right edge facing +X
+        self.assertEqual(pcb_bp["components"]["SW1"]["rot"], 270)  # Slide switch -> left edge facing -X
+
 
 if __name__ == "__main__":
     unittest.main()

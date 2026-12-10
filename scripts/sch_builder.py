@@ -181,7 +181,7 @@ if (uniqueLcscs.length > 0) {{
     const batchGroups = await withTimeout(
       eda.lib_Device.batchSearchDevices({{
         uid: 'lcsc',
-        queries: uniqueLcscs.map(lcsc => ({{ wd: lcsc, limit: 5 }})),
+        queries: uniqueLcscs.map(lcsc => ({{ wd: lcsc, limit: 20 }})),
       }}),
       25000,
       'batchSearchDevices'
@@ -192,7 +192,9 @@ if (uniqueLcscs.length > 0) {{
         const key = String(g.wd || uniqueLcscs[i] || '').trim();
         const devs = Array.isArray(g.devices) ? g.devices : [];
         const exact = devs.find(d => d && d.symbol && d.footprint && String(d.supplierId || '').toUpperCase() === key.toUpperCase());
-        const valid = exact || devs.find(d => d && d.symbol && d.footprint);
+        // NEVER accept a fuzzy non-exact hit: a wrong symbol silently corrupts the entire schematic!
+        // Misses fall back immediately to exact getByLcscIds(lcsc, sysLib) below.
+        const valid = exact || null;
         if (valid && valid.uuid) {{
           devCache[key] = {{ libraryUuid: sysLib, uuid: valid.uuid }};
         }}
