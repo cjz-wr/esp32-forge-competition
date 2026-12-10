@@ -1,0 +1,12 @@
+{
+  "kind": "sch",
+  "ercPassed": true,
+  "ercCount": 0,
+  "ercDetails": [],
+  "overlaps": {
+    "pageUuid": "cf0b9a669de24e8c",
+    "checkedCount": 39,
+    "overlaps": [],
+    "uncheckedComponents": []
+  }
+}

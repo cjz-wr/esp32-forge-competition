@@ -30,6 +30,18 @@
 
 > 完整 4 张 A3 原理图、原生 ERC/DRC 报告、6 层 Gerber/BOM/CPL 制造包与嘉立创盘中孔打板指南见 [`examples/h618_card_computer/`](examples/h618_card_computer/)。
 
+### 跨平台极速直出范例（`🚀 turbo` 零坐标流水线：WorkBuddy `hy4flash` & DeepSeek Harness）
+
+为验证本 Skill 对**轻量快模型与不同 Agent 宿主**的零坐标一键成板能力，我们分别在 **Tencent WorkBuddy（`Hunyuan 4 Flash`）** 与 **DeepSeek Harness（`dsh`）** 上实机跑通同一「Type-C 充电 555 锂电呼吸灯」需求——AI 只需写一份 60 行无坐标 `circuit.json`，即可在 **2 分钟级** 一次性直出原生 **`ERC = 0` + `DRC = 0`** 与 2D 实物渲染图：
+
+| WorkBuddy (`hy4flash`) · **1 分 58 秒极速直出**（`50×40mm` / 24 器件 / `ERC=0, DRC=0`） | DeepSeek Harness (`dsh`) · **双 555 真 PWM + 锂电全保护**（`66×50mm` / 39 器件 / `ERC=0, DRC=0`） |
+| :---: | :---: |
+| ![WorkBuddy 555 2D 渲染](examples/555_breath_workbuddy_hy4flash/hardware/reports/pcb_2d_preview.png) | ![DeepSeek 555 2D 渲染](examples/555_breath_deepseek_dsh/docs/board_2d_top.png) |
+
+> 完整零坐标 `circuit.json`、原理图/PCB 蓝图、原生 ERC/DRC 实测 JSON、BOM 与复现命令见：
+> - 极速紧凑参考板（WorkBuddy `hy4flash`，98 秒出板）：[`examples/555_breath_workbuddy_hy4flash/`](examples/555_breath_workbuddy_hy4flash/)
+> - 完整保护参考板（DeepSeek Harness `dsh`，双 `TLC555` + `DW01A/FS8205A`）：[`examples/555_breath_deepseek_dsh/`](examples/555_breath_deepseek_dsh/)（含 [工程说明与 BOM](examples/555_breath_deepseek_dsh/docs/README.md)）
+
 ---
 
 ## 二、相对官方 `easyeda-cli-skill` 的核心工程升级
@@ -58,7 +70,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（69 项确定性规则、零坐标紧凑板框编译、四边接口与防撞检测、布线、丝印、快速构建器、三档流水线、高速 SI/PI、原理图/PCB/DFM 与基准测试）
+# 1. 运行全量单元测试（70 项确定性规则、零坐标紧凑板框编译、四边接口与防撞/共线定位孔拦截、布线、丝印、快速构建器、三档流水线、高速 SI/PI、原理图/PCB/DFM 与基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）
