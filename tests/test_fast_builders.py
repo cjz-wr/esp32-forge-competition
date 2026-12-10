@@ -242,6 +242,7 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("pad_bbox_mil", lay_js)
         self.assertIn("center_offset_mil", lay_js)
         self.assertIn("board_overflow", lay_js)
+        self.assertIn("body_overlaps", lay_js)
 
         route_plan = {
             "vias": [{"net": "GND", "x": 1000, "y": 1000, "hole": 12, "diameter": 24}],
@@ -253,10 +254,11 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("pcb_PrimitiveLine.create", rt_js)
         self.assertIn("pcb_PrimitivePour.create('GND', 1", rt_js)
         self.assertIn("rebuildAllCopperRegions", rt_js)
-        # Verify automatic pad/via/edge-avoiding silkscreen designator cleanup is included!
+        # Verify automatic pad/via/neighbor-component/edge-avoiding silkscreen designator cleanup is included!
         self.assertIn("auto_silkscreen", rt_js)
         self.assertIn("silkMoved", rt_js)
         self.assertIn("Designator", rt_js)
+        self.assertIn("allCompBoxEntries", rt_js)
 
         with tempfile.TemporaryDirectory() as tmp:
             bp_p = Path(tmp) / "pcb_bp.json"

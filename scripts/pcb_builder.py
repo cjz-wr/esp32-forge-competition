@@ -201,6 +201,22 @@ for (const pc of placed) {{
     pc.board_overflow = (bb[0] < 0 || bb[1] < 0 || bb[2] > {w_mil} || bb[3] > {h_mil});
   }}
 }}
+// Hard physical body-envelope collision check across ALL same-side components (catches R2 inside USB1 shell!)
+const bodyOverlaps = [];
+for (let i = 0; i < placed.length; i++) {{
+  const a = placed[i];
+  if (!a.pad_bbox_mil) continue;
+  const ab = a.pad_bbox_mil;
+  for (let j = i + 1; j < placed.length; j++) {{
+    const b = placed[j];
+    if (!b.pad_bbox_mil) continue;
+    const bb = b.pad_bbox_mil;
+    // Detect AABB overlap (with 4mil minimum manufacturing clearance between component envelopes)
+    if (!(ab[2] + 4 <= bb[0] || bb[2] + 4 <= ab[0] || ab[3] + 4 <= bb[1] || bb[3] + 4 <= ab[1])) {{
+      bodyOverlaps.push({{ a: a.des, b: b.des, a_bbox: ab, b_bbox: bb }});
+    }}
+  }}
+}}
 for (const g of Object.values(padGeo)) {{
   if (!g.used) {{
     padsOut.push({{ des: '', num: g.num, net: g.net, x: g.x, y: g.y, layer: g.layer, size: g.size }});
@@ -215,6 +231,7 @@ return {{
   module_envelopes: {json.dumps(bp.get("module_envelopes", []), ensure_ascii=False)},
   component_count: placed.length,
   pad_count: padsOut.length,
+  body_overlaps: bodyOverlaps,
   components: placed,
   pads: padsOut,
 }};
@@ -309,10 +326,14 @@ if (plan.auto_silkscreen !== false) {{
       if (Number.isFinite(x0)) compBoxById[cid] = [x0, y0, x1, y1];
     }}
     const overlapBox = (a, b) => !(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]);
-    const textClear = (cx, cy, tw, th) => {{
+    const allCompBoxEntries = Object.entries(compBoxById).map(([id, b]) => [id, [b[0] - 6, b[1] - 6, b[2] + 6, b[3] + 6]]);
+    const textClear = (cx, cy, tw, th, selfPid) => {{
       const tb = [cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2];
       if (tb[0] < 24 || tb[1] < 24 || tb[2] > bw - 24 || tb[3] > bh - 24) return false;
       for (const pb of padBoxes) if (overlapBox(tb, pb)) return false;
+      for (const [cid, obox] of allCompBoxEntries) {{
+        if (cid !== selfPid && overlapBox(tb, obox)) return false;
+      }}
       for (const vp of viaPts) {{
         if (cx + tw / 2 > vp[0] - vp[2] && cx - tw / 2 < vp[0] + vp[2] && cy + th / 2 > vp[1] - vp[2] && cy - th / 2 < vp[1] + vp[2]) return false;
       }}
@@ -337,9 +358,11 @@ if (plan.auto_silkscreen !== false) {{
         [cb[2] + tw / 2 + 16, midY, 0],
         [midX, cb[3] + th / 2 + 44, 0],
         [midX, cb[1] - th / 2 - 44, 0],
+        [cb[0] - tw / 2 - 42, midY, 0],
+        [cb[2] + tw / 2 + 42, midY, 0],
       ];
       for (const [tx, ty, rot] of cands) {{
-        if (textClear(tx, ty, tw, th)) {{
+        if (textClear(tx, ty, tw, th, pid)) {{
           if (a.setState_X) a.setState_X(Math.round(tx));
           if (a.setState_Y) a.setState_Y(Math.round(ty));
           if (a.setState_Rotation) a.setState_Rotation(rot);
@@ -369,6 +392,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_lay.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
     p_lay.add_argument("--pads-out", help="Path to save live dumped pads JSON for pcb_router.py")
     p_lay.add_argument("--skip-import", action="store_true", help="Skip importChanges() if already synced")
+    p_lay.add_argument("--allow-overlap", action="store_true", help="Do not fail exit code if body_overlaps are detected")
     p_lay.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
 
     p_rt = sub.add_parser("apply-route", help="Apply route_plan.json (vias + 45-deg tracks + GND pours) & run native DRC")
@@ -399,14 +423,23 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out_p = Path(args.pads_out)
                 out_p.parent.mkdir(parents=True, exist_ok=True)
                 out_p.write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print(json.dumps({
-                "ok": True,
+            overlaps = val.get("body_overlaps") or []
+            ok_layout = (len(overlaps) == 0) or args.allow_overlap
+            out_payload: Dict[str, Any] = {
+                "ok": ok_layout,
                 "component_count": val.get("component_count", 0),
                 "pad_count": val.get("pad_count", 0),
+                "body_overlaps": overlaps,
                 "pads_out": args.pads_out,
                 "next_visual_check": f"python scripts/eda_bridge.py audit-live --session {args.session} --kind pcb --out-dir hardware/reports",
-            }, ensure_ascii=False, indent=2))
-            return 0
+            }
+            if overlaps:
+                out_payload["fix_hint"] = (
+                    "Component body/pad envelopes overlap! Move colliding parts in pcb_blueprint.json "
+                    "outside connector/IC footprints (never place resistors inside USB/BT/SW shells) and re-run layout."
+                )
+            print(json.dumps(out_payload, ensure_ascii=False, indent=2))
+            return 0 if ok_layout else 1
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1
 

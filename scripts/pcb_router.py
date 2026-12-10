@@ -524,44 +524,78 @@ def _route_pcb_single_pass(
                     return False
         return True
 
-    # Precompute monotonic symmetric fanout for fine-pitch USB* signal pins (0.5mm = 19.7mil pitch)
-    # Dynamically detects the fine-pitch SMD row at ANY USB1 Y coordinate (never hardcoded to y > 240!)
+    # Precompute 4-direction monotonic symmetric fanout for fine-pitch USB* signal pins (0.5mm = 19.7mil pitch)
+    # Supports horizontal pin rows (bottom/top edge, rot=0/180) AND vertical pin columns (left/right edge, rot=270/90)!
     usb_smd_cands = [
         p for p in enriched
         if str(p["des"]).upper().startswith("USB")
         and BOT not in p["layers"]
         and p["net"]
         and p["net"] != "GND"
-        and p["hw"] <= 18.0
+        and min(p["hw"], p["hh"]) <= 18.0
     ]
-    usb_top_pads = sorted(usb_smd_cands, key=lambda item: item["x"])
     usb_fanout_map: Dict[int, Tuple[int, int, List[Tuple[float, float, float, float, int, float]]]] = {}
-    if usb_top_pads:
-        row_max_y = max(p["y"] + p["hh"] for p in usb_top_pads)
-        base_ty = math.ceil((row_max_y + 55.0) / g_mil) * g_mil
-        mid_idx = len(usb_top_pads) // 2
-        for rank, up in enumerate(usb_top_pads):
-            # Spread fanout tips >= 60mil apart horizontally & >= 40mil vertically so zero halos ever collide!
-            if rank < mid_idx:
-                depth = rank
-                ty = base_ty + depth * 40.0 + (20.0 if rank == mid_idx - 1 else 0.0)
-                tx = math.floor((up["x"] - (mid_idx - rank) * 58.0) / g_mil) * g_mil
-            else:
-                depth = (len(usb_top_pads) - 1) - rank
-                ty = base_ty + depth * 40.0 + (60.0 if rank == mid_idx else 20.0 if rank == mid_idx + 1 else 0.0)
-                tx = math.ceil((up["x"] + (rank - mid_idx + 1) * 58.0) / g_mil) * g_mil
-            tx = max(40.0, min(board_w - 40.0, tx))
-            ty = max(40.0, min(antenna_keepout_y - 40.0, ty))
-            gx, gy = int(round(tx / g_mil)), int(round(ty / g_mil))
-            is_vbus = _is_power_rail(up["net"])
-            # Use 5.5mil fine-pitch stem width (JLCPCB >=5mil safe) so 19.7mil Type-C pitch keeps >=6mil clearance!
-            stem_w = 8.0 if is_vbus else 5.5
-            arm_w = power_width_mil if is_vbus else 6.0
-            segs = [(up["x"], up["y"], up["x"], ty, TOP, stem_w)]
-            if abs(up["x"] - tx) > 0.1:
-                segs.append((up["x"], ty, tx, ty, TOP, arm_w))
-            usb_fanout_map[up["idx"]] = (gx, gy, segs)
-            # Mark exact stem cells (radius 0 on dense fine-pitch stems) and full halo at fanout tip (gx, gy)
+    if usb_smd_cands:
+        span_x = max(p["x"] for p in usb_smd_cands) - min(p["x"] for p in usb_smd_cands)
+        span_y = max(p["y"] for p in usb_smd_cands) - min(p["y"] for p in usb_smd_cands)
+        if span_x >= span_y:
+            # Horizontal pin row (bottom or top edge)
+            usb_top_pads = sorted(usb_smd_cands, key=lambda item: item["x"])
+            avg_y = sum(p["y"] for p in usb_top_pads) / len(usb_top_pads)
+            y_dir = 1.0 if avg_y <= board_h * 0.55 else -1.0
+            edge_y = max(p["y"] + p["hh"] for p in usb_top_pads) if y_dir > 0 else min(p["y"] - p["hh"] for p in usb_top_pads)
+            base_ty = (math.ceil((edge_y + 55.0) / g_mil) if y_dir > 0 else math.floor((edge_y - 55.0) / g_mil)) * g_mil
+            mid_idx = len(usb_top_pads) // 2
+            for rank, up in enumerate(usb_top_pads):
+                if rank < mid_idx:
+                    depth = rank
+                    ty = base_ty + y_dir * (depth * 40.0 + (20.0 if rank == mid_idx - 1 else 0.0))
+                    tx = math.floor((up["x"] - (mid_idx - rank) * 58.0) / g_mil) * g_mil
+                else:
+                    depth = (len(usb_top_pads) - 1) - rank
+                    ty = base_ty + y_dir * (depth * 40.0 + (60.0 if rank == mid_idx else 20.0 if rank == mid_idx + 1 else 0.0))
+                    tx = math.ceil((up["x"] + (rank - mid_idx + 1) * 58.0) / g_mil) * g_mil
+                tx = max(40.0, min(board_w - 40.0, tx))
+                ty = max(40.0, min(antenna_keepout_y - 40.0, ty))
+                gx, gy = int(round(tx / g_mil)), int(round(ty / g_mil))
+                is_vbus = _is_power_rail(up["net"])
+                stem_w = 8.0 if is_vbus else 5.5
+                arm_w = power_width_mil if is_vbus else 6.0
+                segs = [(up["x"], up["y"], up["x"], ty, TOP, stem_w)]
+                if abs(up["x"] - tx) > 0.1:
+                    segs.append((up["x"], ty, tx, ty, TOP, arm_w))
+                usb_fanout_map[up["idx"]] = (gx, gy, segs)
+        else:
+            # Vertical pin column (left or right edge, e.g. rot=270 or rot=90)
+            usb_col_pads = sorted(usb_smd_cands, key=lambda item: item["y"])
+            avg_x = sum(p["x"] for p in usb_col_pads) / len(usb_col_pads)
+            x_dir = 1.0 if avg_x <= board_w * 0.5 else -1.0
+            edge_x = max(p["x"] + p["hw"] for p in usb_col_pads) if x_dir > 0 else min(p["x"] - p["hw"] for p in usb_col_pads)
+            base_tx = (math.ceil((edge_x + 55.0) / g_mil) if x_dir > 0 else math.floor((edge_x - 55.0) / g_mil)) * g_mil
+            mid_idx = len(usb_col_pads) // 2
+            for rank, up in enumerate(usb_col_pads):
+                if rank < mid_idx:
+                    depth = rank
+                    tx = base_tx + x_dir * (depth * 40.0 + (20.0 if rank == mid_idx - 1 else 0.0))
+                    ty = math.floor((up["y"] - (mid_idx - rank) * 58.0) / g_mil) * g_mil
+                else:
+                    depth = (len(usb_col_pads) - 1) - rank
+                    tx = base_tx + x_dir * (depth * 40.0 + (60.0 if rank == mid_idx else 20.0 if rank == mid_idx + 1 else 0.0))
+                    ty = math.ceil((up["y"] + (rank - mid_idx + 1) * 58.0) / g_mil) * g_mil
+                tx = max(40.0, min(board_w - 40.0, tx))
+                ty = max(40.0, min(antenna_keepout_y - 40.0, ty))
+                gx, gy = int(round(tx / g_mil)), int(round(ty / g_mil))
+                is_vbus = _is_power_rail(up["net"])
+                stem_w = 8.0 if is_vbus else 5.5
+                arm_w = power_width_mil if is_vbus else 6.0
+                segs = [(up["x"], up["y"], tx, up["y"], TOP, stem_w)]
+                if abs(up["y"] - ty) > 0.1:
+                    segs.append((tx, up["y"], tx, ty, TOP, arm_w))
+                usb_fanout_map[up["idx"]] = (gx, gy, segs)
+
+        # Mark exact stem cells (radius 0 on dense fine-pitch stems) and full halo at fanout tip (gx, gy)
+        for uidx, (gx, gy, segs) in usb_fanout_map.items():
+            unet = enriched[uidx]["net"]
             for s in segs:
                 steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
                 for k in range(steps_s + 1):
@@ -569,9 +603,9 @@ def _route_pcb_single_pass(
                     sx = int(round((s[0] + (s[2] - s[0]) * tt) / g_mil))
                     sy = int(round((s[1] + (s[3] - s[1]) * tt) / g_mil))
                     if 0 <= sx < nx and 0 <= sy < ny:
-                        track_owner[TOP][sx][sy] = up["net"]
-                        halo_owners[TOP][sx][sy].add(up["net"])
-            mark_track_cell(TOP, gx, gy, up["net"], wide=False)
+                        track_owner[TOP][sx][sy] = unet
+                        halo_owners[TOP][sx][sy].add(unet)
+            mark_track_cell(TOP, gx, gy, unet, wide=False)
 
     def find_escape_node(p: Dict[str, Any], net: str, trace_w: float) -> Tuple[int, int, int, List[Tuple[float, float, float, float, int, float]]]:
         """Find a clean grid entry node (lay, gx, gy) and escape segment(s) from exact pad center."""

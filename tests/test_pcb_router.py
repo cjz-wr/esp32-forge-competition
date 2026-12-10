@@ -121,6 +121,23 @@ class TestPcbRouter(unittest.TestCase):
         plan = route_pcb_from_pads(pads, board_w=1400, board_h=1400, antenna_keepout_y=1350)
         self.assertTrue(plan["passed"], plan["failed_connections"])
 
+    def test_vertical_left_edge_usb_typec_column_fanout(self):
+        # USB1 rotated 270 deg on left edge: vertical column of fine-pitch pins at x=220, escaping +X inward
+        pads = [
+            {"des": "USB1", "num": "A4B9", "net": "VBUS_5V", "x": 220.0, "y": 500.0, "layer": 1, "size": ["RECT", 48, 12, 0]},
+            {"des": "USB1", "num": "A5", "net": "USB_CC1", "x": 220.0, "y": 540.0, "layer": 1, "size": ["RECT", 48, 12, 0]},
+            {"des": "USB1", "num": "B5", "net": "USB_CC2", "x": 220.0, "y": 600.0, "layer": 1, "size": ["RECT", 48, 12, 0]},
+            {"des": "USB1", "num": "B4A9", "net": "VBUS_5V", "x": 220.0, "y": 640.0, "layer": 1, "size": ["RECT", 48, 12, 0]},
+            {"des": "U2", "num": "4", "net": "VBUS_5V", "x": 760.0, "y": 580.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+            {"des": "R1", "num": "1", "net": "USB_CC1", "x": 520.0, "y": 460.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+            {"des": "R2", "num": "1", "net": "USB_CC2", "x": 520.0, "y": 700.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+        ]
+        plan = route_pcb_from_pads(pads, board_w=1200, board_h=1200, antenna_keepout_y=1150)
+        self.assertTrue(plan["passed"], plan["failed_connections"])
+        # Confirm horizontal inward (+X) fine-pitch escape stems were emitted from x=220
+        inward_stems = [t for t in plan["tracks"] if abs(t["x1"] - 220.0) < 0.5 and t["x2"] > 260.0]
+        self.assertGreaterEqual(len(inward_stems), 2, plan["tracks"])
+
 
 if __name__ == "__main__":
     unittest.main()

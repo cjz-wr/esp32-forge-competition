@@ -80,6 +80,16 @@ class TestNetlistToBoard(unittest.TestCase):
             self.assertEqual(c["y"] % 10, 0, c)
         # Non-ESP32 board uses full-board GND pour (no large 420mil RF keepout cutout)
         self.assertGreater(pcb_bp["antenna_keepout_y"], 45 * 39.3701 - 60.0)
+        # Verify universal 4-edge outward-facing rotation & flush edge coordinates!
+        self.assertEqual(pcb_bp["components"]["USB1"]["rot"], 270)  # left edge -> mouth facing -X
+        self.assertLessEqual(pcb_bp["components"]["USB1"]["x"], 210.0)  # truly flush with left edge
+        self.assertEqual(pcb_bp["components"]["BT1"]["rot"], 90)  # right edge -> mouth facing +X
+        self.assertGreaterEqual(pcb_bp["components"]["BT1"]["x"], 60 * 39.3701 - 210.0)
+        self.assertEqual(pcb_bp["components"]["SW1"]["rot"], 0)  # bottom edge -> actuator facing -Y
+        self.assertLessEqual(pcb_bp["components"]["SW1"]["y"], 200.0)
+        # Verify CC resistors biased INWARD (+X from left-edge USB1), never trapped inside USB1 shell!
+        self.assertGreater(pcb_bp["components"]["R1"]["x"], pcb_bp["components"]["USB1"]["x"] + 150.0)
+        self.assertGreater(pcb_bp["components"]["R2"]["x"], pcb_bp["components"]["USB1"]["x"] + 150.0)
 
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "demo_555"

@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.5.1"
+version: "1.5.2"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -38,8 +38,9 @@ metadata:
    - **MUST NOT** 使用 `computer-use` / 模拟键鼠点击操作 EDA（沙箱阻断时申请 unsandboxed 重跑 CLI）；
    - **MUST NOT** 调用嘉立创黑盒原生自动布线（`startAutoRouting`）——全程统一用自研确定性 **`scripts/pcb_router.py`**（45° 倒角 + 去耦短回路优先 + `20mil` 主电源 + 晶振 0 过孔 + `12mil` 自动降级）+ **`scripts/pcb_builder.py apply-route`**（含 `auto_silkscreen` 自动避焊盘位号）；
    - **MUST NOT** 编写 `tmp_*.js` / `probe_*` / `calibrate_*` 试探脚本反复探测 API 或坐标！
-3. **原生双零底线 & 标注跟随语言**：
+3. **原生双零底线、通用 PCB 摆放常识 & 标注跟随语言**：
    - 任何档位交付前 MUST 实机验证嘉立创原生 **`ERC = 0`** 与 **`DRC = 0`（飞线 = 0）**，严禁伪造日志；
+   - **6 条通用 PCB 摆放常识（所有板子通用）**：① 所有对外物理接口（`USB / DC / TF / 网口 / 音频 / 电池座 / 按键 / 拨动开关 / 排母`）**MUST 贴齐板边且插口/拨柄朝向板外**，严禁开口对着板内芯片；② 按「供电输入 → 稳压/充电 → 主控 → 负载/显示」单向能量与信号流分区铺开；③ 去耦电容贴 IC 电源脚、晶振贴 MCU、CC/ESD 贴接口引脚侧外面（**绝不塞进金属壳体内**）、限流电阻贴 LED；④ 按键/开关靠板边易操作区、指示灯成排对齐、大电流发热件远离热敏传感器；⑤ `discrete_smt` 贴片板 IC 优先贴片封装（SOIC/QFN/SOT-23），避免混入大体积直插 DIP；⑥ 调整坐标后 MUST 确认 `pcb_builder.py layout` 返回 `body_overlaps == []`（零器件外框撞件）再布线；
    - 面向人类阅读的分区标题、说明与功能丝印跟随用户对话语言（中文对话用中文，电气网名保持 ASCII）。
 
 ---
