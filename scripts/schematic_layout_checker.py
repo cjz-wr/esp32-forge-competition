@@ -356,13 +356,14 @@ def check_schematic_layout(
                 }
             )
 
-        # Check every component resides inside at least one zone box
+        # Check every component resides inside at least one zone box AND clears the top zone title strip
         if zone_rects:
             for c, body in comp_bboxes:
                 des = str(c.get("designator", c.get("id", "")))
                 cx = (body[0] + body[2]) / 2.0
                 cy = (body[1] + body[3]) / 2.0
-                if not any(point_in_rect(cx, cy, zr, tol=5.0) for zr in zone_rects):
+                enclosing = [zr for zr in zone_rects if point_in_rect(cx, cy, zr, tol=5.0)]
+                if not enclosing:
                     item = {
                         "code": "SCH-L03",
                         "target": des,
@@ -372,6 +373,23 @@ def check_schematic_layout(
                         errors.append(item)
                     else:
                         warnings.append(item)
+                else:
+                    # Top 26 units inside a zone box hold the blue section title text (ty = y_top - 22);
+                    # flag components whose top edge intrudes into the title banner (e.g. LED3 hitting Zone D title!)
+                    zr = enclosing[0]
+                    if body[3] > zr[3] - 26.0:
+                        warnings.append(
+                            {
+                                "code": "SCH-L03",
+                                "target": des,
+                                "top_gap_units": round(zr[3] - body[3], 1),
+                                "message": (
+                                    f"Component {des} top edge (y={round(body[3], 1)}) crowds the zone title strip "
+                                    f"(zone top y={round(zr[3], 1)}, gap={round(zr[3] - body[3], 1)} < 26 units); "
+                                    "move down >= 30 units (or expand zone top) so designator never collides with section title."
+                                ),
+                            }
+                        )
 
         # Check zone boxes don't overlap each other (HARD ERROR — never let zone/notes boxes slice through each other!)
         for i in range(len(zone_rects)):
@@ -535,6 +553,24 @@ def check_schematic_layout(
                         "message": f"Net labels '{n1}' and '{n2}' overlap (distance {round(dist, 1)} < {min_label_gap}).",
                     }
                 )
+
+    # Visual-quality extension to SCH-L06: detect overlong component display names (>14 chars)
+    # that bleed across neighboring parts/wires (e.g. 'S2B-PH-SM4-TB(LF)(SN)', 'S9015(RANGE:300-450)')
+    for c in comps:
+        des = str(c.get("designator", c.get("id", "")))
+        disp = str(c.get("display_name") or "").strip()
+        if len(disp) > 14:
+            warnings.append(
+                {
+                    "code": "SCH-L06",
+                    "target": des,
+                    "display_name": disp,
+                    "message": (
+                        f"Component {des} has an overlong display name '{disp}' ({len(disp)} chars > 14); "
+                        "shorten the schematic display Name (keep BOM Manufacturer Part intact) so blue text does not bleed over adjacent wires/parts."
+                    ),
+                }
+            )
 
     # ------------------------------------------------------------------
     # SCH-L07: Zero 4-way '+' wire junctions (must use staggered T-junctions)

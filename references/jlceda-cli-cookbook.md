@@ -25,23 +25,26 @@ python <skill_dir>/scripts/eda_bridge.py env-info --session <SESSION_UUID>
 # 0.5 查嘉立创官方系统库（uid='lcsc' ONLY，自带 SMT basic 过滤与符号/封装完整性校验，严禁手猜 C 编号！）
 python <skill_dir>/scripts/eda_bridge.py search-parts --session <SESSION_UUID> --queries "10k 0603 basic" "1x3P 2.54mm 排母" "CH340C"
 
-# 1. 原理图极速成图 + 视觉多轮验收（放件+A3红框 -> 0.2s自动撑蓝框 -> 正交实线/电源地/NC+原生ERC -> 导出PNG看图修2~5轮）
+# 1. 原理图极速成图 + 👁️ 视觉优先分区放大图签字（切 PCB 前必过！）
 python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json --session <SESSION_UUID> --pins-out pins.json
 python <skill_dir>/scripts/sch_autofix.py --blueprint sch_blueprint.json --pins pins.json --auto-fit
 python <skill_dir>/scripts/sch_builder.py wire  --blueprint sch_blueprint.json --pins pins.json --session <SESSION_UUID>
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
-# 👁️ 必须用视觉工具查看 hardware/reports/schematic_preview.png；
-#    - 若某个功能分区/局部子电路拥挤或需给新增电路腾空间，无需推倒重画全页，直接整块平移（自动 10-mil 对齐、联动走线/电源旗/网络标/分区框并正交保连跨区导线、复查 ERC）：
+# 👁️ 必须用视觉工具逐张查看 schematic_preview.png 及自动裁切出的 sch_zone_1.png, sch_zone_2.png... 高清放大图！
+#    - 仅 ERC=0 不算完成：确认无超长型号压字（place 已自动精简）、无压蓝框标题、无行距过密、分区疏密均衡；
+#    - 若某个功能分区/局部子电路拥挤，无需推倒重画全页，直接整块平移（自动 10-mil 对齐、联动走线/电源旗/网络标/分区框并正交保连跨区导线、复查 ERC）：
 python <skill_dir>/scripts/sch_builder.py move-group --session <SESSION_UUID> --zone "<区名>" --dx 120 --dy 0 --blueprint sch_blueprint.json
 #    - 同样支持按坐标框选（--box x0,y0,x1,y1）或按位号多选（--refs U3,Q2,Q3,R8,C4），多页原理图可加 --page-uuid <UUID>！
 
-# 2. PCB 极速成板 + 布线前后视觉多轮验收（同步网表+板框+定位孔+摆件 -> 可选先看布局图 -> A* 45°布线 -> 写过孔/走线/铺铜+原生DRC -> 导出PNG看图修2~5轮）
+# 2. PCB 👁️ 先用视觉把器件摆好，再连线！（布线前摆件视觉闸门 -> 确定性 A* 布线 -> 布线后双图+4象限视觉验收）
 python <skill_dir>/scripts/pcb_builder.py layout --blueprint pcb_blueprint.json --session <SESSION_UUID> --pads-out pcb_pads.json
-python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --out-dir hardware/reports
+python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --stage layout --out-dir hardware/reports
+# 👁️ 【布线前摆件视觉闸门】：先查看 pcb_layout_preview.png + pcb_layout_2d.png + 4 张 pcb_layout_zoom_tl/tr/bl/br.png！
+#    确认接口/开关贴板边朝外、无电阻压进金属壳、去耦电容紧贴 IC 电源脚、飞线顺直、板框紧凑无死空白后，才允许进入布线！
 python <skill_dir>/scripts/pcb_router.py --input pcb_pads.json --output route_plan.json
 python <skill_dir>/scripts/pcb_builder.py apply-route --plan route_plan.json --session <SESSION_UUID>
-python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --out-dir hardware/reports
-# 👁️ 必须用视觉工具同时查看 hardware/reports/pcb_preview.png（全板走线/铺铜）与 pcb_2d_preview.png（真实阻焊/丝印/器件朝向）；有瑕疵调蓝图重跑（2~5 轮直至整洁）！
+python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --stage routed --out-dir hardware/reports
+# 👁️ 【布线后视觉闸门】：查看 pcb_preview.png + pcb_2d_preview.png + 4 张 pcb_2d_zoom_tl/tr/bl/br.png（确认丝印零压焊盘、45° 走线整洁、极性/铺铜无误）！
 
 # 3. 1 秒全项目体检与进度导航
 python <skill_dir>/scripts/quick_inspect.py --project <project_dir>

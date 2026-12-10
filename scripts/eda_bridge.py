@@ -18,12 +18,14 @@ import platform
 import re
 import shutil
 import string
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 _CACHED_CLI_EXE: Optional[str] = None
 
@@ -97,8 +99,16 @@ for (const c of rawComps) {
   const cy = c.getState_Y ? c.getState_Y() : 0;
   const xs = pins.length ? pins.map(p => p.x) : [cx];
   const ys = pins.length ? pins.map(p => p.y) : [cy];
+  const op = c.getState_OtherProperty ? (c.getState_OtherProperty() || {}) : {};
+  let dispName = cname;
+  if (dispName === '={Manufacturer Part}') {
+    dispName = String((c.getState_ManufacturerId ? c.getState_ManufacturerId() : '') || op['Manufacturer Part'] || '');
+  } else if (dispName === '={Value}') {
+    dispName = String(op['Value'] || op['Resistance'] || op['Capacitance'] || '');
+  }
   components.push({
     designator: des,
+    display_name: dispName.trim(),
     x: cx,
     y: cy,
     bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
@@ -248,19 +258,82 @@ await eda.sch_Netlist.getNetlist().catch(() => {});
 const ercPassed = await eda.sch_Drc.check(true, false, false);
 const ercDetails = await eda.sch_Drc.check(true, false, true);
 const overlaps = await eda.sch_Document.checkComponentOverlaps();
+let sheetSize = 'A4';
+const longNames = [];
+const allComps = await eda.sch_PrimitiveComponent.getAll(undefined, true).catch(() => []);
+for (const c of (allComps || [])) {
+  if (!c) continue;
+  const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+  const des = String(c.getState_Designator ? c.getState_Designator() : '');
+  const cname = String(c.getState_Name ? c.getState_Name() : '');
+  if (ct.includes('sheet') || des.startsWith('Drawing-')) {
+    if ((des + ' ' + cname).toUpperCase().includes('A3')) sheetSize = 'A3';
+    continue;
+  }
+  if (ct === 'netflag' || ct === 'netport') continue;
+  const op = c.getState_OtherProperty ? (c.getState_OtherProperty() || {}) : {};
+  let disp = cname;
+  if (disp === '={Manufacturer Part}') disp = String((c.getState_ManufacturerId ? c.getState_ManufacturerId() : '') || op['Manufacturer Part'] || '');
+  else if (disp === '={Value}') disp = String(op['Value'] || op['Resistance'] || op['Capacitance'] || '');
+  disp = disp.trim();
+  if (disp.length > 14) longNames.push({ ref: des, display_name: disp, len: disp.length });
+}
+try {
+  const pi = await eda.dmt_Schematic.getCurrentSchematicPageInfo();
+  const sz = pi && pi.titleBlock && pi.titleBlock.Size;
+  const szTxt = typeof sz === 'object' ? String((sz && sz.value) || '') : String(sz || '');
+  if (szTxt.toUpperCase().includes('A3')) sheetSize = 'A3';
+} catch (e) {}
+const rawRects = await eda.sch_PrimitiveRectangle.getAll().catch(() => []);
+const rawTexts = await eda.sch_PrimitiveText.getAll().catch(() => []);
+const zones = [];
+for (const r of (rawRects || [])) {
+  if (!r) continue;
+  const x0 = Number(r.getState_TopLeftX ? r.getState_TopLeftX() : 0);
+  const yTop = Number(r.getState_TopLeftY ? r.getState_TopLeftY() : 0);
+  const w = Number(r.getState_Width ? r.getState_Width() : 0);
+  const h = Number(r.getState_Height ? r.getState_Height() : 0);
+  if (w < 80 || h < 80) continue;
+  const zb = [Math.min(x0, x0 + w), Math.min(yTop, yTop - h), Math.max(x0, x0 + w), Math.max(yTop, yTop - h)];
+  let title = '';
+  for (const t of (rawTexts || [])) {
+    if (!t) continue;
+    const tx = Number(t.getState_X ? t.getState_X() : 0);
+    const ty = Number(t.getState_Y ? t.getState_Y() : 0);
+    if (tx >= zb[0] - 10 && tx <= zb[2] + 10 && ty >= zb[3] - 45 && ty <= zb[3] + 25) {
+      title = String(t.getState_Content ? t.getState_Content() : '').trim();
+      break;
+    }
+  }
+  zones.push({ title, x0: zb[0], y0: zb[1], x1: zb[2], y1: zb[3] });
+}
 const img = await eda.sch_ManufactureData.getPngFile('schematic_preview.png');
 const buf = new Uint8Array(await img.arrayBuffer());
 let bin = '';
 for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-return { kind: 'sch', ercPassed, ercCount: (ercDetails || []).length, ercDetails: (ercDetails || []).slice(0, 20), overlaps: overlaps || [], pngBase64: btoa(bin) };
+return {
+  kind: 'sch',
+  sheetSize,
+  zones,
+  longNames: longNames.slice(0, 30),
+  ercPassed,
+  ercCount: (ercDetails || []).length,
+  ercDetails: (ercDetails || []).slice(0, 20),
+  overlaps: overlaps || [],
+  pngBase64: btoa(bin),
+};
 """.strip()
 
 BUILTIN_AUDIT_PCB_JS = """
+const waitReadyBounded = (tid, ms = 3500) => Promise.race([
+  eda.dmt_EditorControl.waitForDocumentReady(tid).catch(() => {}),
+  new Promise(r => setTimeout(r, ms)),
+]);
 const pcbs = await eda.dmt_Pcb.getAllPcbsInfo().catch(() => []);
 let tabId;
 if (pcbs && pcbs.length) {
   tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid).catch(() => undefined);
-  if (tabId) await eda.dmt_EditorControl.waitForDocumentReady(tabId).catch(() => {});
+  if (tabId) await waitReadyBounded(tabId, 3500);
 }
 const drcPassed = await eda.pcb_Drc.check(true, false, false);
 const drcDetails = await eda.pcb_Drc.check(true, false, true);
@@ -278,7 +351,7 @@ let png2dBase64 = '';
 try {
   const tab2d = await eda.dmt_EditorControl.openPcb2DPreview(tabId);
   if (tab2d) {
-    await eda.dmt_EditorControl.waitForDocumentReady(tab2d).catch(() => {});
+    await waitReadyBounded(tab2d, 4000);
     await eda.dmt_EditorControl.zoomToAllPrimitives(tab2d).catch(() => {});
     await new Promise(r => setTimeout(r, 500));
     png2dBase64 = await toB64(await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tab2d).catch(() => null));
@@ -817,6 +890,218 @@ def run_cli_command(args: List[str], timeout: int = 45) -> Dict[str, Any]:
         return {"ok": False, "error": "CLI_EXEC_FAILED", "detail": str(exc), "command": cmd}
 
 
+def _paeth(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    return b if pb <= pc else c
+
+
+def _decode_png_rgba(png_bytes: bytes) -> Optional[Tuple[int, int, int, List[bytearray]]]:
+    """Zero-dependency pure-stdlib 8-bit RGB/RGBA PNG decoder (returns (w, h, bpp, rows))."""
+    if len(png_bytes) < 24 or png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    w = h = color_type = bit_depth = interlace = 0
+    idat_parts: List[bytes] = []
+    while pos + 8 <= len(png_bytes):
+        ln, ctype = struct.unpack(">I4s", png_bytes[pos : pos + 8])
+        pos += 8
+        chunk = png_bytes[pos : pos + ln]
+        pos += ln + 4
+        if ctype == b"IHDR" and len(chunk) >= 13:
+            w, h, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", chunk[:13])
+        elif ctype == b"IDAT":
+            idat_parts.append(chunk)
+        elif ctype == b"IEND":
+            break
+    if bit_depth != 8 or interlace != 0 or color_type not in (2, 6) or w <= 0 or h <= 0:
+        return None
+    bpp = 3 if color_type == 2 else 4
+    raw = zlib.decompress(b"".join(idat_parts))
+    stride = w * bpp
+    if len(raw) < h * (stride + 1):
+        return None
+    rows: List[bytearray] = []
+    prev = bytearray(stride)
+    idx = 0
+    for _ in range(h):
+        ftype = raw[idx]
+        idx += 1
+        cur = bytearray(raw[idx : idx + stride])
+        idx += stride
+        if ftype == 1:  # Sub
+            for i in range(bpp, stride):
+                cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
+        elif ftype == 2:  # Up
+            for i in range(stride):
+                cur[i] = (cur[i] + prev[i]) & 0xFF
+        elif ftype == 3:  # Average
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (cur[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:  # Paeth
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                cur[i] = (cur[i] + _paeth(a, b, c)) & 0xFF
+        rows.append(cur)
+        prev = cur
+    return w, h, bpp, rows
+
+
+def _encode_png_rows(w: int, h: int, bpp: int, rows: List[bytes]) -> bytes:
+    """Zero-dependency pure-stdlib 8-bit RGB/RGBA PNG encoder."""
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    color_type = 2 if bpp == 3 else 6
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, color_type, 0, 0, 0)
+    raw = b"".join(b"\x00" + r for r in rows)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(raw, level=6))
+        + _chunk(b"IEND", b"")
+    )
+
+
+def _crop_decoded_png(
+    decoded: Tuple[int, int, int, List[bytearray]],
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    out_path: Path,
+) -> Optional[Dict[str, Any]]:
+    w, h, bpp, rows = decoded
+    cx0 = max(0, min(w - 1, int(x0)))
+    cy0 = max(0, min(h - 1, int(y0)))
+    cx1 = max(cx0 + 1, min(w, int(x1)))
+    cy1 = max(cy0 + 1, min(h, int(y1)))
+    cw, ch = cx1 - cx0, cy1 - cy0
+    if cw < 16 or ch < 16:
+        return None
+    sub_rows = [bytes(rows[y][cx0 * bpp : cx1 * bpp]) for y in range(cy0, cy1)]
+    out_path.write_bytes(_encode_png_rows(cw, ch, bpp, sub_rows))
+    return {"path": str(out_path), "width": cw, "height": ch, "px_box": [cx0, cy0, cx1, cy1]}
+
+
+def crop_schematic_zones(
+    png_path: Path,
+    zones: List[Dict[str, Any]],
+    sheet_size: str,
+    out_dir: Path,
+    pad_units: float = 28.0,
+) -> List[Dict[str, Any]]:
+    """Auto-crop high-resolution per-zone PNG close-ups from schematic_preview.png (zero-dependency)."""
+    if not png_path.exists() or not zones:
+        return []
+    decoded = _decode_png_rgba(png_path.read_bytes())
+    if not decoded:
+        return []
+    w, h, bpp, rows = decoded
+    sw, sh = (1655.0, 1170.0) if str(sheet_size).upper() == "A3" else (1170.0, 827.0)
+    # Detect outermost maroon/red sheet border pixels (JLCEDA Pro uses #A00000 = RGB(160,0,0))
+    rx0, ry0, rx1, ry1 = w, h, 0, 0
+    for y in range(0, h, 2):
+        row = rows[y]
+        for x in range(0, w, 2):
+            off = x * bpp
+            r, g, b = row[off], row[off + 1], row[off + 2]
+            if r > 120 and (r - max(g, b)) > 80:
+                if x < rx0:
+                    rx0 = x
+                if x > rx1:
+                    rx1 = x
+                if y < ry0:
+                    ry0 = y
+                if y > ry1:
+                    ry1 = y
+    if rx1 - rx0 < w * 0.5 or ry1 - ry0 < h * 0.5:
+        rx0, ry0, rx1, ry1 = 10, 10, w - 10, h - 10
+    sx = (rx1 - rx0) / sw
+    sy = (ry1 - ry0) / sh
+
+    crops: List[Dict[str, Any]] = []
+    for idx, z in enumerate(zones[:8], 1):
+        zx0 = max(0.0, float(z.get("x0", 0)) - pad_units)
+        zy0 = max(0.0, float(z.get("y0", 0)) - pad_units)
+        zx1 = min(sw, float(z.get("x1", sw)) + pad_units)
+        zy1 = min(sh, float(z.get("y1", sh)) + pad_units)
+        px0 = int(round(rx0 + zx0 * sx))
+        px1 = int(round(rx0 + zx1 * sx))
+        # Schematic +Y is UP; image +Y is DOWN
+        py0 = int(round(ry1 - zy1 * sy))
+        py1 = int(round(ry1 - zy0 * sy))
+        info = _crop_decoded_png(decoded, px0, py0, px1, py1, out_dir / f"sch_zone_{idx}.png")
+        if info:
+            info["zone_index"] = idx
+            info["title"] = str(z.get("title", f"Zone {idx}"))
+            crops.append(info)
+    return crops
+
+
+def crop_pcb_quadrants(
+    png_path: Path,
+    out_dir: Path,
+    prefix: str = "pcb_2d_zoom",
+) -> List[Dict[str, Any]]:
+    """Auto-detect the board region in a PCB PNG and crop 4 overlapping high-res 2x2 quadrants."""
+    if not png_path.exists():
+        return []
+    decoded = _decode_png_rgba(png_path.read_bytes())
+    if not decoded:
+        return []
+    w, h, bpp, rows = decoded
+    # Sample top-left corner as canvas background color and find tight board bounding box
+    bg_r, bg_g, bg_b = rows[0][0], rows[0][1], rows[0][2]
+    bx0, by0, bx1, by1 = w, h, 0, 0
+    for y in range(0, h, 3):
+        row = rows[y]
+        for x in range(0, w, 3):
+            off = x * bpp
+            if (
+                abs(row[off] - bg_r) + abs(row[off + 1] - bg_g) + abs(row[off + 2] - bg_b) > 35
+            ):
+                if x < bx0:
+                    bx0 = x
+                if x > bx1:
+                    bx1 = x
+                if y < by0:
+                    by0 = y
+                if y > by1:
+                    by1 = y
+    if bx1 - bx0 < 80 or by1 - by0 < 80:
+        bx0, by0, bx1, by1 = 0, 0, w, h
+    else:
+        pad_x = max(16, int((bx1 - bx0) * 0.04))
+        pad_y = max(16, int((by1 - by0) * 0.04))
+        bx0, by0 = max(0, bx0 - pad_x), max(0, by0 - pad_y)
+        bx1, by1 = min(w, bx1 + pad_x), min(h, by1 + pad_y)
+
+    bw, bh = bx1 - bx0, by1 - by0
+    # 55% span per quadrant gives a 10% center overlap so central chips/labels are never sliced in half
+    qx = int(bw * 0.55)
+    qy = int(bh * 0.55)
+    tiles = [
+        ("tl", "Top-Left", bx0, by0, bx0 + qx, by0 + qy),
+        ("tr", "Top-Right", bx1 - qx, by0, bx1, by0 + qy),
+        ("bl", "Bottom-Left", bx0, by1 - qy, bx0 + qx, by1),
+        ("br", "Bottom-Right", bx1 - qx, by1 - qy, bx1, by1),
+    ]
+    crops: List[Dict[str, Any]] = []
+    for key, label, x0, y0, x1, y1 in tiles:
+        info = _crop_decoded_png(decoded, x0, y0, x1, y1, out_dir / f"{prefix}_{key}.png")
+        if info:
+            info["quadrant"] = label
+            crops.append(info)
+    return crops
+
+
 def inspect_eprj3(project_path: Path) -> Dict[str, Any]:
     if not project_path.exists():
         return {"valid": False, "error": f"Path not found: {project_path}"}
@@ -883,10 +1168,11 @@ def main() -> int:
     p_snap_pcb.add_argument("--session", required=True)
     p_snap_pcb.add_argument("--out", required=True, help="Output JSON file path")
 
-    p_audit = sub.add_parser("audit-live", help="Zero-JS built-in native ERC/DRC check + PNG preview export")
+    p_audit = sub.add_parser("audit-live", help="Zero-JS built-in native ERC/DRC check + PNG preview & high-res zone/quadrant crops")
     p_audit.add_argument("--session", required=True)
     p_audit.add_argument("--kind", choices=["sch", "pcb"], required=True)
-    p_audit.add_argument("--out-dir", required=True, help="Directory to save JSON report and PNG preview")
+    p_audit.add_argument("--stage", choices=["auto", "layout", "routed"], default="auto", help="PCB visual audit stage: 'layout' (pre-route placement visual gate) or 'routed' (post-route)")
+    p_audit.add_argument("--out-dir", required=True, help="Directory to save JSON report, full PNG preview and high-res zoomed crops")
 
     p_sp = sub.add_parser("search-parts", help="Zero-JS batch search in JLCEDA Official System Library (uid='lcsc' ONLY)")
     p_sp.add_argument("--session", required=True)
@@ -987,31 +1273,86 @@ def main() -> int:
         return 1
     if args.cmd == "audit-live":
         js = BUILTIN_AUDIT_SCH_JS if args.kind == "sch" else BUILTIN_AUDIT_PCB_JS
-        res = invoke_js_body(args.session, js)
+        audit_timeout = 120000 if args.kind == "pcb" else 90000
+        res = invoke_js_body(args.session, js, timeout_ms=audit_timeout)
         val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
         if res.get("ok") and isinstance(val, dict):
             out_dir = Path(args.out_dir)
             out_dir.mkdir(parents=True, exist_ok=True)
             png_b64 = val.pop("pngBase64", "")
             png2d_b64 = val.pop("png2dBase64", "")
-            png_name = "schematic_preview.png" if args.kind == "sch" else "pcb_preview.png"
-            rep_name = "live_sch_audit.json" if args.kind == "sch" else "live_pcb_audit.json"
+            stage = getattr(args, "stage", "auto")
+            if args.kind == "sch":
+                png_name = "schematic_preview.png"
+                rep_name = "live_sch_audit.json"
+            elif stage == "layout":
+                png_name = "pcb_layout_preview.png"
+                rep_name = "live_pcb_layout_audit.json"
+            else:
+                png_name = "pcb_preview.png"
+                rep_name = "live_pcb_audit.json"
+            png_path = out_dir / png_name
             if png_b64:
-                (out_dir / png_name).write_bytes(base64.b64decode(png_b64))
+                png_path.write_bytes(base64.b64decode(png_b64))
             preview_2d = None
+            p2d_path = None
             if png2d_b64 and args.kind == "pcb":
-                p2d = out_dir / "pcb_2d_preview.png"
-                p2d.write_bytes(base64.b64decode(png2d_b64))
-                preview_2d = str(p2d)
+                p2d_name = "pcb_layout_2d.png" if stage == "layout" else "pcb_2d_preview.png"
+                p2d_path = out_dir / p2d_name
+                p2d_path.write_bytes(base64.b64decode(png2d_b64))
+                preview_2d = str(p2d_path)
+            zone_crops: List[Dict[str, Any]] = []
+            pcb_zoom_crops: List[Dict[str, Any]] = []
+            if args.kind == "sch" and png_b64:
+                zone_crops = crop_schematic_zones(
+                    png_path,
+                    val.get("zones") or [],
+                    str(val.get("sheetSize") or "A4"),
+                    out_dir,
+                )
+            elif args.kind == "pcb":
+                crop_src = p2d_path if (p2d_path and p2d_path.exists()) else (png_path if png_b64 else None)
+                if crop_src is not None:
+                    crop_prefix = "pcb_layout_zoom" if stage == "layout" else "pcb_2d_zoom"
+                    pcb_zoom_crops = crop_pcb_quadrants(crop_src, out_dir, prefix=crop_prefix)
             (out_dir / rep_name).write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             out_obj: Dict[str, Any] = {
                 "ok": True,
                 "report": str(out_dir / rep_name),
-                "preview": str(out_dir / png_name) if png_b64 else None,
+                "preview": str(png_path) if png_b64 else None,
+                "visual_review_required": True,
                 "summary": val,
             }
             if preview_2d:
                 out_obj["preview_2d"] = preview_2d
+            if zone_crops:
+                out_obj["zone_crops"] = zone_crops
+            if pcb_zoom_crops:
+                out_obj["pcb_zoom_crops"] = pcb_zoom_crops
+            if args.kind == "sch":
+                out_obj["visual_checklist"] = [
+                    "1. Open schematic_preview.png AND every sch_zone_*.png close-up before moving to PCB.",
+                    "2. Verify ZERO overlong part names/values collide with neighbor parts, pins, or wires.",
+                    "3. Verify ZERO components/designators collide with blue zone box borders or zone titles.",
+                    "4. Verify Power/GND flags and NetLabels have clean breathing room (no text on wires).",
+                    "5. If any zone looks crowded or uneven, adjust with `sch_builder.py move-group` and re-audit.",
+                ]
+            elif stage == "layout":
+                out_obj["visual_checklist"] = [
+                    "1. PRE-ROUTE VISUAL GATE: inspect pcb_layout_preview.png, pcb_layout_2d.png & all 4 pcb_layout_zoom_*.png BEFORE running pcb_router.py!",
+                    "2. Verify connectors/switches (USB-C, PH2.0, slide switch) sit on board edges facing outward with ZERO parts inside shells.",
+                    "3. Verify decoupling caps sit immediately next to IC power pins, crystals next to MCU, and ratlines flow cleanly without long crossovers.",
+                    "4. Verify board outline is compact with clean M2.5 mounting-hole & antenna keepout margins.",
+                    "5. Fix any placement defect in pcb_blueprint.json and re-run `pcb_builder.py layout` BEFORE routing!",
+                ]
+            else:
+                out_obj["visual_checklist"] = [
+                    "1. POST-ROUTE VISUAL GATE: inspect pcb_preview.png, pcb_2d_preview.png & all 4 pcb_2d_zoom_*.png before delivery!",
+                    "2. Verify ZERO silkscreen designators overlap pads, vias, component bodies, or board edge.",
+                    "3. Verify 45-deg tracks, power width, solid pours, zero acute angles, and clean antenna keepout.",
+                    "4. Verify polarity dots/cathode markers & connector overhangs match real physical assembly.",
+                    "5. Fix any visual flaw before exporting Gerber/BOM/CPL or claiming completion.",
+                ]
             print(json.dumps(out_obj, ensure_ascii=False, indent=2))
             return 0
         print(json.dumps(res, ensure_ascii=False, indent=2))

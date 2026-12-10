@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -86,6 +87,37 @@ def validate_sch_blueprint(bp: Dict[str, Any]) -> List[str]:
     return errors
 
 
+def shorten_sch_display_name(raw_name: str, ref: str = "", explicit_value: str = "") -> str:
+    """Shorten verbose LCSC library part names (e.g. 'S9015(RANGE:300-450)', 'S2B-PH-SM4-TB(LF)(SN)')
+    into clean schematic display labels <= 14 chars while leaving BOM Manufacturer Part untouched."""
+    ev = str(explicit_value or "").strip()
+    if ev:
+        return ev[:16]
+    s = str(raw_name or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 14 and "(RANGE:" not in s.upper() and "(LF)" not in s.upper():
+        return s
+    # Strip trailing parenthetical qualifiers like (RANGE:300-450), (LF)(SN), (RoHS)
+    cleaned = re.sub(r"\([^)]*\)", "", s).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -_/")
+    # Trim verbose JST / connector / LED suffixes
+    if cleaned.upper().startswith("S2B-PH") or "PH-2" in cleaned.upper():
+        return "PH2.0-2P"
+    if re.match(r"^(S8050|S8550|S9012|S9013|S9014|S9015|SS8050|SS8550|AO3400A?|2N7002|MMBT3904|MMBT3906)\b", cleaned, re.I):
+        return cleaned.split()[0]
+    if "/" in cleaned and len(cleaned) > 14:
+        first_tok = cleaned.split("/")[0].strip()
+        if ref.upper().startswith("LED"):
+            return f"LED-{first_tok}"[:14] if len(first_tok) <= 8 else "LED-0603"
+        cleaned = first_tok
+    if len(cleaned) > 14:
+        parts = cleaned.split("-")
+        if len(parts) >= 3 and len("-".join(parts[:2])) >= 5:
+            cleaned = "-".join(parts[:2])
+    return cleaned[:14].rstrip(" -_/")
+
+
 def build_place_js(bp: Dict[str, Any]) -> str:
     comps = bp.get("components", [])
     sheet_size = str(bp.get("sheet_size", "A3" if len(comps) >= 10 else "A4")).upper()
@@ -99,6 +131,7 @@ def build_place_js(bp: Dict[str, Any]) -> str:
                 "y": float(c["y"]),
                 "rot": int(c.get("rot", 0)),
                 "mirror": bool(c.get("mirror", False)),
+                "display_name": str(c.get("display_name") or c.get("value") or "").strip(),
             }
             for c in comps
         ],
@@ -117,7 +150,10 @@ if (boards.length === 0) {{
 const board = (info && info.data ? info.data.find(d => d.itemType === 'Board') : null) || boards[0];
 const pageUuid = board.schematic.page[0].uuid;
 const tabSch = await eda.dmt_EditorControl.openDocument(pageUuid);
-await eda.dmt_EditorControl.waitForDocumentReady(tabSch).catch(() => {{}});
+await Promise.race([
+  eda.dmt_EditorControl.waitForDocumentReady(tabSch).catch(() => {{}}),
+  new Promise(r => setTimeout(r, 3500)),
+]);
 
 const sysLib = await eda.lib_LibrariesList.getSystemLibraryUuid();
 const allExisting = await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => []);
@@ -217,6 +253,27 @@ if (uniqueLcscs.length > 0) {{
   }}
 }}
 
+function shortenDisplayLabel(raw, ref, explicitVal) {{
+  if (explicitVal && String(explicitVal).trim()) return String(explicitVal).trim().slice(0, 16);
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.length <= 14 && !/\\(RANGE:/i.test(s) && !/\\(LF\\)/i.test(s)) return '';
+  let c = s.replace(/\\([^)]*\\)/g, '').replace(/\\s+/g, ' ').replace(/^[\\s\\-_/]+|[\\s\\-_/]+$/g, '');
+  if (/^S2B-PH/i.test(c) || /PH-2/i.test(c)) return 'PH2.0-2P';
+  const mSemi = c.match(/^(S8050|S8550|S9012|S9013|S9014|S9015|SS8050|SS8550|AO3400A?|2N7002|MMBT3904|MMBT3906)\\b/i);
+  if (mSemi) return mSemi[1];
+  if (c.includes('/') && c.length > 14) {{
+    const first = c.split('/')[0].trim();
+    if (/^LED/i.test(String(ref || ''))) return first.length <= 8 ? ('LED-' + first).slice(0, 14) : 'LED-0603';
+    c = first;
+  }}
+  if (c.length > 14) {{
+    const parts = c.split('-');
+    if (parts.length >= 3 && (parts[0] + '-' + parts[1]).length >= 5) c = parts[0] + '-' + parts[1];
+  }}
+  return c.slice(0, 14).replace(/[\\s\\-_/]+$/, '');
+}}
+
 for (const s of spec) {{
   try {{
     let comp = existingByDes[s.ref];
@@ -239,6 +296,21 @@ for (const s of spec) {{
       comp.setState_Designator(s.ref);
       await withTimeout(comp.done(), 15000, 'designator:' + s.ref);
     }}
+    // Purify overlong schematic display label (e.g. 'S9015(RANGE:300-450)' -> 'S9015') without touching BOM ManufacturerId!
+    try {{
+      if (comp.setState_Name) {{
+        const curNm = String(comp.getState_Name ? comp.getState_Name() : '');
+        const op = comp.getState_OtherProperty ? (comp.getState_OtherProperty() || {{}}) : {{}};
+        let resolvedNm = curNm;
+        if (curNm === '={{Manufacturer Part}}') resolvedNm = String((comp.getState_ManufacturerId ? comp.getState_ManufacturerId() : '') || op['Manufacturer Part'] || '');
+        else if (curNm === '={{Value}}') resolvedNm = String(op['Value'] || op['Resistance'] || op['Capacitance'] || '');
+        const shortNm = shortenDisplayLabel(resolvedNm, s.ref, s.display_name);
+        if (shortNm && shortNm !== resolvedNm) {{
+          comp.setState_Name(shortNm);
+          await withTimeout(comp.done(), 10000, 'name:' + s.ref);
+        }}
+      }}
+    }} catch (e) {{}}
     const pid = comp.getState_PrimitiveId();
     const pins = await withTimeout(eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(pid), 10000, 'pins:' + s.ref);
     placed.push({{

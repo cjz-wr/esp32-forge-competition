@@ -8,7 +8,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.eda_bridge import BUILTIN_AUDIT_PCB_JS, create_and_open_project
+from scripts.eda_bridge import (
+    BUILTIN_AUDIT_PCB_JS,
+    BUILTIN_AUDIT_SCH_JS,
+    _encode_png_rows,
+    create_and_open_project,
+    crop_pcb_quadrants,
+    crop_schematic_zones,
+)
 from scripts.fast_pipeline import POST_SPEED_UPGRADE_PROMPT, POST_TURBO_UPGRADE_PROMPT, main as fast_pipeline_main, run_pipeline
 from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as pcb_main, validate_pcb_blueprint
 from scripts.sch_autofix import autofit_blueprint
@@ -21,9 +28,11 @@ from scripts.sch_builder import (
     compile_wire_plan,
     main as sch_main,
     parse_box_arg,
+    shorten_sch_display_name,
     snap_sch_delta,
     validate_sch_blueprint,
 )
+from scripts.schematic_layout_checker import check_schematic_layout
 
 
 def _sample_sch_bp() -> dict:
@@ -499,6 +508,94 @@ class TestFastBuilders(unittest.TestCase):
             moved_bp = json.loads(bp_out.read_text(encoding="utf-8"))
             usb1 = next(c for c in moved_bp["components"] if c["ref"] == "USB1")
             self.assertEqual((usb1["x"], usb1["y"]), (220.0, 920.0))
+
+    def test_visual_first_short_names_crops_and_pcb_guards(self) -> None:
+        # 1) Verbose LCSC schematic display-name purification
+        self.assertEqual(shorten_sch_display_name("S9015(RANGE:300-450)", "Q2"), "S9015")
+        self.assertEqual(shorten_sch_display_name("S8050 J3Y(RANGE:200-350)", "Q3"), "S8050")
+        self.assertEqual(shorten_sch_display_name("S2B-PH-SM4-TB(LF)(SN)", "J2"), "PH2.0-2P")
+        self.assertEqual(shorten_sch_display_name("19-217/GHC-YR1S2/3T", "LED2"), "LED-19-217")
+        self.assertEqual(shorten_sch_display_name("10kΩ", "R1"), "10kΩ")
+        self.assertEqual(shorten_sch_display_name("S2B-PH-SM4-TB(LF)(SN)", "J2", "BAT-PH2"), "BAT-PH2")
+
+        # 2) Pure-stdlib zero-dependency schematic zone cropper & PCB 4-quadrant cropper
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            # Synthetic 420x300 RGBA schematic PNG with red border at [10..410, 10..290]
+            sw, sh = 420, 300
+            rows = []
+            for y in range(sh):
+                row = bytearray([255, 255, 255, 255] * sw)
+                if y in (10, 290):
+                    for x in range(10, 411):
+                        row[x * 4 : x * 4 + 4] = bytes([220, 20, 20, 255])
+                elif 10 < y < 290:
+                    for x in (10, 410):
+                        row[x * 4 : x * 4 + 4] = bytes([220, 20, 20, 255])
+                rows.append(bytes(row))
+            sch_png = tdp / "schematic_preview.png"
+            sch_png.write_bytes(_encode_png_rows(sw, sh, 4, rows))
+            zc = crop_schematic_zones(
+                sch_png,
+                [
+                    {"title": "Zone A", "x0": 40, "y0": 600, "x1": 780, "y1": 1120},
+                    {"title": "Zone B", "x0": 820, "y0": 600, "x1": 1560, "y1": 1120},
+                ],
+                "A3",
+                tdp,
+            )
+            self.assertEqual(len(zc), 2)
+            for item in zc:
+                p = Path(item["path"])
+                self.assertTrue(p.exists())
+                self.assertTrue(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+            # Synthetic 300x200 dark canvas PCB PNG with green board in the center [40..260, 30..170]
+            pw, ph = 300, 200
+            prows = []
+            for y in range(ph):
+                row = bytearray([15, 15, 20, 255] * pw)
+                if 30 <= y <= 170:
+                    for x in range(40, 261):
+                        row[x * 4 : x * 4 + 4] = bytes([20, 120, 45, 255])
+                prows.append(bytes(row))
+            pcb_png = tdp / "pcb_2d_preview.png"
+            pcb_png.write_bytes(_encode_png_rows(pw, ph, 4, prows))
+            qc = crop_pcb_quadrants(pcb_png, tdp, prefix="pcb_layout_zoom")
+            self.assertEqual(len(qc), 4)
+            self.assertEqual({q["quadrant"] for q in qc}, {"Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"})
+            for q in qc:
+                self.assertTrue(Path(q["path"]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+        # 3) SCH-L03 zone title top clearance + SCH-L06 overlong display_name warnings
+        rep = check_schematic_layout(
+            {
+                "sheet_count": 1,
+                "components": [
+                    {"designator": "LED3", "display_name": "S2B-PH-SM4-TB(LF)(SN)", "x": 120, "y": 650, "bbox": [100, 640, 140, 660]},
+                    {"designator": "R1", "display_name": "10kΩ", "x": 240, "y": 500, "bbox": [220, 490, 260, 510]},
+                ],
+                "rectangles": [{"x": 60, "y": 670, "width": 400, "height": 300, "lineType": 0}],
+                "texts": [{"x": 70, "y": 650, "content": "D. LED"}],
+                "wires": [],
+                "net_flags": [],
+                "net_labels": [],
+            },
+            require_zoning_min_comps=2,
+        )
+        warn_codes = [w["code"] for w in rep["warnings"]]
+        self.assertIn("SCH-L03", warn_codes)
+        self.assertIn("SCH-L06", warn_codes)
+
+        # 4) PCB builder bounded waitForDocumentReady (no 60s hang!), importChanges retry & null guards
+        lay_js = build_layout_js({"width_mm": 68, "height_mm": 32, "components": {"U1": {"x_mm": 30, "y_mm": 16, "rot": 0}}})
+        rt_js = build_apply_route_js({"vias": [], "tracks": [], "gnd_pour_rect": None})
+        self.assertIn("waitReadyBounded", lay_js)
+        self.assertIn("filter(Boolean)", lay_js)
+        self.assertIn("attempt < 2", lay_js)
+        self.assertIn("waitReadyBounded", rt_js)
+        self.assertIn("waitReadyBounded", BUILTIN_AUDIT_PCB_JS)
+        self.assertIn("longNames", BUILTIN_AUDIT_SCH_JS)
 
 
 if __name__ == "__main__":
