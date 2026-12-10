@@ -25,16 +25,19 @@ python <skill_dir>/scripts/eda_bridge.py env-info --session <SESSION_UUID>
 # 0.5 查嘉立创官方系统库（uid='lcsc' ONLY，自带 SMT basic 过滤与符号/封装完整性校验，严禁手猜 C 编号！）
 python <skill_dir>/scripts/eda_bridge.py search-parts --session <SESSION_UUID> --queries "10k 0603 basic" "1x3P 2.54mm 排母" "CH340C"
 
-# 1. 原理图极速成图 + 👁️ 视觉优先分区放大图签字（切 PCB 前必过！）
+# 1. 原理图极速成图 + 👁️ 先视觉校验/批量移动，最后自动画边框！（切 PCB 前必过！）
 python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json --session <SESSION_UUID> --pins-out pins.json
-python <skill_dir>/scripts/sch_autofix.py --blueprint sch_blueprint.json --pins pins.json --auto-fit
-python <skill_dir>/scripts/sch_builder.py wire  --blueprint sch_blueprint.json --pins pins.json --session <SESSION_UUID>
+python <skill_dir>/scripts/sch_builder.py wire  --blueprint sch_blueprint.json --pins pins.json --no-zones --session <SESSION_UUID>
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
-# 👁️ 必须用视觉工具逐张查看 schematic_preview.png 及自动裁切出的 sch_zone_1.png, sch_zone_2.png... 高清放大图！
-#    - 仅 ERC=0 不算完成：确认无超长型号压字（place 已自动精简）、无压蓝框标题、无行距过密、分区疏密均衡；
-#    - 若某个功能分区/局部子电路拥挤，无需推倒重画全页，直接整块平移（自动 10-mil 对齐、联动走线/电源旗/网络标/分区框并正交保连跨区导线、复查 ERC）：
-python <skill_dir>/scripts/sch_builder.py move-group --session <SESSION_UUID> --zone "<区名>" --dx 120 --dy 0 --blueprint sch_blueprint.json
-#    - 同样支持按坐标框选（--box x0,y0,x1,y1）或按位号多选（--refs U3,Q2,Q3,R8,C4），多页原理图可加 --page-uuid <UUID>！
+# 👁️ 【画框前视觉摆件闸门】：查看 schematic_preview.png + 自动裁切的 4 张高清区域图 sch_tile_tl/tr/bl/br.png！
+#    - 仅 ERC=0 不算完成：先检查元件对齐、间距、疏密、无超长型号压字、电源旗/网络标留白清晰；
+#    - 有任何局部拥挤/歪斜，直接批量整块平移（自动 10-mil 对齐、联动走线/电源旗/网络标并正交保连跨界导线、复查 ERC）：
+python <skill_dir>/scripts/sch_builder.py move-group --session <SESSION_UUID> --refs U3,Q2,Q3,R8,C4 --dx 80 --dy -40 --blueprint sch_blueprint.json
+#    - 也支持按坐标框选（--box x0,y0,x1,y1）或按分区名（--zone "<区名>"），多页原理图可加 --page-uuid <UUID>！
+# ✅ 摆件与连线视觉全部满意后，最后一步再按真实边界自动画细实线蓝框与标题（顶部自动留 55 格标题净空，零压件零互叠）：
+python <skill_dir>/scripts/sch_builder.py draw-zones --blueprint sch_blueprint.json --session <SESSION_UUID> --out sch_blueprint.json
+python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
+# 👁️ 最终逐张核对 sch_zone_1.png, sch_zone_2.png... 确认边框严丝合缝后再切 PCB！
 
 # 2. PCB 👁️ 先用视觉把器件摆好，再连线！（布线前摆件视觉闸门 -> 确定性 A* 布线 -> 布线后双图+4象限视觉验收）
 python <skill_dir>/scripts/pcb_builder.py layout --blueprint pcb_blueprint.json --session <SESSION_UUID> --pads-out pcb_pads.json

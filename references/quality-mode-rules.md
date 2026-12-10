@@ -59,13 +59,12 @@
 > **最高原则：「七分摆件，三分连线」—— 视觉检查元件摆放才是画板最核心的一步！**  
 > 只要原理图与 PCB 的**元件位置、朝向、间距、对齐、分组**在视觉上摆得像量产成品，后面的确定性布线几乎 100% 一次通；反之如果摆件凑合，再强的路由器也画不出好板。
 
-1. **阶段 A · 原理图摆件与分区高清视觉签字（切 PCB 前必过！）**：
-   - 运行 `eda_bridge.py audit-live --kind sch` 自动生成整图 `schematic_preview.png` + 全部蓝色分区高清放大图 **`sch_zone_1.png, sch_zone_2.png...`**，**MUST 逐张打开所有分区放大图检查**：
-   - ① **摆件位置与疏密**：同区器件横向/纵向对齐、疏密均匀（不扎堆在区顶/左半把下半空着）、输入→处理→输出左到右顺流；
-   - ② **文字与蓝框净空**：无超长型号字压住隔壁器件/导线（`sch_builder.py place` 已自动精简显示名）、顶部器件不压蓝框标题栏、不贴/不出蓝框边线；
-   - ③ **标准红框与标题栏**：真实可见（大工程为标准 `A3`）、无重影/截断、细实线分框互不重叠；
-   - ④ **连线与符号整洁**：同组局部电路实线直连，电源朝上、地朝下（禁文本冒充 GND），网标/引脚号零重叠且无红色 ERC `×`；
-   - **秒级修正**：发现局部拥挤或偏移，直接用 `sch_builder.py move-group --zone/--box/--refs --dx/--dy` 秒级无损挪开再重拍，**视觉过关前严禁切 PCB**！
+1. **阶段 A · 原理图「先画图视觉校验 + 批量移动，最后自动画边框」（切 PCB 前必过！）**：
+   - **Step A1（无边框出图 + 视觉摆件校验）**：先跑 `sch_builder.py place`（自动精简超长立创型号字）→ **`sch_builder.py wire --no-zones`**（画完全部导线/电源旗/网络标/NC 并达 `ERC=0`，**暂不画蓝色分区边框**！）→ `eda_bridge.py audit-live --kind sch` 自动生成整图 `schematic_preview.png` + 4 张高清区域放大图 **`sch_tile_tl/tr/bl/br.png`**：
+     - ① **摆件位置与疏密**：同组器件横向/纵向对齐、疏密均匀（不扎堆在顶边/左边）、输入→处理→输出左到右顺流；
+     - ② **文字与符号清晰**：无超长型号字压住隔壁器件/导线，电源朝上、地朝下（禁文本冒充 GND），网标/引脚号零重叠且无红色 ERC `×`；
+   - **Step A2（批量移动微调）**：只要看到任意子电路拥挤、歪斜或靠得太近，立刻用 **`sch_builder.py move-group --refs U3,Q2,Q3,R8,C4 --dx 80 --dy -40`**（或 `--box x0,y0,x1,y1`）秒级批量整体平移并重拍 `audit-live --kind sch`，迭代至肉眼整洁！
+   - **Step A3（最后严丝合缝自动画边框 + 分区终审）**：摆件与连线视觉完全满意后，执行 **`sch_builder.py draw-zones --blueprint sch_blueprint.json --session <UUID>`**，按实时器件/导线/电源旗/网络标的真实外接盒自动包出细实线蓝色功能区边框 + 顶部标题（自动预留 55 格标题净空，绝不压 `LED3` 等顶排器件、自动避开标题栏且分区间留 ≥20 格走廊），再跑一次 `audit-live --kind sch` 逐张核对 `sch_zone_*.png` 终审签字后才允许切 PCB！
 2. **阶段 B · PCB 布线前摆件视觉硬闸门（连线前 MUST 先把件摆好！）**：
    - 运行 `pcb_builder.py layout` 后、**调用 `pcb_router.py` 之前**，MUST 先跑 `eda_bridge.py audit-live --kind pcb --stage layout` 生成 `pcb_layout_preview.png` + `pcb_layout_2d.png` + **4 张高清象限放大图 `pcb_layout_zoom_tl/tr/bl/br.png`**，**逐象限盯紧每一颗元件的摆放**：
    - ① **物理接口与人机朝向**：USB-C / 电池座 / 开关 / 按键 / 排母 / SD 卡等 100% 贴齐板边且插口/拨柄朝向板外，严禁开口对着板内或被旁件挡手；

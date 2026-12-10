@@ -22,6 +22,7 @@ from scripts.sch_autofix import autofit_blueprint
 from scripts.sch_builder import (
     A3_SHEET_UUID,
     apply_blueprint_group_move,
+    build_draw_zones_js,
     build_move_group_js,
     build_place_js,
     build_wire_js,
@@ -549,6 +550,26 @@ class TestFastBuilders(unittest.TestCase):
                 p = Path(item["path"])
                 self.assertTrue(p.exists())
                 self.assertTrue(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+            # Pre-border visual review fallback: when zones=[], crops 4 overlapping 2x2 sheet tiles
+            tc = crop_schematic_zones(sch_png, [], "A3", tdp)
+            self.assertEqual(len(tc), 4)
+            for item in tc:
+                self.assertTrue(Path(item["path"]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+            # Deferred zone borders: wire --no-zones omits zones/notes, and draw-zones generates auto-fit JS
+            wire_no_z = build_wire_js({"wires": [], "flags": [], "labels": [], "zones": [{"x": 40, "y": 1100, "w": 300, "h": 300, "title": "A"}], "notes": ["note1"]}, skip_zones=True)
+            self.assertIn('"zones": []', wire_no_z)
+            self.assertIn('"notes": []', wire_no_z)
+            dz_js = build_draw_zones_js({"sheet_size": "A3", "zones": [{"title": "A. Power", "refs": ["USB1", "U2"]}], "notes": ["1. test"]})
+            self.assertIn("sch_PrimitiveRectangle.create", dz_js)
+            self.assertIn("topPad", dz_js)
+            self.assertIn("tbLim", dz_js)
+            dz_bp = tdp / "dz_bp.json"
+            dz_out = tdp / "dz.js"
+            dz_bp.write_text(json.dumps(_sample_sch_bp(), ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(sch_main(["draw-zones", "--blueprint", str(dz_bp), "--dry-run", str(dz_out)]), 0)
+            self.assertTrue(dz_out.exists())
 
             # Synthetic 300x200 dark canvas PCB PNG with green board in the center [40..260, 30..170]
             pw, ph = 300, 200

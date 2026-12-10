@@ -997,8 +997,10 @@ def crop_schematic_zones(
     out_dir: Path,
     pad_units: float = 28.0,
 ) -> List[Dict[str, Any]]:
-    """Auto-crop high-resolution per-zone PNG close-ups from schematic_preview.png (zero-dependency)."""
-    if not png_path.exists() or not zones:
+    """Auto-crop high-resolution per-zone PNG close-ups from schematic_preview.png (zero-dependency).
+    When no blue zone borders exist yet (pre-border visual review after `wire --no-zones`),
+    falls back to 4 overlapping 2x2 high-res sheet tiles (`sch_tile_tl/tr/bl/br.png`)!"""
+    if not png_path.exists():
         return []
     decoded = _decode_png_rgba(png_path.read_bytes())
     if not decoded:
@@ -1027,6 +1029,23 @@ def crop_schematic_zones(
     sy = (ry1 - ry0) / sh
 
     crops: List[Dict[str, Any]] = []
+    if not zones:
+        # Pre-border visual review stage: crop 4 overlapping 2x2 high-res tiles across the sheet interior
+        iw, ih = rx1 - rx0, ry1 - ry0
+        qx, qy = int(iw * 0.55), int(ih * 0.55)
+        tiles = [
+            ("tl", "Sheet Top-Left", rx0, ry0, rx0 + qx, ry0 + qy),
+            ("tr", "Sheet Top-Right", rx1 - qx, ry0, rx1, ry0 + qy),
+            ("bl", "Sheet Bottom-Left", rx0, ry1 - qy, rx0 + qx, ry1),
+            ("br", "Sheet Bottom-Right", rx1 - qx, ry1 - qy, rx1, ry1),
+        ]
+        for key, label, px0, py0, px1, py1 in tiles:
+            info = _crop_decoded_png(decoded, px0, py0, px1, py1, out_dir / f"sch_tile_{key}.png")
+            if info:
+                info["tile"] = label
+                crops.append(info)
+        return crops
+
     for idx, z in enumerate(zones[:8], 1):
         zx0 = max(0.0, float(z.get("x0", 0)) - pad_units)
         zy0 = max(0.0, float(z.get("y0", 0)) - pad_units)
@@ -1330,13 +1349,23 @@ def main() -> int:
             if pcb_zoom_crops:
                 out_obj["pcb_zoom_crops"] = pcb_zoom_crops
             if args.kind == "sch":
-                out_obj["visual_checklist"] = [
-                    "1. Open schematic_preview.png AND every sch_zone_*.png close-up before moving to PCB.",
-                    "2. Verify ZERO overlong part names/values collide with neighbor parts, pins, or wires.",
-                    "3. Verify ZERO components/designators collide with blue zone box borders or zone titles.",
-                    "4. Verify Power/GND flags and NetLabels have clean breathing room (no text on wires).",
-                    "5. If any zone looks crowded or uneven, adjust with `sch_builder.py move-group` and re-audit.",
-                ]
+                if not (val.get("zones") or []):
+                    out_obj["pre_border_visual_gate"] = True
+                    out_obj["visual_checklist"] = [
+                        "1. PRE-BORDER VISUAL GATE: inspect schematic_preview.png AND all 4 sch_tile_*.png close-ups BEFORE drawing blue zone borders!",
+                        "2. Check component alignment, spacing, and signal flow; if any group is crowded or misaligned, batch-move it with `sch_builder.py move-group --refs/--box --dx/--dy`.",
+                        "3. Verify ZERO overlong part names/values collide with neighbor parts, pins, or wires.",
+                        "4. Verify Power/GND flags and NetLabels have clean breathing room (no text on wires).",
+                        "5. ONLY AFTER visual layout is spotless, run `sch_builder.py draw-zones --blueprint sch_blueprint.json --session <UUID>` to auto-fit crisp blue borders + titles!",
+                    ]
+                else:
+                    out_obj["visual_checklist"] = [
+                        "1. Open schematic_preview.png AND every sch_zone_*.png close-up before moving to PCB.",
+                        "2. Verify ZERO overlong part names/values collide with neighbor parts, pins, or wires.",
+                        "3. Verify ZERO components/designators/flags collide with blue zone borders or section titles.",
+                        "4. Verify Power/GND flags and NetLabels have clean breathing room (no text on wires).",
+                        "5. If any zone looks crowded or uneven, batch-move with `sch_builder.py move-group` and refresh borders via `sch_builder.py draw-zones`.",
+                    ]
             elif stage == "layout":
                 out_obj["visual_checklist"] = [
                     "1. PRE-ROUTE VISUAL GATE: inspect pcb_layout_preview.png, pcb_layout_2d.png & all 4 pcb_layout_zoom_*.png BEFORE running pcb_router.py!",

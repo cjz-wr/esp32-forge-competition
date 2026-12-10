@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.5.7"
+version: "1.5.8"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -40,7 +40,7 @@ metadata:
    - **MUST NOT** 编写 `tmp_*.js` / `probe_*` / `calibrate_*` 试探脚本反复探测 API 或坐标！
 3. **视觉优先三闸门、原生双零底线、通用 PCB 摆放常识 & 标注跟随语言**：
    - **👁️ 摆件优先 · 三阶段视觉硬闸门（Placement-First Visual Law：「七分摆件，三分连线」，质量优先/均衡模式严禁跳过！）**：`ERC=0 / DRC=0` 只是底线，**视觉检查元件摆放才是画板最核心的一步**！
-     1. **原理图摆件与分区视觉签字（切 PCB 前必过）**：跑 `eda_bridge.py audit-live --kind sch` 自动生成整图 `schematic_preview.png` + 全部蓝框分区高清放大图 `sch_zone_1.png, sch_zone_2.png...`；**MUST 逐张打开所有分区放大图检查元件摆放**（① 同区器件对齐、疏密均匀、无扎堆 ② 无超长型号/位号压字压线 ③ 无器件压蓝框标题或贴边 ④ 电源旗/网络标留白清晰）；发现拥挤直接用 `sch_builder.py move-group` 秒级局部挪位重拍，**摆件视觉过关前严禁切 PCB**！
+     1. **原理图「先画图视觉校验 + 批量移动，最后自动画边框」（切 PCB 前必过）**：先跑 `sch_builder.py place` → `sch_builder.py wire --no-zones`（**暂不画蓝框！**）→ `eda_bridge.py audit-live --kind sch` 自动切出 4 张高清区域图 `sch_tile_tl/tr/bl/br.png`；**MUST 先逐张检查元件摆放与连线**（① 器件对齐、疏密均匀、无扎堆 ② 无超长型号/位号压字压线 ③ 电源旗/网络标留白清晰），发现拥挤或歪斜直接用 **`sch_builder.py move-group --refs/--box --dx/--dy`** 批量整体平移并复检；**确认视觉摆放无瑕后再跑 `sch_builder.py draw-zones`** 按真实器件/导线/电源旗/网络标边界严丝合缝自动包出细实线蓝框与标题（顶部自动留足 55 格标题净空、零压件零互叠），最后再看 `sch_zone_*.png` 终审签字！
      2. **PCB 布线前摆件视觉硬闸门（连线前 MUST 先把元件摆好！）**：跑 `pcb_builder.py layout` 后、**调用 `pcb_router.py` 之前**，MUST 先跑 `eda_bridge.py audit-live --kind pcb --stage layout` 生成 `pcb_layout_preview.png` + `pcb_layout_2d.png` + 4 张高清象限放大图 `pcb_layout_zoom_tl/tr/bl/br.png`；**逐象限盯紧每一颗元件的位置与朝向**（接口/开关/电池座贴板边朝外、无电阻压进金属壳、去耦电容紧贴 IC 电源脚、晶振贴主控、飞线短直不乱交叉、板框紧凑无死空白）——有任何别扭立刻改 `pcb_blueprint.json` 并用 `pcb_builder.py layout --skip-import`（**3 秒快调**）重拍看图，**直到摆件像量产成品一样舒服，才允许运行 `pcb_router.py` 连线！**
      3. **PCB 布线后双图视觉终审（交付前必过）**：跑完 `pcb_router.py` + `pcb_builder.py apply-route` 后，MUST 跑 `eda_bridge.py audit-live --kind pcb --stage routed` 并查看 `pcb_preview.png` + `pcb_2d_preview.png` + 4 张 `pcb_2d_zoom_*.png` 象限放大图，逐区确认丝印零压焊盘/过孔/重叠、45° 走线整洁、极性方向清晰、覆铜避天线完整后方可交付！
    - 任何档位交付前 MUST 实机验证嘉立创原生 **`ERC = 0`** 与 **`DRC = 0`（飞线 = 0）**，同时落盘留档 `hardware/reports/live_sch_audit.json`、`schematic_preview.png`、`live_pcb_audit.json` 与 `pcb_2d_preview.png`，严禁跳过原理图留档或伪造日志；
@@ -93,7 +93,7 @@ metadata:
 - **场景 A：绿地新建（Bootstrap）** — 空目录或无 `.eprj3`：
   - 选 **`🚀 turbo`** → 直接执行第 2.1 节 4 步直出；
   - 选 **`⚡ speed`** → 落盘 `spec/*.json` + `sch/pcb_blueprint.json` → 跑 `fast_pipeline.py --mode speed` → 看 2D 图交付并询问升级；
-  - 选 **`🏆 quality`** → 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md) 与 [`references/base-engineering-protocol.md`](references/base-engineering-protocol.md)，按完整 8 步闭环执行：`workflow_init.py` → 选型与组装形态 → `spec/*.json` + `validate_esp32_rules.py`（`R001~R017`）→ `sch_builder.py place`（自动精简超长立创型号显示名）→ `sch_autofix.py --auto-fit` → `sch_builder.py wire` + `SCH-L01~L10` + **原理图分区放大图视觉精修（`audit-live --kind sch` + `move-group` 视觉签字）** → `pcb_builder.py layout` → **PCB 布线前摆件视觉闸门（`audit-live --kind pcb --stage layout` 看 4 象限放大图把件摆好！）** → `pcb_router.py` → `pcb_builder.py apply-route` + `PCB-Q01~Q13` + `S001~S005` + **PCB 布线后双图与 4 象限放大图视觉精修（`audit-live --kind pcb --stage routed`）** → `firmware_gen.py`（ESP-IDF 编译）→ 5 件套 `docs/` 与 Gerber/BOM/CPL 交付。
+  - 选 **`🏆 quality`** → 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md) 与 [`references/base-engineering-protocol.md`](references/base-engineering-protocol.md)，按完整 8 步闭环执行：`workflow_init.py` → 选型与组装形态 → `spec/*.json` + `validate_esp32_rules.py`（`R001~R017`）→ `sch_builder.py place`（自动精简超长立创型号显示名）→ `sch_builder.py wire --no-zones` → **原理图视觉校验 + `move-group` 批量移动（`audit-live --kind sch` 看 `sch_tile_*.png`）→ `sch_builder.py draw-zones` 自动严丝合缝画蓝框与标题 → `SCH-L01~L10` + `sch_zone_*.png` 终审** → `pcb_builder.py layout` → **PCB 布线前摆件视觉闸门（`audit-live --kind pcb --stage layout` 看 4 象限放大图把件摆好！）** → `pcb_router.py` → `pcb_builder.py apply-route` + `PCB-Q01~Q13` + `S001~S005` + **PCB 布线后双图与 4 象限放大图视觉精修（`audit-live --kind pcb --stage routed`）** → `firmware_gen.py`（ESP-IDF 编译）→ 5 件套 `docs/` 与 Gerber/BOM/CPL 交付。
 - **场景 B：已有工程增量改版（Feature Change ECO）** — 工作区已有 `.eprj3` 或 `.workflow/`：
   - 读取 [`references/feature-change-layer.md`](references/feature-change-layer.md) 与 [`references/quality-mode-rules.md`](references/quality-mode-rules.md)，严格按 6 阶段 ECO 推进：`hw_impact_graph.py` 评估 L0–L4 Blast Radius → Git 保护与 `feature/rev-*` 分支 + Before Snapshot → 分单元改图 / `importChanges(undefined, true)` 同步 PCB / 同步固件 → 三轨全验 → 增量更新文档与 Conventional Commit。
 
@@ -111,7 +111,7 @@ metadata:
 | `scripts/eda_bridge.py` | CLI 探测、`session-bind` 防串台、**一键建工程+等重载+建 Board1 `create-project`**、**官方库批量搜料 `search-parts`（`uid:'lcsc'`）**、`env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live`（自动产出原理图 `sch_zone_*.png` 分区高清放大图、PCB 布线前 `--stage layout` 与布线后 `--stage routed` 双图 + 4 象限高清放大图与 `siPiAudit`） |
 | `scripts/netlist_to_board.py` | **零坐标网表一键编译器（2~4 分钟直出引擎）**：内置 70+ 立创实测基础件字典（`catalog`），将 ~40 行无坐标 `circuit.json` 0.1 秒编译成标准 A3 `sch_blueprint.json` + 防撞 `pcb_blueprint.json`（`compile`）并可一条命令联动 `turbo/speed` 全跑到底（`build`） |
 | `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
-| `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place` 批量预取立创库 + 单颗 15s 超时防卡死 + A3 红框；`wire` 正交实线/电源地/短标/NC/细实线分框 + 原生 ERC；**`move-group` 框选/按分区/按位号整块平移器件+连线+电源旗+网络标+分区框并自动正交保护跨边界导线，可选同步 `sch_blueprint.json`**） |
+| `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place` 批量预取立创库 + 超长型号短名净化 + A3 红框；`wire --no-zones` 正交实线/电源地/短标/NC + 原生 ERC；**`move-group` 框选/按分区/按位号批量整块平移并正交保护跨界导线**；**`draw-zones` 视觉确认后按真实器件/导线/电源旗/网络标边界自动包出不压标题、不互叠的细实线蓝框与标题**） |
 | `scripts/sch_autofix.py` | 0.2 秒原理图离线体检与自动修复（`--auto-fit` 自动把器件吸附 10 格、撑大蓝框防越界、自动升 A3） |
 | `scripts/pcb_builder.py` | 零手写 JS PCB 编译器（`layout` 同步网表/板框/定位孔 `MH1~MH4`/摆件/模块角标；`apply-route` 写入走线/过孔/双面避天线覆铜 + **`auto_silkscreen` 自动避焊盘位号** + 原生 DRC） |
 | `scripts/pcb_router.py` | 确定性双层 45° A* 路由器（去耦短回路优先、`20mil` 主电源、晶振顶层 0 过孔、拆线重布 + `12mil` 自动降级、Type-C 细间距扇出、天线边界 GND 缝合孔） |
