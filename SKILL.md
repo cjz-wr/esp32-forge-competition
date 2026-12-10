@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.6.1"
+version: "1.6.2"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -40,9 +40,10 @@ metadata:
    - **MUST NOT** 编写 `tmp_*.js` / `probe_*` / `calibrate_*` 试探脚本反复探测 API 或坐标！
 3. **视觉优先三闸门、原生双零底线、通用 PCB 摆放常识 & 标注跟随语言**：
    - **👁️ 摆件优先 · 三阶段视觉硬闸门（Placement-First Visual Law：「七分摆件，三分连线」，质量优先/均衡模式严禁跳过！）**：`ERC=0 / DRC=0` 只是底线，**视觉检查元件摆放才是画板最核心的一步**！
-     1. **原理图「智能摆件 + 元件过多自动分页 + 视觉校验/批量移动 + 最后画边框」（切 PCB 前必过）**：
+     1. **原理图「先只放元件 + 按功能批量移动视觉调好 → 再连线/调线长 → 最后自动画边框」（切 PCB 前必过）**：
         - **多页原理图铁律（`> 48` 颗器件自动新建图纸！）**：单张 A3 图纸严禁硬塞 >48 颗器件！先跑 `sch_placer.py split-pages --blueprint sch_blueprint.json --out-dir hardware/pages --max-per-page 45` 自动按功能区切多页并把跨页连线转为同名跨页网络标，再用 `sch_builder.py place --page-index 1 / 2 / ...` **自动新建图纸并逐页画图**；
-        - **零心算自动摆件**：`sch_builder.py place` 拿到真实 `pins.json` 后，先跑 1 条 **`sch_placer.py auto`**（按真实符号尺寸自动推开拥挤器件、拉直直连引脚对、吸附 10-mil 网格）→ 再 `wire --no-zones` → `audit-live --kind sch` 看 4 张高清图 `sch_tile_*.png` → 局部微调用 `sch_placer.py align/distribute` 或 `sch_builder.py move-group` 批量平移 → 视觉无瑕后再 `sch_builder.py draw-zones` 自动画严丝合缝的细实线蓝框与标题，最后看 `sch_zone_*.png` 终审！
+        - **先摆件（无导线！）+ 视觉校验 + 按功能批量移动**：`sch_builder.py place` 放件后，先跑 `sch_placer.py auto` 自动推开拥挤件、拉直直连引脚对，再跑 **`eda_bridge.py audit-live --kind sch --stage place`**（自动跳过 ERC 防误报，切 4 张高清图 `sch_tile_*.png`）看纯元件摆放！发现某功能区偏了/挤了直接 **`sch_builder.py move-group --blueprint sch_blueprint.json --group "<功能名>" --dx ... --dy ... --pins-out pins.json`** 按功能整块批量移动并顺手刷新 `pins.json`（零扯线、速度快 3 倍！）；
+        - **再连线 & 按需微调导线长短 → 最后画边框**：摆件视觉无瑕后再跑 `sch_builder.py wire --no-zones`（支持全局 `--stub-len/--power-len/--gnd-len` 与单条 `len` 覆盖；连线后看图若某根引线过长/过短直接用 **`sch_builder.py adjust-wire --net <网名> --delta <+/-mil>`** 实时伸缩导线并同步挪动网络标/电源旗！），全部干净后再 `sch_builder.py draw-zones` 自动包蓝框与标题并看 `sch_zone_*.png` 终审！
      2. **PCB 布线前摆件视觉硬闸门（先用 `pcb_placer.py` + 视觉把元件摆好，再连线！）**：跑 `pcb_builder.py layout` 拿到真实 `pcb_pads.json` 后、**调用 `pcb_router.py` 之前**，若有任何撞件/去耦过远/接口缩进，直接跑 1 条 **`pcb_placer.py auto`**（或精确微调 `snap-edge` / `move-group` / `align` / `ring`）+ `pcb_builder.py layout --skip-import`（**3 秒快调**）→ `eda_bridge.py audit-live --kind pcb --stage layout` 看 `pcb_layout_2d.png` + 4 张象限放大图 `pcb_layout_zoom_*.png`，**直到摆件像量产成品一样舒服，才允许运行 `pcb_router.py` 连线！**
      3. **PCB 布线后双图视觉终审（交付前必过）**：跑完 `pcb_router.py` + `pcb_builder.py apply-route` 后，MUST 跑 `eda_bridge.py audit-live --kind pcb --stage routed` 并查看 `pcb_preview.png` + `pcb_2d_preview.png` + 4 张 `pcb_2d_zoom_*.png` 象限放大图，逐区确认丝印零压焊盘/过孔/重叠、45° 走线整洁、极性方向清晰、覆铜避天线完整后方可交付！
    - 任何档位交付前 MUST 实机验证嘉立创原生 **`ERC = 0`** 与 **`DRC = 0`（飞线 = 0）**，同时落盘留档 `hardware/reports/live_sch_audit.json`、`schematic_preview.png`、`live_pcb_audit.json` 与 `pcb_2d_preview.png`，严禁跳过原理图留档或伪造日志；
@@ -115,7 +116,7 @@ metadata:
 | `scripts/eda_bridge.py` | CLI 探测、`session-bind` 防串台、**一键建工程+等重载+建 Board1 `create-project`**、**官方库批量搜料 `search-parts`（`uid:'lcsc'`）**、**一键导出制造包 `export-mfg`（`Gerber.zip` + `BOM_LCSC.csv` + `PickAndPlace.csv` + `.epro2`）**、`env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live`（自动产出原理图 `sch_tile_*.png` / `sch_zone_*.png`、PCB `--stage layout` 与 `--stage routed` 双图 + 4 象限高清放大图与 `siPiAudit`） |
 | `scripts/netlist_to_board.py` | **零坐标网表一键编译器（2~4 分钟直出引擎）**：内置 70+ 立创实测基础件字典（`catalog`），将 ~40 行无坐标 `circuit.json` 0.1 秒编译成标准 A3 `sch_blueprint.json` + 防撞 `pcb_blueprint.json`（`compile`）并可一条命令联动 `turbo/speed` 全跑到底（`build`） |
 | `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
-| `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place --page-index N` 批量预取立创库 + **多页自动新建图纸** + 超长型号短名净化 + A3 红框；`wire --no-zones` 正交实线/电源地/短标/NC + 原生 ERC；**`move-group` 批量整块平移**；**`draw-zones` 视觉确认后按真实边界自动画蓝框与标题**） |
+| `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place --page-index N` 批量预取立创库 + **多页自动新建图纸** + 超长型号短名净化 + A3 红框；`wire --no-zones --stub-len/--power-len/--gnd-len` 正交实线/可调线长/电源地/短标/NC + 原生 ERC；**`move-group --group/--refs/--pins-out` 按功能区整块批量平移并刷新引脚坐标**；**`adjust-wire` 实时伸缩指定网络引线长短并联动标签/电源旗**；**`draw-zones` 视觉确认后自动画蓝框与标题**） |
 | `scripts/sch_placer.py` | **弱模型防心算原理图摆件与自动分页引擎**：`auto` 按真实 `pins.json` 符号外框自动推开拥挤件+引脚对齐+10 格吸附；`align`/`distribute` 对齐/等距分布；**`split-pages` 在器件 `>48` 颗时自动按功能区拆多张 A3 图纸并生成跨页同名网络标** |
 | `scripts/pcb_placer.py` | **弱模型防心算 PCB 摆件引擎**：`auto` 按真实 `pcb_pads.json` 自动贴边+去耦电容吸附 IC+消碰避定位孔/天线+算飞线 HPWL；`snap-edge` 精确贴板边；`move-group` 整块平移；`align` 行列对齐；`ring` 极坐标环形排布（如 8 灯环）；`score` 摆件打分 |
 | `scripts/sch_autofix.py` | 0.2 秒原理图离线体检与自动修复（`--auto-fit` 自动把器件吸附 10 格、撑大蓝框防越界、自动升 A3） |

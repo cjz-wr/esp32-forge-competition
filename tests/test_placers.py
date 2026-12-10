@@ -22,7 +22,14 @@ from scripts.pcb_placer import (
     score_pcb_placement,
     snap_component_to_edge,
 )
-from scripts.sch_builder import build_place_js
+from scripts.sch_builder import (
+    build_adjust_wire_js,
+    build_move_group_js,
+    build_place_js,
+    compile_wire_plan,
+    main as sch_builder_main,
+    resolve_blueprint_group_refs,
+)
 from scripts.sch_placer import (
     align_sch_components,
     auto_place_schematic,
@@ -218,6 +225,103 @@ class TestPlacers(unittest.TestCase):
             rc = pcb_placer_main(["auto", "--blueprint", str(f_bp), "--pads", str(f_pads), "--out", str(f_out)])
             self.assertEqual(rc, 0)
             self.assertTrue(f_out.exists())
+
+    def test_functional_group_move_and_adjustable_wire_lengths(self) -> None:
+        # 1) Functional-group selection (--group) works BEFORE blue borders exist on BOTH schematic & PCB!
+        sch_bp = {
+            "sheet_size": "A3",
+            "components": [
+                {"ref": "J1", "lcsc": "C165948", "x": 180, "y": 900, "group": "charge"},
+                {"ref": "U1", "lcsc": "C16581", "x": 360, "y": 900, "group": "charge"},
+                {"ref": "U3", "lcsc": "C6987", "x": 900, "y": 500, "group": "breath_555"},
+            ],
+            "zones": [
+                {"title": "1. Type-C 充电", "refs": ["J1", "U1"]},
+                {"title": "2. 555 呼吸核心", "refs": ["U3"]},
+            ],
+        }
+        self.assertEqual(resolve_blueprint_group_refs(sch_bp, "charge"), ["J1", "U1"])
+        self.assertEqual(resolve_blueprint_group_refs(sch_bp, "充电"), ["J1", "U1"])
+        self.assertEqual(resolve_blueprint_group_refs(sch_bp, "555"), ["U3"])
+
+        mg_js = build_move_group_js(40, -20, refs=["J1", "U1"], dump_pins=True)
+        self.assertIn("dumpPins", mg_js)
+        self.assertIn("dumpedPins", mg_js)
+        self.assertIn("ercSkipped", mg_js)
+
+        # PCB functional-group batch move
+        pcb_bp = {
+            "width_mm": 68.0,
+            "height_mm": 32.0,
+            "components": {
+                "U1": {"x_mm": 20.0, "y_mm": 18.0, "group": "charge"},
+                "C1": {"x_mm": 15.0, "y_mm": 18.0, "group": "charge"},
+                "U3": {"x_mm": 50.0, "y_mm": 16.0, "group": "breath_555"},
+            },
+        }
+        pcb_moved, pcb_sum = move_pcb_group(pcb_bp, [], 5.0, -2.0, group="charge")
+        self.assertEqual(sorted(pcb_sum["moved_refs"]), ["C1", "U1"])
+        self.assertAlmostEqual(pcb_moved["components"]["U1"]["x_mm"], 25.0, places=1)
+        self.assertAlmostEqual(pcb_moved["components"]["U3"]["x_mm"], 50.0, places=1)
+
+        # 2) Adjustable wire / stub lengths (global --stub-len/--power-len/--gnd-len + per-entry `len` + live `adjust-wire`)
+        wire_bp = {
+            "sheet_size": "A3",
+            "components": [{"ref": "R1", "lcsc": "C21190", "x": 500, "y": 500}],
+            "power_rails": [{"net": "+3V3", "pins": [["R1", "3"]]}],
+            "gnd_pins": [["R1", "4", 50]],
+            "cross_labels": [
+                {"net": "SIG_DEFAULT", "pins": [["R1", "2"]]},
+                {"net": "SIG_CUSTOM", "pins": [["R1", "1"]], "len": 70},
+            ],
+        }
+        pins = {
+            "pageUuid": "p1",
+            "components": [{
+                "ref": "R1",
+                "pins": [
+                    {"num": "1", "x": 480, "y": 500, "rot": 180},
+                    {"num": "2", "x": 520, "y": 500, "rot": 0},
+                    {"num": "3", "x": 500, "y": 520, "rot": 90},
+                    {"num": "4", "x": 500, "y": 480, "rot": 270},
+                ],
+            }],
+        }
+        plan = compile_wire_plan(wire_bp, pins, stub_len_override=50.0, power_len_override=40.0, gnd_len_override=30.0)
+        lbls = {l["net"]: l for l in plan["labels"]}
+        # Default right stub extended from 30 -> 50 (520 + 50 = 570)
+        self.assertEqual(lbls["SIG_DEFAULT"]["x"], 570.0)
+        # Per-entry custom `len: 70` overrides global stub_len (480 - 70 = 410)
+        self.assertEqual(lbls["SIG_CUSTOM"]["x"], 410.0)
+        # Global power_len_override=40 (520 + 40 = 560) & per-entry gnd len=50 (480 - 50 = 430)
+        f_pwr = next(f for f in plan["flags"] if f["kind"] == "Power")
+        f_gnd = next(f for f in plan["flags"] if f["kind"] == "Ground")
+        self.assertEqual(f_pwr["y"], 560.0)
+        self.assertEqual(f_gnd["y"], 430.0)
+
+        # Live adjust-wire JS & CLI dry-run
+        aw_js = build_adjust_wire_js("B_MINUS", 30.0, ref="U2")
+        self.assertIn("sch_PrimitiveWire.delete", aw_js)
+        self.assertIn("sch_PrimitiveWire.create", aw_js)
+        self.assertIn("createNetLabel", aw_js)
+        self.assertNotIn("setState_Line", aw_js)
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            aw_out = tdp / "aw.js"
+            self.assertEqual(sch_builder_main(["adjust-wire", "--net", "B_MINUS", "--delta", "30", "--ref", "U2", "--dry-run", str(aw_out)]), 0)
+            self.assertTrue(aw_out.exists())
+            bp_f = tdp / "sch_bp.json"
+            mg_out = tdp / "mg.js"
+            bp_f.write_text(json.dumps(sch_bp, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(
+                sch_builder_main([
+                    "move-group", "--blueprint", str(bp_f), "--group", "充电",
+                    "--dx", "60", "--dy", "0", "--pins-out", str(tdp / "pins.json"),
+                    "--dry-run", str(mg_out),
+                ]),
+                0,
+            )
+            self.assertIn('"J1"', mg_out.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

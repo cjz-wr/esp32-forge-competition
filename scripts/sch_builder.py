@@ -415,8 +415,15 @@ def _orthogonal_l_segments(p1: Tuple[float, float], p2: Tuple[float, float]) -> 
     return [[x1, y1, x2, y1], [x2, y1, x2, y2]]
 
 
-def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Compile deterministic orthogonal wires, wired Power/GND flags, fixed-stub labels & NC list."""
+def compile_wire_plan(
+    bp: Dict[str, Any],
+    pins_data: Dict[str, Any],
+    *,
+    stub_len_override: Optional[float] = None,
+    power_len_override: Optional[float] = None,
+    gnd_len_override: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Compile deterministic orthogonal wires, wired Power/GND flags, configurable-length stubs & NC list."""
     pins_by_ref: Dict[str, List[Dict[str, Any]]] = {}
     for c in pins_data.get("components", []):
         pins_by_ref[str(c["ref"])] = c.get("pins", [])
@@ -425,6 +432,10 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
     flags_out: List[Dict[str, Any]] = []
     labels_out: List[Dict[str, Any]] = []
     unresolved: List[str] = []
+    pwr_stem_default = float(power_len_override if power_len_override is not None else bp.get("power_stub_len", 20.0))
+    pwr_stem_default = max(10.0, min(80.0, round(pwr_stem_default / 10.0) * 10.0))
+    gnd_stem_default = float(gnd_len_override if gnd_len_override is not None else bp.get("gnd_stub_len", 20.0))
+    gnd_stem_default = max(10.0, min(80.0, round(gnd_stem_default / 10.0) * 10.0))
 
     # 1. Local direct signal wires (connect every pin in sequence via orthogonal L-routing)
     for wspec in bp.get("wires", []):
@@ -498,7 +509,7 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
         )
         if not is_crowded_pwr:
             for net, px, py in v_sorted:
-                fy = round(py + 20.0, 1)
+                fy = round(py + pwr_stem_default, 1)
                 wires_out.append({"net": net, "seg": [px, py, px, fy]})
                 flags_out.append({"kind": "Power", "net": net, "x": px, "y": fy, "rot": 0})
                 pwr_vert_by_net.setdefault(net, []).append((px, fy))
@@ -534,9 +545,15 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
     used_gnd: set = set()
     gnd_side_groups: Dict[Tuple[str, int], List[Tuple[float, float]]] = {}
     for item in bp.get("gnd_pins", []):
-        if len(item) < 2:
-            continue
-        ref, pkey = str(item[0]), str(item[1])
+        if isinstance(item, dict):
+            ref, pkey = str(item.get("ref", "")), str(item.get("pin", ""))
+            custom_gnd_len = float(item["len"]) if item.get("len") is not None else gnd_stem_default
+        else:
+            if len(item) < 2:
+                continue
+            ref, pkey = str(item[0]), str(item[1])
+            custom_gnd_len = float(item[2]) if len(item) >= 3 and item[2] is not None else gnd_stem_default
+        custom_gnd_len = max(10.0, min(80.0, round(custom_gnd_len / 10.0) * 10.0))
         p = _resolve_pin(pins_by_ref, ref, pkey, used_gnd)
         if not p:
             unresolved.append(f"gnd:{ref}.{pkey}")
@@ -546,7 +563,7 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
         if dx != 0:
             gnd_side_groups.setdefault((ref, dx), []).append((px, py))
         elif dy <= 0:
-            fy = round(py - 20.0, 1)
+            fy = round(py - custom_gnd_len, 1)
             wires_out.append({"net": "GND", "seg": [px, py, px, fy]})
             flags_out.append({"kind": "Ground", "net": "GND", "x": px, "y": fy, "rot": 0})
         else:
@@ -664,15 +681,14 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
                 for seg in _orthogonal_l_segments(pts[i], pts[i + 1]):
                     wires_out.append({"net": net, "seg": seg})
 
-    # 4. Cross-zone bus labels:
-    #    - Horizontal side pins (dx != 0): fixed 30-unit stub on 10-grid
-    #    - Vertical top/bottom pins (dx == 0): when >= 2 crowded pins sit < 50 units apart (e.g., U1 bottom pins),
-    #      auto fan-out outward (left half bends left, right half bends right) with 20-unit row spacing & ZERO crossings!
-    stub_len = float(bp.get("label_stub_len", 30.0))
-    stub_len = max(20.0, min(40.0, round(stub_len / 10.0) * 10.0))
-    vert_label_groups: Dict[Tuple[str, int], List[Tuple[str, float, float]]] = {}
+    # 4. Cross-zone bus labels (supports global --stub-len / label_stub_len AND per-entry `len` override!):
+    stub_len = float(stub_len_override if stub_len_override is not None else bp.get("label_stub_len", 30.0))
+    stub_len = max(10.0, min(120.0, round(stub_len / 10.0) * 10.0))
+    vert_label_groups: Dict[Tuple[str, int], List[Tuple[str, float, float, float]]] = {}
     for lbl in bp.get("cross_labels", []):
         net = str(lbl.get("net", ""))
+        entry_len_raw = lbl.get("len")
+        entry_len = max(10.0, min(120.0, round(float(entry_len_raw) / 10.0) * 10.0)) if entry_len_raw is not None else None
         used_lbl: set = set()
         for ref, pkey in lbl.get("pins", []):
             p = _resolve_pin(pins_by_ref, str(ref), str(pkey), used_lbl)
@@ -682,12 +698,10 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             px, py = round(float(p["x"]), 1), round(float(p["y"]), 1)
             dx, dy = _pin_dir(p.get("rot", 0))
             if dx != 0:
-                # JLCEDA createNetLabel renders text LEFT-ALIGNED (extending rightward ~6.5 units/char).
-                # For LEFT-facing pins (dx < 0), dynamically extend stub so label text stops cleanly BEFORE the pin & component body,
-                # while clamping strictly short of any neighbor pin on the same horizontal row (ZERO collinear OVERLAP-SHORT!).
-                if dx < 0:
+                if entry_len is not None:
+                    eff_stub = entry_len
+                elif dx < 0:
                     eff_stub = min(90.0, max(stub_len, math.ceil((len(net) * 6.5 + 18.0) / 10.0) * 10.0))
-                    # Find closest foreign pin strictly to the left on the same horizontal line
                     nearest_left_x = None
                     for oref, oplist in pins_by_ref.items():
                         if oref == str(ref):
@@ -707,7 +721,7 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
                 wires_out.append({"net": net, "seg": [px, py, ex, ey]})
                 labels_out.append({"net": net, "x": ex, "y": ey})
             else:
-                vert_label_groups.setdefault((str(ref), dy), []).append((net, px, py))
+                vert_label_groups.setdefault((str(ref), dy), []).append((net, px, py, entry_len if entry_len is not None else stub_len))
 
     for (_, dy), items in vert_label_groups.items():
         items_sorted = sorted(items, key=lambda it: it[1])
@@ -715,24 +729,24 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             abs(items_sorted[i + 1][1] - items_sorted[i][1]) < 50.0 for i in range(len(items_sorted) - 1)
         )
         if not is_crowded:
-            for net, px, py in items_sorted:
-                ey = round(py + dy * stub_len, 1)
+            for net, px, py, s_len in items_sorted:
+                ey = round(py + dy * s_len, 1)
                 wires_out.append({"net": net, "seg": [px, py, px, ey]})
                 labels_out.append({"net": net, "x": px, "y": ey})
         else:
             min_x = items_sorted[0][1]
             max_x = items_sorted[-1][1]
             mid = len(items_sorted) // 2
-            left_grp = items_sorted[:mid]              # outermost = index 0 (shortest drop)
-            right_grp = list(reversed(items_sorted[mid:]))  # outermost = index 0 (shortest drop)
-            for lvl, (net, px, py) in enumerate(left_grp):
+            left_grp = items_sorted[:mid]
+            right_grp = list(reversed(items_sorted[mid:]))
+            for lvl, (net, px, py, _) in enumerate(left_grp):
                 drop = 20.0 + lvl * 20.0
                 ey = round(py + dy * drop, 1)
                 ex = round(min_x - 30.0, 1)
                 wires_out.append({"net": net, "seg": [px, py, px, ey]})
                 wires_out.append({"net": net, "seg": [px, ey, ex, ey]})
                 labels_out.append({"net": net, "x": ex, "y": ey})
-            for lvl, (net, px, py) in enumerate(right_grp):
+            for lvl, (net, px, py, _) in enumerate(right_grp):
                 drop = 20.0 + lvl * 20.0
                 ey = round(py + dy * drop, 1)
                 ex = round(max_x + 30.0, 1)
@@ -1087,6 +1101,53 @@ def apply_blueprint_group_move(
     }
 
 
+def resolve_blueprint_group_refs(bp: Dict[str, Any], group_query: str) -> List[str]:
+    """Resolve schematic component refs by functional group name (matches component.group/func/role,
+    top-level bp.groups, or zones[].title -> zones[].refs / box). Works even BEFORE blue zone borders exist!"""
+    q = str(group_query or "").strip().lower()
+    if not q:
+        return []
+    out: List[str] = []
+    seen: set = set()
+    comps = bp.get("components", [])
+    for c in comps:
+        ref = str(c.get("ref", "")).strip()
+        if not ref:
+            continue
+        tags = " ".join(str(c.get(k, "")) for k in ("group", "func", "role", "section", "zone")).lower()
+        if q in tags and ref not in seen:
+            out.append(ref)
+            seen.add(ref)
+    for gname, grefs in (bp.get("groups") or {}).items():
+        if q in str(gname).lower() and isinstance(grefs, list):
+            for r in grefs:
+                rs = str(r).strip()
+                if rs and rs not in seen:
+                    out.append(rs)
+                    seen.add(rs)
+    for z in bp.get("zones", []):
+        title = str(z.get("title", "")).lower()
+        if q not in title:
+            continue
+        zrefs = z.get("refs") or []
+        if zrefs:
+            for r in zrefs:
+                rs = str(r).strip()
+                if rs and rs not in seen:
+                    out.append(rs)
+                    seen.add(rs)
+        elif all(k in z for k in ("x", "y", "w", "h")):
+            zx0, zy1 = float(z["x"]), float(z["y"])
+            zx1, zy0 = zx0 + float(z["w"]), zy1 - float(z["h"])
+            for c in comps:
+                ref = str(c.get("ref", "")).strip()
+                cx, cy = float(c.get("x", 0)), float(c.get("y", 0))
+                if ref and ref not in seen and zx0 - 15 <= cx <= zx1 + 15 and zy0 - 15 <= cy <= zy1 + 15:
+                    out.append(ref)
+                    seen.add(ref)
+    return out
+
+
 def build_move_group_js(
     dx: float,
     dy: float,
@@ -1097,9 +1158,11 @@ def build_move_group_js(
     page_uuid: str = "",
     margin: float = 25.0,
     include_zone_box: bool = True,
+    dump_pins: bool = False,
 ) -> str:
     """Build JLCEDA Pro JS to atomically move a selected schematic group (components, flags, wires,
-    net labels, zone rectangles, and titles) by (dx, dy) while preserving cross-boundary wires."""
+    net labels, zone rectangles, and titles) by (dx, dy) while preserving cross-boundary wires.
+    When `dump_pins=True` (pre-wire placement stage), also returns fresh live pin coordinates!"""
     cfg = {
         "dx": round(float(dx), 2),
         "dy": round(float(dy), 2),
@@ -1109,6 +1172,7 @@ def build_move_group_js(
         "pageUuid": str(page_uuid or "").strip(),
         "margin": round(float(margin), 2),
         "includeZoneBox": bool(include_zone_box),
+        "dumpPins": bool(dump_pins),
     }
     cfg_json = json.dumps(cfg, ensure_ascii=False)
     return f"""
@@ -1414,9 +1478,41 @@ for (const item of standaloneLabels) {{
 await eda.sch_Document.save();
 await eda.sch_Netlist.getNetlist().catch(() => '');
 await new Promise(r => setTimeout(r, 800));
-const ercPassed = await eda.sch_Drc.check(true, false, false);
-const ercDetails = ercPassed ? [] : await eda.sch_Drc.check(true, false, true);
+const hasWiresOnPage = (await eda.sch_PrimitiveWire.getAll().catch(() => []) || []).length > 0;
+const ercPassed = hasWiresOnPage ? await eda.sch_Drc.check(true, false, false) : true;
+const ercDetails = (!hasWiresOnPage || ercPassed) ? [] : await eda.sch_Drc.check(true, false, true);
 const overlaps = await eda.sch_Document.checkComponentOverlaps().catch(() => []);
+let dumpedPins = null;
+if (cfg.dumpPins) {{
+  const postComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => []) || []).filter(Boolean);
+  const compList = [];
+  for (const c of postComps) {{
+    const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+    if (ct === 'sheet' || ct === 'netflag' || ct === 'netport') continue;
+    const ref = String(c.getState_Designator ? c.getState_Designator() : '').trim();
+    if (!ref) continue;
+    const pid = String(c.getState_PrimitiveId());
+    const rawPins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(pid).catch(() => []);
+    compList.push({{
+      ref,
+      pid,
+      x: c.getState_X(),
+      y: c.getState_Y(),
+      pins: (Array.isArray(rawPins) ? rawPins : []).map(p => ({{
+        num: String(p.getState_PinNumber()),
+        name: String(p.getState_PinName ? p.getState_PinName() : ''),
+        x: p.getState_X(),
+        y: p.getState_Y(),
+        rot: p.getState_Rotation ? p.getState_Rotation() : 0,
+      }})),
+    }});
+  }}
+  let curPageUuid = cfg.pageUuid;
+  if (!curPageUuid) {{
+    try {{ const pi = await eda.dmt_Schematic.getCurrentSchematicPageInfo(); if (pi && pi.uuid) curPageUuid = pi.uuid; }} catch (e) {{}}
+  }}
+  dumpedPins = {{ pageUuid: curPageUuid || '', placed_count: compList.length, components: compList }};
+}}
 return {{
   ok: true,
   dx, dy,
@@ -1429,9 +1525,160 @@ return {{
   movedRects,
   movedTexts,
   movedNetLabels,
+  ercSkipped: !hasWiresOnPage,
   ercPassed,
   ercCount: (ercDetails || []).reduce((acc, g) => acc + (g.count || 1), 0),
-  overlaps
+  overlaps,
+  dumpedPins
+}};
+""".strip()
+
+
+def build_adjust_wire_js(
+    net: str,
+    delta: float,
+    *,
+    ref: str = "",
+    page_uuid: str = "",
+    min_len: float = 10.0,
+) -> str:
+    """Build JLCEDA Pro JS to extend (+delta) or shorten (-delta) schematic stub wires belonging to `net`
+    (optionally filtered to stubs attached to component `ref`) while moving attached NetFlags/NetLabels cleanly."""
+    snap_d = round(round(float(delta) / 10.0) * 10.0, 2)
+    cfg_json = json.dumps(
+        {
+            "net": str(net or "").strip(),
+            "delta": snap_d,
+            "ref": str(ref or "").strip().upper(),
+            "pageUuid": str(page_uuid or "").strip(),
+            "minLen": max(10.0, round(float(min_len), 1)),
+        },
+        ensure_ascii=False,
+    )
+    return f"""
+// Auto-generated by ESP32-Forge scripts/sch_builder.py (adjust-wire)
+const cfg = {cfg_json};
+if (cfg.pageUuid) {{
+  const tab = await eda.dmt_EditorControl.openDocument(cfg.pageUuid);
+  await Promise.race([
+    eda.dmt_EditorControl.waitForDocumentReady(tab).catch(() => {{}}),
+    new Promise(r => setTimeout(r, 3500)),
+  ]);
+}}
+const targetNetU = cfg.net.toUpperCase();
+const allComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => []) || []).filter(Boolean);
+const allWires = (await eda.sch_PrimitiveWire.getAll().catch(() => []) || []).filter(Boolean);
+const allAttrs = (await eda.sch_PrimitiveAttribute.getAll().catch(() => []) || []).filter(Boolean);
+const allCompIds = new Set(allComps.map(c => String(c.getState_PrimitiveId())));
+
+// Collect component pin locations & NetFlag locations
+const pinPts = [];
+const filterPinPts = [];
+const flags = [];
+for (const c of allComps) {{
+  const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+  if (ct.includes('sheet')) continue;
+  if (ct === 'netflag' || ct === 'netport') {{
+    const fn = String((c.getState_Net ? c.getState_Net() : '') || (c.getState_Name ? c.getState_Name() : '') || '').trim();
+    flags.push({{ c, net: fn, x: Number(c.getState_X()), y: Number(c.getState_Y()) }});
+    continue;
+  }}
+  const des = String(c.getState_Designator ? c.getState_Designator() : '').trim().toUpperCase();
+  const pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(String(c.getState_PrimitiveId())).catch(() => []);
+  for (const p of (Array.isArray(pins) ? pins : [])) {{
+    const pt = [Number(p.getState_X()), Number(p.getState_Y())];
+    pinPts.push(pt);
+    if (!cfg.ref || des === cfg.ref) filterPinPts.push(pt);
+  }}
+}}
+
+// Snapshot wire-attached NetLabels
+const labelsByWire = {{}};
+for (const a of allAttrs) {{
+  const pid = String(a.getState_ParentPrimitiveId ? a.getState_ParentPrimitiveId() : '');
+  const key = String(a.getState_Key ? a.getState_Key() : '');
+  const val = String(a.getState_Value ? a.getState_Value() : '').trim();
+  if (key === 'Name' && val && pid && !allCompIds.has(pid)) {{
+    if (!labelsByWire[pid]) labelsByWire[pid] = [];
+    labelsByWire[pid].push({{ x: Number(a.getState_X()), y: Number(a.getState_Y()), net: val }});
+  }}
+}}
+
+const nearAny = (x, y, pts, tol = 2.0) => pts.some(p => Math.hypot(p[0] - x, p[1] - y) <= tol);
+const wiresToDelete = [];
+const segsToCreate = [];
+const labelsToCreate = [];
+const flagMoves = [];
+let adjustedWires = 0;
+
+for (const w of allWires) {{
+  const wid = String(w.getState_PrimitiveId());
+  const raw = w.getState_Line ? w.getState_Line() : [];
+  const flat = (Array.isArray(raw) && Array.isArray(raw[0])) ? raw.flat() : (Array.isArray(raw) ? raw : []);
+  if (flat.length !== 4) continue; // Only resize clean 2-point single-segment stub wires
+  const [x1, y1, x2, y2] = flat.map(Number);
+  const wnet = String(w.getState_Net ? w.getState_Net() : '').trim().toUpperCase();
+  const wLbls = labelsByWire[wid] || [];
+  const end1Flag = flags.find(f => Math.hypot(f.x - x1, f.y - y1) <= 2.5);
+  const end2Flag = flags.find(f => Math.hypot(f.x - x2, f.y - y2) <= 2.5);
+  const matchedNet =
+    wnet === targetNetU ||
+    wLbls.some(l => l.net.toUpperCase() === targetNetU) ||
+    (end1Flag && end1Flag.net.toUpperCase() === targetNetU) ||
+    (end2Flag && end2Flag.net.toUpperCase() === targetNetU);
+  if (!matchedNet) continue;
+
+  const p1IsPin = nearAny(x1, y1, pinPts);
+  const p2IsPin = nearAny(x2, y2, pinPts);
+  if (p1IsPin === p2IsPin) continue; // Must have exactly 1 pin end and 1 free/flag/label end!
+  const [ax, ay, bx, by] = p1IsPin ? [x1, y1, x2, y2] : [x2, y2, x1, y1];
+  if (cfg.ref && !nearAny(ax, ay, filterPinPts)) continue;
+
+  const vx = bx - ax, vy = by - ay;
+  const curLen = Math.hypot(vx, vy);
+  if (curLen < 1.0) continue;
+  const newLen = Math.max(cfg.minLen, Math.round((curLen + cfg.delta) / 10) * 10);
+  const ux = vx / curLen, uy = vy / curLen;
+  const nbx = Math.round((ax + ux * newLen) * 10) / 10;
+  const nby = Math.round((ay + uy * newLen) * 10) / 10;
+  const sdx = nbx - bx, sdy = nby - by;
+  if (Math.abs(sdx) < 0.1 && Math.abs(sdy) < 0.1) continue;
+
+  wiresToDelete.push(wid);
+  segsToCreate.push([ax, ay, nbx, nby]);
+  for (const l of wLbls) {{
+    labelsToCreate.push({{ x: Math.round((l.x + sdx) * 10) / 10, y: Math.round((l.y + sdy) * 10) / 10, net: l.net }});
+  }}
+  const attachedFlag = p1IsPin ? end2Flag : end1Flag;
+  if (attachedFlag) {{
+    flagMoves.push({{ c: attachedFlag.c, x: nbx, y: nby }});
+  }}
+  adjustedWires++;
+}}
+
+if (wiresToDelete.length) await eda.sch_PrimitiveWire.delete(wiresToDelete);
+for (const s of segsToCreate) await eda.sch_PrimitiveWire.create([s]);
+for (const fm of flagMoves) {{
+  fm.c.setState_X(fm.x);
+  fm.c.setState_Y(fm.y);
+  await fm.c.done();
+}}
+for (const l of labelsToCreate) await eda.sch_PrimitiveAttribute.createNetLabel(l.x, l.y, l.net);
+
+await eda.sch_Document.save();
+await eda.sch_Netlist.getNetlist().catch(() => '');
+await new Promise(r => setTimeout(r, 600));
+const ercPassed = await eda.sch_Drc.check(true, false, false);
+const ercDetails = ercPassed ? [] : await eda.sch_Drc.check(true, false, true);
+return {{
+  ok: true,
+  net: cfg.net,
+  delta: cfg.delta,
+  adjustedWires,
+  movedFlags: flagMoves.length,
+  movedLabels: labelsToCreate.length,
+  ercPassed,
+  ercCount: (ercDetails || []).reduce((acc, g) => acc + (g.count || 1), 0),
 }};
 """.strip()
 
@@ -1700,8 +1947,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_wr.add_argument("--blueprint", required=True, help="Path to sch_blueprint.json")
     p_wr.add_argument("--pins", required=True, help="Path to pins.json produced by `place`")
     p_wr.add_argument("--no-zones", action="store_true", help="Skip drawing blue zone borders & notes (visual-first workflow: inspect/move-group first, then run `draw-zones`)")
+    p_wr.add_argument("--stub-len", type=float, default=None, help="Global cross-label wire stub length in mil (10..120, default 30)")
+    p_wr.add_argument("--power-len", type=float, default=None, help="Global Power NetFlag wire stem length in mil (10..80, default 20)")
+    p_wr.add_argument("--gnd-len", type=float, default=None, help="Global GND NetFlag wire stem length in mil (10..80, default 20)")
     p_wr.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
     p_wr.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
+
+    p_aw = sub.add_parser("adjust-wire", help="Extend (+delta) or shorten (-delta) live schematic stub wires for a net while shifting attached NetFlags/NetLabels")
+    p_aw.add_argument("--net", required=True, help="Target net name (e.g. 'B_MINUS', 'VBAT_SW', 'GND')")
+    p_aw.add_argument("--delta", type=float, required=True, help="Length delta in schematic mil (+30 extends, -20 shortens, snapped to 10-mil grid)")
+    p_aw.add_argument("--ref", default="", help="Optional component ref to narrow adjustment to stubs on that part (e.g. 'U2')")
+    p_aw.add_argument("--min-len", type=float, default=10.0, help="Minimum resulting stub length in mil (default 10)")
+    p_aw.add_argument("--page-uuid", default="", help="Optional schematic page UUID")
+    p_aw.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
+    p_aw.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
 
     p_dz = sub.add_parser("draw-zones", help="Auto-fit and draw crisp SOLID-line blue zone borders + titles + notes AFTER visual review & move-group")
     p_dz.add_argument("--blueprint", required=True, help="Path to sch_blueprint.json (zones may specify explicit `refs` or initial rough boxes)")
@@ -1713,9 +1972,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_dz.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
     p_dz.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
 
-    p_mg = sub.add_parser("move-group", help="Select a schematic block (--zone / --box / --refs) and move components, wires, flags, labels & zone frame atomically")
+    p_mg = sub.add_parser("move-group", help="Select a schematic block (--group / --zone / --box / --refs) and move components, wires, flags, labels & zone frame atomically")
     p_mg.add_argument("--dx", type=float, required=True, help="X offset in schematic mil (auto-snapped to 10-mil grid unless --no-snap)")
     p_mg.add_argument("--dy", type=float, required=True, help="Y offset in schematic mil (auto-snapped to 10-mil grid unless --no-snap)")
+    p_mg.add_argument("--group", help="Functional group name from --blueprint (matches component.group/func/role or zones[].title+refs; works BEFORE borders exist!)")
     p_mg.add_argument("--zone", help="Substring of functional zone title to select & move as a whole")
     p_mg.add_argument("--box", help="Selection rectangle 'x0,y0,x1,y1' in schematic coordinates")
     p_mg.add_argument("--refs", help="Comma-separated component designators to move together (e.g. 'U3,Q2,Q3,R8,C4')")
@@ -1723,52 +1983,85 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_mg.add_argument("--margin", type=float, default=25.0, help="Auto bounding-box margin around --refs pins (default 25 mil)")
     p_mg.add_argument("--exclude-zone-box", action="store_true", help="Do not move enclosing zone rectangles/title texts")
     p_mg.add_argument("--no-snap", action="store_true", help="Disable automatic 10-mil schematic grid snapping on dx/dy")
-    p_mg.add_argument("--blueprint", help="Optional sch_blueprint.json to keep in sync with the group move")
+    p_mg.add_argument("--blueprint", help="Optional sch_blueprint.json to keep in sync with the group move (required for --group)")
     p_mg.add_argument("--out", help="Output path for updated sch_blueprint.json (defaults to overwriting --blueprint)")
+    p_mg.add_argument("--pins-out", help="Optional path to re-dump updated live pin coordinates JSON after moving (great for pre-wire visual placement!)")
     p_mg.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run or blueprint-only mode)")
     p_mg.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
 
     args = parser.parse_args(argv)
 
+    if args.cmd == "adjust-wire":
+        js = build_adjust_wire_js(args.net, args.delta, ref=args.ref, page_uuid=args.page_uuid, min_len=args.min_len)
+        if args.dry_run:
+            Path(args.dry_run).write_text(js + "\n", encoding="utf-8")
+            print(json.dumps({"ok": True, "dry_run": args.dry_run, "net": args.net, "delta": args.delta}, ensure_ascii=False, indent=2))
+            return 0
+        if not args.session:
+            print(json.dumps({"ok": False, "error": "--session is required unless --dry-run is set"}))
+            return 2
+        res = invoke_js_body(args.session, js, timeout_ms=120000)
+        val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
+        if res.get("ok") and isinstance(val, dict):
+            print(json.dumps(val, ensure_ascii=False, indent=2))
+            return 0 if val.get("ok") and val.get("ercPassed") else 1
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
+
     if args.cmd == "move-group":
-        if not (args.zone or args.box or args.refs):
-            print(json.dumps({"ok": False, "error": "Provide at least one selector: --zone, --box, or --refs"}, ensure_ascii=False))
+        if not (args.group or args.zone or args.box or args.refs):
+            print(json.dumps({"ok": False, "error": "Provide at least one selector: --group, --zone, --box, or --refs"}, ensure_ascii=False))
             return 2
         dx, dy = snap_sch_delta(args.dx, args.dy, grid=10.0, snap=not args.no_snap)
         box_t = parse_box_arg(args.box) if args.box else None
-        refs_l = [r.strip() for r in args.refs.split(",") if r.strip()] if args.refs else None
+        refs_l: List[str] = [r.strip() for r in args.refs.split(",") if r.strip()] if args.refs else []
         include_zb = not args.exclude_zone_box
 
         bp_summary = None
         if args.blueprint:
             bp_in = json.loads(Path(args.blueprint).read_text(encoding="utf-8"))
+            if args.group:
+                grp_refs = resolve_blueprint_group_refs(bp_in, args.group)
+                for gr in grp_refs:
+                    if gr not in refs_l:
+                        refs_l.append(gr)
             bp_out, bp_summary = apply_blueprint_group_move(
-                bp_in, dx, dy, box=box_t, refs=refs_l, zone=args.zone, include_zone_box=include_zb
+                bp_in, dx, dy, box=box_t, refs=refs_l or None, zone=args.zone, include_zone_box=include_zb
             )
             out_path = Path(args.out or args.blueprint)
             out_path.write_text(json.dumps(bp_out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        elif args.group:
+            print(json.dumps({"ok": False, "error": "--group requires --blueprint sch_blueprint.json to resolve functional group refs"}, ensure_ascii=False))
+            return 2
 
         js = build_move_group_js(
-            dx, dy, box=box_t, refs=refs_l, zone=args.zone,
+            dx, dy, box=box_t, refs=refs_l or None, zone=args.zone,
             page_uuid=args.page_uuid, margin=args.margin, include_zone_box=include_zb,
+            dump_pins=bool(args.pins_out),
         )
         if args.dry_run:
             Path(args.dry_run).write_text(js + "\n", encoding="utf-8")
-            print(json.dumps({"ok": True, "dry_run": args.dry_run, "dx": dx, "dy": dy, "blueprint_sync": bp_summary}, ensure_ascii=False, indent=2))
+            print(json.dumps({"ok": True, "dry_run": args.dry_run, "dx": dx, "dy": dy, "resolved_refs": refs_l, "blueprint_sync": bp_summary}, ensure_ascii=False, indent=2))
             return 0
         if not args.session:
             if bp_summary is not None:
-                print(json.dumps({"ok": True, "mode": "blueprint_only", "blueprint_sync": bp_summary}, ensure_ascii=False, indent=2))
+                print(json.dumps({"ok": True, "mode": "blueprint_only", "resolved_refs": refs_l, "blueprint_sync": bp_summary}, ensure_ascii=False, indent=2))
                 return 0
             print(json.dumps({"ok": False, "error": "--session is required unless --dry-run or --blueprint is set"}))
             return 2
         res = invoke_js_body(args.session, js, timeout_ms=120000)
         val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
         if res.get("ok") and isinstance(val, dict):
+            dumped = val.pop("dumpedPins", None)
+            if args.pins_out and isinstance(dumped, dict):
+                p_out = Path(args.pins_out)
+                p_out.parent.mkdir(parents=True, exist_ok=True)
+                p_out.write_text(json.dumps(dumped, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                val["pins_out"] = str(p_out)
             if bp_summary is not None:
                 val["blueprint_sync"] = bp_summary
             print(json.dumps(val, ensure_ascii=False, indent=2))
-            return 0 if val.get("ok") and val.get("ercPassed") else 1
+            return 0 if val.get("ok") and (val.get("ercPassed") or val.get("ercSkipped")) else 1
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1
 
@@ -1850,7 +2143,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "wire":
         pins_data = json.loads(Path(args.pins).read_text(encoding="utf-8"))
-        plan = compile_wire_plan(bp, pins_data)
+        plan = compile_wire_plan(
+            bp,
+            pins_data,
+            stub_len_override=args.stub_len,
+            power_len_override=args.power_len,
+            gnd_len_override=args.gnd_len,
+        )
         js = build_wire_js(plan, skip_zones=bool(getattr(args, "no_zones", False)))
         if args.dry_run:
             Path(args.dry_run).write_text(js + "\n", encoding="utf-8")

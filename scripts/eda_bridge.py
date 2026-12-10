@@ -1269,7 +1269,7 @@ def main() -> int:
     p_audit = sub.add_parser("audit-live", help="Zero-JS built-in native ERC/DRC check + PNG preview & high-res zone/quadrant crops")
     p_audit.add_argument("--session", required=True)
     p_audit.add_argument("--kind", choices=["sch", "pcb"], required=True)
-    p_audit.add_argument("--stage", choices=["auto", "layout", "routed"], default="auto", help="PCB visual audit stage: 'layout' (pre-route placement visual gate) or 'routed' (post-route)")
+    p_audit.add_argument("--stage", choices=["auto", "place", "layout", "routed"], default="auto", help="Visual audit stage: sch 'place' (pre-wire visual gate, skips ERC), pcb 'layout' (pre-route visual gate), or 'routed'")
     p_audit.add_argument("--out-dir", required=True, help="Directory to save JSON report, full PNG preview and high-res zoomed crops")
 
     p_sp = sub.add_parser("search-parts", help="Zero-JS batch search in JLCEDA Official System Library (uid='lcsc' ONLY)")
@@ -1378,7 +1378,15 @@ def main() -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1
     if args.cmd == "audit-live":
-        js = BUILTIN_AUDIT_SCH_JS if args.kind == "sch" else BUILTIN_AUDIT_PCB_JS
+        stage = getattr(args, "stage", "auto")
+        if args.kind == "sch" and stage == "place":
+            # Pre-wire placement visual gate: skip ERC so weak models never panic before wires are drawn!
+            js = BUILTIN_AUDIT_SCH_JS.replace(
+                "const ercPassed = await eda.sch_Drc.check(true, false, false);\nconst ercDetails = await eda.sch_Drc.check(true, false, true);",
+                "const ercPassed = true;\nconst ercDetails = [];",
+            )
+        else:
+            js = BUILTIN_AUDIT_SCH_JS if args.kind == "sch" else BUILTIN_AUDIT_PCB_JS
         audit_timeout = 120000 if args.kind == "pcb" else 90000
         res = invoke_js_body(args.session, js, timeout_ms=audit_timeout)
         val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
@@ -1387,8 +1395,12 @@ def main() -> int:
             out_dir.mkdir(parents=True, exist_ok=True)
             png_b64 = val.pop("pngBase64", "")
             png2d_b64 = val.pop("png2dBase64", "")
-            stage = getattr(args, "stage", "auto")
-            if args.kind == "sch":
+            if args.kind == "sch" and stage == "place":
+                val["stage"] = "place"
+                val["ercSkipped"] = True
+                png_name = "sch_layout_preview.png"
+                rep_name = "live_sch_place_audit.json"
+            elif args.kind == "sch":
                 png_name = "schematic_preview.png"
                 rep_name = "live_sch_audit.json"
             elif stage == "layout":
@@ -1436,21 +1448,30 @@ def main() -> int:
             if pcb_zoom_crops:
                 out_obj["pcb_zoom_crops"] = pcb_zoom_crops
             if args.kind == "sch":
-                if not (val.get("zones") or []):
+                if stage == "place":
+                    out_obj["pre_wire_visual_gate"] = True
+                    out_obj["visual_checklist"] = [
+                        "1. PRE-WIRE PLACEMENT VISUAL GATE: inspect sch_layout_preview.png AND all 4 sch_tile_*.png BEFORE drawing any wires!",
+                        "2. Check functional grouping, left->right signal flow, pin alignment (R->LED straight lines) and generous spacing between parts.",
+                        "3. Batch-move any functional group cleanly with `sch_builder.py move-group --blueprint sch_blueprint.json --group <name> --dx ... --dy ... --pins-out pins.json` (or `sch_placer.py align/distribute`).",
+                        "4. Verify ZERO overlong part display names collide with neighbors.",
+                        "5. ONLY AFTER component placement is spotless, run `sch_builder.py wire --no-zones`, adjust any stub wire lengths (`--stub-len` / `adjust-wire`), and finish with `draw-zones`!",
+                    ]
+                elif not (val.get("zones") or []):
                     out_obj["pre_border_visual_gate"] = True
                     out_obj["visual_checklist"] = [
                         "1. PRE-BORDER VISUAL GATE: inspect schematic_preview.png AND all 4 sch_tile_*.png close-ups BEFORE drawing blue zone borders!",
-                        "2. Check component alignment, spacing, and signal flow; if any group is crowded or misaligned, batch-move it with `sch_builder.py move-group --refs/--box --dx/--dy`.",
-                        "3. Verify ZERO overlong part names/values collide with neighbor parts, pins, or wires.",
+                        "2. Check wire/label cleanliness; if any stub is too short or too long, resize it with `sch_builder.py adjust-wire --net <NET> --delta <+/-mil>`.",
+                        "3. If any functional block is crowded or misaligned, batch-move it with `sch_builder.py move-group --blueprint sch_blueprint.json --group <name> --dx ... --dy ...`.",
                         "4. Verify Power/GND flags and NetLabels have clean breathing room (no text on wires).",
-                        "5. ONLY AFTER visual layout is spotless, run `sch_builder.py draw-zones --blueprint sch_blueprint.json --session <UUID>` to auto-fit crisp blue borders + titles!",
+                        "5. ONLY AFTER visual layout & wiring are spotless, run `sch_builder.py draw-zones --blueprint sch_blueprint.json --session <UUID>` to auto-fit crisp blue borders + titles!",
                     ]
                 else:
                     out_obj["visual_checklist"] = [
                         "1. Open schematic_preview.png AND every sch_zone_*.png close-up before moving to PCB.",
                         "2. Verify ZERO overlong part names/values collide with neighbor parts, pins, or wires.",
                         "3. Verify ZERO components/designators/flags collide with blue zone borders or section titles.",
-                        "4. Verify Power/GND flags and NetLabels have clean breathing room (no text on wires).",
+                        "4. Verify Power/GND flags and NetLabels have clean breathing room (use `sch_builder.py adjust-wire` if any stub needs extending/shortening).",
                         "5. If any zone looks crowded or uneven, batch-move with `sch_builder.py move-group` and refresh borders via `sch_builder.py draw-zones`.",
                     ]
             elif stage == "layout":

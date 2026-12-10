@@ -290,23 +290,53 @@ def snap_component_to_edge(
     return out, {"ok": True, "ref": ref, "edge": e, "x_mm": round(cx, 2), "y_mm": round(cy, 2), "rot": comps[ref].get("rot", 0)}
 
 
+def resolve_pcb_group_refs(bp: Dict[str, Any], group_query: str) -> List[str]:
+    """Resolve PCB component refs belonging to a functional group (matches component.group/func/role or bp.groups)."""
+    q = str(group_query or "").strip().lower()
+    if not q:
+        return []
+    out: List[str] = []
+    seen: set = set()
+    comps = bp.get("components", {})
+    for des, entry in comps.items():
+        if not isinstance(entry, dict):
+            continue
+        tags = " ".join(str(entry.get(k, "")) for k in ("group", "func", "role", "zone", "section")).lower()
+        if q in tags and des not in seen:
+            out.append(des)
+            seen.add(des)
+    for gname, grefs in (bp.get("groups") or {}).items():
+        if q in str(gname).lower() and isinstance(grefs, list):
+            for r in grefs:
+                rs = str(r).strip()
+                if rs in comps and rs not in seen:
+                    out.append(rs)
+                    seen.add(rs)
+    return out
+
+
 def move_pcb_group(
     bp: Dict[str, Any],
     refs: List[str],
     dx_mm: float,
     dy_mm: float,
+    *,
+    group: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Translate a group of PCB components by (dx_mm, dy_mm) atomically."""
+    """Translate a group of PCB components (by explicit refs and/or functional --group) by (dx_mm, dy_mm) atomically."""
     out = copy.deepcopy(bp)
     comps = out.get("components", {})
     wanted = {r.strip().upper() for r in refs if r.strip()}
+    if group:
+        for gr in resolve_pcb_group_refs(out, group):
+            wanted.add(gr.upper())
     moved = []
     for des, entry in comps.items():
         if des.upper() in wanted:
             cx, cy = _get_xy_mm(entry)
             _set_xy_mm(entry, cx + dx_mm, cy + dy_mm)
             moved.append(des)
-    return out, {"ok": bool(moved), "dx_mm": dx_mm, "dy_mm": dy_mm, "moved_refs": moved}
+    return out, {"ok": bool(moved), "group": group, "dx_mm": dx_mm, "dy_mm": dy_mm, "moved_refs": moved}
 
 
 def align_pcb_components(
@@ -549,9 +579,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_se.add_argument("--rot", type=float, default=None)
     p_se.add_argument("--out")
 
-    p_mg = sub.add_parser("move-group", help="Translate a group of PCB components by (dx-mm, dy-mm)")
+    p_mg = sub.add_parser("move-group", help="Translate a group of PCB components (by --refs and/or functional --group) by (dx-mm, dy-mm)")
     p_mg.add_argument("--blueprint", required=True)
-    p_mg.add_argument("--refs", required=True, help="Comma-separated designators (e.g. U1,C1,C2,R3)")
+    p_mg.add_argument("--refs", default="", help="Comma-separated designators (e.g. U1,C1,C2,R3)")
+    p_mg.add_argument("--group", help="Functional group name substring (matches component.group/func/role or blueprint groups)")
     p_mg.add_argument("--dx-mm", type=float, required=True)
     p_mg.add_argument("--dy-mm", type=float, required=True)
     p_mg.add_argument("--out")
@@ -610,8 +641,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             bp, args.ref, args.edge, pads_data=pads_d, overhang_mm=args.overhang_mm, rot=args.rot
         )
     elif args.cmd == "move-group":
-        refs = [r.strip() for r in args.refs.split(",") if r.strip()]
-        out_bp, summary = move_pcb_group(bp, refs, args.dx_mm, args.dy_mm)
+        refs = [r.strip() for r in (args.refs or "").split(",") if r.strip()]
+        out_bp, summary = move_pcb_group(bp, refs, args.dx_mm, args.dy_mm, group=args.group)
     elif args.cmd == "align":
         refs = [r.strip() for r in args.refs.split(",") if r.strip()]
         out_bp, summary = align_pcb_components(bp, refs, axis=args.axis, step_mm=args.step_mm)
