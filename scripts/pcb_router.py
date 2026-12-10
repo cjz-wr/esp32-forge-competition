@@ -188,7 +188,18 @@ def _chamfer_right_angles(
         lay_idx = TOP if lay == 1 else BOT
         req_pad = width / 2.0 + clearance_mil
         for p in enriched_pads:
-            if p["net"] == net or lay_idx not in p["layers"]:
+            if lay_idx not in p["layers"]:
+                continue
+            if p.get("is_shell_ko"):
+                if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < width / 2.0 + 14.0:
+                    return False
+                continue
+            if p.get("is_slot_tht"):
+                req_slot = width / 2.0 + (15.0 if p["net"] == net else 18.0)
+                if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < req_slot:
+                    return False
+                continue
+            if p["net"] == net:
                 continue
             if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < req_pad:
                 return False
@@ -376,6 +387,9 @@ def _route_pcb_single_pass(
         hw, hh = pad_half_extents(p.get("size"))
         layer_id = int(p.get("layer", 1))
         layers = {TOP, BOT} if layer_id == 12 else ({BOT} if layer_id == 2 else {TOP})
+        raw_shape = str(p.get("size", [""])[0]).upper() if isinstance(p.get("size"), list) and p.get("size") else ""
+        is_tht_pad = (TOP in layers and BOT in layers)
+        is_slot_tht = is_tht_pad and raw_shape in {"OVAL", "SLOT"}
         item = {
             "idx": idx,
             "des": p["des"],
@@ -386,10 +400,39 @@ def _route_pcb_single_pass(
             "hw": hw,
             "hh": hh,
             "layers": layers,
+            "is_slot_tht": is_slot_tht,
+            "is_shell_ko": False,
         }
         enriched.append(item)
         if item["net"]:
             nets[item["net"]].append(item)
+
+    # Synthesize mechanical shell-body interior keepout for connectors with >=3 OVAL/SLOT THT mounting legs
+    # (e.g. Type-C 16P C165948 has two hidden NPTH plastic locator holes inside the 4 shell legs on all 4 rotations!)
+    slot_groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for p in enriched:
+        if p["is_slot_tht"] and p["des"]:
+            slot_groups[p["des"]].append(p)
+    for des_key, spads in slot_groups.items():
+        if len(spads) >= 3:
+            sx0 = min(sp["x"] for sp in spads)
+            sx1 = max(sp["x"] for sp in spads)
+            sy0 = min(sp["y"] for sp in spads)
+            sy1 = max(sp["y"] for sp in spads)
+            if (sx1 - sx0) >= 60.0 and (sy1 - sy0) >= 60.0:
+                enriched.append({
+                    "idx": len(enriched),
+                    "des": des_key,
+                    "num": "__SHELL_KO__",
+                    "net": "",
+                    "x": (sx0 + sx1) / 2.0,
+                    "y": (sy0 + sy1) / 2.0,
+                    "hw": (sx1 - sx0) / 2.0,
+                    "hh": (sy1 - sy0) / 2.0,
+                    "layers": {TOP, BOT},
+                    "is_slot_tht": False,
+                    "is_shell_ko": True,
+                })
 
     # Precompute static pad obstacle map: cell -> set of blocking net names (or "__NC__" for netless pads)
     pad_owners: List[List[List[Set[str]]]] = [[ [set() for _ in range(ny)] for _ in range(nx)] for _ in range(2)]
@@ -397,14 +440,19 @@ def _route_pcb_single_pass(
     tht_via_block: List[List[bool]] = [[False] * ny for _ in range(nx)]
 
     for p in enriched:
-        owner = p["net"] if p["net"] else f"__NC_{p['idx']}__"
         is_tht = (TOP in p["layers"] and BOT in p["layers"])
-        raw_shape = str(pads[p["idx"]].get("size", [""])[0]).upper() if isinstance(pads[p["idx"]].get("size"), list) and pads[p["idx"]].get("size") else ""
-        is_slot_tht = is_tht and raw_shape in {"OVAL", "SLOT", "RECT"}
-        # Track clearance margin: standard 14mil; wider 22mil on THT OVAL/SLOT shell pads (e.g. Type-C slots with thin 7.9mil annular ring!)
-        margin_t = 22.0 if is_slot_tht else 14.0
-        # Via clearance margin: pad half-extent + 24mil (28mil on THT slot pads)
-        margin_v = 28.0 if is_slot_tht else 24.0
+        is_slot_tht = bool(p.get("is_slot_tht"))
+        is_shell_ko = bool(p.get("is_shell_ko"))
+        # Slotted THT shell tabs (e.g. Type-C OVAL legs) and connector shell interiors MUST block ALL tracks
+        # (including SAME-NET GND!) so GND stitch tracks never cut across thin annular rings or hidden NPTH locator pegs.
+        if is_shell_ko or (is_slot_tht and p["net"] in ("", "GND")):
+            owner = f"__SLOT_KO_{p['idx']}__"
+        else:
+            owner = p["net"] if p["net"] else f"__NC_{p['idx']}__"
+        # Track clearance margin: standard 14mil; wider 20-22mil on THT OVAL/SLOT shell pads; 14mil on shell interior box
+        margin_t = 14.0 if is_shell_ko else (20.0 if is_slot_tht else 14.0)
+        # Via clearance margin: pad half-extent + 24mil (28mil on THT slot pads, 18mil on shell interior box)
+        margin_v = 18.0 if is_shell_ko else (28.0 if is_slot_tht else 24.0)
         for lay in p["layers"]:
             gx0 = max(0, int(math.floor((p["x"] - p["hw"] - margin_t) / g_mil)))
             gx1 = min(nx - 1, int(math.ceil((p["x"] + p["hw"] + margin_t) / g_mil)))
@@ -504,14 +552,33 @@ def _route_pcb_single_pass(
 
     def segment_clear_of_foreign_pads(x1: float, y1: float, x2: float, y2: float, lay: int, net: str, trace_w: float) -> bool:
         req = trace_w / 2.0 + 7.5
-        s_min_x = (x1 if x1 < x2 else x2) - req
-        s_max_x = (x2 if x1 < x2 else x1) + req
-        s_min_y = (y1 if y1 < y2 else y2) - req
-        s_max_y = (y2 if y1 < y2 else y1) + req
+        req_shell = trace_w / 2.0 + 14.0
+        req_slot_same = trace_w / 2.0 + 15.0
+        req_slot_diff = trace_w / 2.0 + 18.0
+        max_req = max(req, req_shell, req_slot_diff)
+        s_min_x = (x1 if x1 < x2 else x2) - max_req
+        s_max_x = (x2 if x1 < x2 else x1) + max_req
+        s_min_y = (y1 if y1 < y2 else y2) - max_req
+        s_max_y = (y2 if y1 < y2 else y1) + max_req
         for p in enriched:
-            if p["net"] == net or lay not in p["layers"]:
+            if lay not in p["layers"]:
                 continue
             if p["x"] + p["hw"] < s_min_x or p["x"] - p["hw"] > s_max_x or p["y"] + p["hh"] < s_min_y or p["y"] - p["hh"] > s_max_y:
+                continue
+            if p.get("is_shell_ko"):
+                if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < req_shell:
+                    return False
+                continue
+            if p.get("is_slot_tht"):
+                # Allow terminating directly on a non-GND slotted THT pad, but NEVER pass close to any slot hole!
+                if p["net"] == net and net != "GND":
+                    if (abs(x1 - p["x"]) < 0.5 and abs(y1 - p["y"]) < 0.5) or (abs(x2 - p["x"]) < 0.5 and abs(y2 - p["y"]) < 0.5):
+                        continue
+                req_s = req_slot_same if p["net"] == net else req_slot_diff
+                if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < req_s:
+                    return False
+                continue
+            if p["net"] == net:
                 continue
             if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < req:
                 return False

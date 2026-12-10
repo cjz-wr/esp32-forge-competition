@@ -138,6 +138,46 @@ class TestPcbRouter(unittest.TestCase):
         inward_stems = [t for t in plan["tracks"] if abs(t["x1"] - 220.0) < 0.5 and t["x2"] > 260.0]
         self.assertGreaterEqual(len(inward_stems), 2, plan["tracks"])
 
+    def test_gnd_connected_usb_typec_oval_slots_block_gnd_tracks_and_shell_interior(self):
+        from pcb_router import pad_half_extents, seg_dist_to_rect
+
+        # Exact C165948 Type-C 16P geometry where all 4 OVAL shell tabs are connected to GND!
+        # Previously, same-net GND stitch tracks from A1B12/B1A12 walked DOWN into the shell interior
+        # across the two hidden NPTH plastic locator holes (causing JLCEDA 'Slot Region to Track (GND)' DRC!).
+        pads = [
+            {"des": "USB1", "num": "A1B12", "net": "GND", "x": 535.4, "y": 262.4, "layer": 1, "size": ["POLYGON", [547.2, 236.8, "L", 523.6, 236.8, 523.6, 288.0, 547.2, 288.0]]},
+            {"des": "USB1", "num": "A4B9", "net": "VBUS_5V", "x": 566.9, "y": 262.4, "layer": 1, "size": ["POLYGON", [578.7, 236.8, "L", 555.1, 236.8, 555.1, 288.0, 578.7, 288.0]]},
+            {"des": "USB1", "num": "A5", "net": "USB_CC1", "x": 612.2, "y": 262.4, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "B5", "net": "USB_CC2", "x": 730.3, "y": 262.4, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "B4A9", "net": "VBUS_5V", "x": 755.9, "y": 262.4, "layer": 1, "size": ["POLYGON", [767.7, 236.8, "L", 744.1, 236.8, 744.1, 288.0, 767.7, 288.0]]},
+            {"des": "USB1", "num": "B1A12", "net": "GND", "x": 787.4, "y": 262.4, "layer": 1, "size": ["POLYGON", [799.2, 236.8, "L", 775.6, 236.8, 775.6, 288.0, 799.2, 288.0]]},
+            {"des": "USB1", "num": "1", "net": "GND", "x": 831.7, "y": 232.2, "layer": 12, "size": ["OVAL", 47.2, 78.7]},
+            {"des": "USB1", "num": "2", "net": "GND", "x": 831.7, "y": 67.6, "layer": 12, "size": ["OVAL", 47.2, 70.9]},
+            {"des": "USB1", "num": "3", "net": "GND", "x": 491.1, "y": 67.6, "layer": 12, "size": ["OVAL", 47.2, 70.9]},
+            {"des": "USB1", "num": "4", "net": "GND", "x": 491.1, "y": 232.2, "layer": 12, "size": ["OVAL", 47.2, 78.7]},
+            {"des": "R1", "num": "1", "net": "USB_CC1", "x": 600.0, "y": 500.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+            {"des": "R2", "num": "1", "net": "USB_CC2", "x": 740.0, "y": 500.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+            {"des": "U1", "num": "4", "net": "VBUS_5V", "x": 960.0, "y": 600.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+        ]
+        plan = route_pcb_from_pads(pads, board_w=1400, board_h=1000, antenna_keepout_y=950)
+        self.assertTrue(plan["passed"], plan["failed_connections"])
+        # Zero tracks (including same-net GND!) may enter the Type-C shell interior [491.1..831.7] x [67.6..232.2]
+        shell_cx, shell_cy = (491.1 + 831.7) / 2.0, (67.6 + 232.2) / 2.0
+        shell_hw, shell_hh = (831.7 - 491.1) / 2.0, (232.2 - 67.6) / 2.0
+        for t in plan["tracks"]:
+            d_shell = seg_dist_to_rect(t["x1"], t["y1"], t["x2"], t["y2"], shell_cx, shell_cy, shell_hw, shell_hh)
+            self.assertGreaterEqual(d_shell, t["width"] / 2.0 + 13.5, f"Track entered USB1 shell interior: {t}")
+        # Zero vias inside Type-C shell interior
+        for v in plan["vias"]:
+            d_via = seg_dist_to_rect(v["x"], v["y"], v["x"], v["y"], shell_cx, shell_cy, shell_hw, shell_hh)
+            self.assertGreaterEqual(d_via, 17.5, f"Via placed inside USB1 shell interior: {v}")
+        # Zero tracks violate any of the 4 OVAL slot pads
+        for s in [p for p in pads if p["des"] == "USB1" and p["num"] in ("1", "2", "3", "4")]:
+            shw, shh = pad_half_extents(s["size"])
+            for t in plan["tracks"]:
+                d_slot = seg_dist_to_rect(t["x1"], t["y1"], t["x2"], t["y2"], s["x"], s["y"], shw, shh)
+                self.assertGreaterEqual(d_slot, t["width"] / 2.0 + 14.5, f"Track violated OVAL slot {s['num']}: {t}")
+
 
 if __name__ == "__main__":
     unittest.main()

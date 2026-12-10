@@ -230,6 +230,18 @@ for (const g of Object.values(padGeo)) {{
     padsOut.push({{ des: '', num: g.num, net: g.net, x: g.x, y: g.y, layer: g.layer, size: g.size }});
   }}
 }}
+// Also dump standalone NPTH / slot holes if exposed by JLCEDA Pro API so router never cuts across mechanical locator holes
+if (eda.pcb_PrimitiveHole && typeof eda.pcb_PrimitiveHole.getAll === 'function') {{
+  const allHoles = await eda.pcb_PrimitiveHole.getAll().catch(() => []);
+  for (const h of (allHoles || [])) {{
+    try {{
+      const hx = Math.round(Number(h.getState_X ? h.getState_X() : 0) * 10) / 10;
+      const hy = Math.round(Number(h.getState_Y ? h.getState_Y() : 0) * 10) / 10;
+      const hd = Math.max(24, Number(h.getState_Diameter ? h.getState_Diameter() : 36) || 36);
+      padsOut.push({{ des: '', num: 'NPTH', net: '', x: hx, y: hy, layer: 12, size: ['ELLIPSE', hd, hd] }});
+    }} catch (e) {{}}
+  }}
+}}
 return {{
   board_w: {w_mil},
   board_h: {h_mil},
