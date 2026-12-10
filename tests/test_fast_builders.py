@@ -11,11 +11,14 @@ from pathlib import Path
 from scripts.eda_bridge import (
     BUILTIN_AUDIT_PCB_JS,
     BUILTIN_AUDIT_SCH_JS,
+    BUILTIN_SNAPSHOT_SCH_JS,
     _encode_png_rows,
+    build_export_mfg_js,
     create_and_open_project,
     crop_pcb_quadrants,
     crop_schematic_zones,
 )
+from scripts.pcb_router import route_pcb_from_pads
 from scripts.fast_pipeline import POST_SPEED_UPGRADE_PROMPT, POST_TURBO_UPGRADE_PROMPT, main as fast_pipeline_main, run_pipeline
 from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as pcb_main, validate_pcb_blueprint
 from scripts.sch_autofix import autofit_blueprint
@@ -513,11 +516,52 @@ class TestFastBuilders(unittest.TestCase):
     def test_visual_first_short_names_crops_and_pcb_guards(self) -> None:
         # 1) Verbose LCSC schematic display-name purification
         self.assertEqual(shorten_sch_display_name("S9015(RANGE:300-450)", "Q2"), "S9015")
+        self.assertEqual(shorten_sch_display_name("SS8550 Y2(RANGE:200-350)", "Q2"), "SS8550")
         self.assertEqual(shorten_sch_display_name("S8050 J3Y(RANGE:200-350)", "Q3"), "S8050")
         self.assertEqual(shorten_sch_display_name("S2B-PH-SM4-TB(LF)(SN)", "J2"), "PH2.0-2P")
         self.assertEqual(shorten_sch_display_name("19-217/GHC-YR1S2/3T", "LED2"), "LED-19-217")
+        self.assertEqual(shorten_sch_display_name("TP4056-42-ESOP8", "U1"), "TP4056-42")
         self.assertEqual(shorten_sch_display_name("10kΩ", "R1"), "10kΩ")
         self.assertEqual(shorten_sch_display_name("S2B-PH-SM4-TB(LF)(SN)", "J2", "BAT-PH2"), "BAT-PH2")
+        place_js = build_place_js(_sample_sch_bp())
+        self.assertIn("nameAttrByParent", place_js)
+        self.assertIn("setState_Value", place_js)
+
+        # 1b) Coordinate-based A3 auto-detection & one-shot export-mfg JS
+        self.assertIn("maxX > 1160", BUILTIN_SNAPSHOT_SCH_JS)
+        self.assertIn("cx > 1160", BUILTIN_AUDIT_SCH_JS)
+        mfg_js = build_export_mfg_js("BREATH-555")
+        self.assertIn("getGerberFile", mfg_js)
+        self.assertIn("getBomFile", mfg_js)
+        self.assertIn("getPickAndPlaceFile", mfg_js)
+        self.assertIn("getProjectFile", mfg_js)
+
+        # 1c) Geometric fine-pitch Type-C fanout works for J1 (not just USB1!)
+        j1_pads = {
+            "board_w": 2677.2,
+            "board_h": 1259.8,
+            "antenna_keepout_y": 1240.0,
+            "pads": [
+                # Vertical left-edge 0.5mm-pitch Type-C J1 column (hw=16, hh=6 -> min=6 <= 8mil!)
+                {"des": "J1", "num": "A5", "net": "CC1", "x": 240.0, "y": 540.0, "layer": 1, "size": ["RECT", 32, 12]},
+                {"des": "J1", "num": "B5", "net": "CC2", "x": 240.0, "y": 580.0, "layer": 1, "size": ["RECT", 32, 12]},
+                {"des": "J1", "num": "A4", "net": "VBUS", "x": 240.0, "y": 620.0, "layer": 1, "size": ["RECT", 32, 12]},
+                {"des": "R1", "num": "1", "net": "CC1", "x": 520.0, "y": 480.0, "layer": 1, "size": ["RECT", 36, 36]},
+                {"des": "R2", "num": "1", "net": "CC2", "x": 520.0, "y": 600.0, "layer": 1, "size": ["RECT", 36, 36]},
+                {"des": "C1", "num": "1", "net": "VBUS", "x": 520.0, "y": 720.0, "layer": 1, "size": ["RECT", 36, 36]},
+            ],
+        }
+        j1_res = route_pcb_from_pads(
+            j1_pads["pads"],
+            board_w=j1_pads["board_w"],
+            board_h=j1_pads["board_h"],
+            antenna_keepout_y=j1_pads["antenna_keepout_y"],
+        )
+        self.assertTrue(j1_res["passed"], j1_res)
+        self.assertEqual(j1_res["failed_connections"], [])
+        # Zero vias dropped onto J1's fine-pitch pad column (x in [210..270])!
+        bad_vias = [v for v in j1_res["vias"] if 210.0 <= v["x"] <= 270.0 and 520.0 <= v["y"] <= 640.0]
+        self.assertEqual(bad_vias, [], bad_vias)
 
         # 2) Pure-stdlib zero-dependency schematic zone cropper & PCB 4-quadrant cropper
         with tempfile.TemporaryDirectory() as td:

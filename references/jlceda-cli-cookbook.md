@@ -218,11 +218,17 @@ const pcbBytes = new Uint8Array(await pcbPng.arrayBuffer());
 // 转为 Base64 返回给 Python 脚本落盘为 reports/schematic_preview.png 与 reports/pcb_preview.png，再由多模态视觉查看！
 ```
 
-### 配方 I：纯 CLI 导出 Gerber / BOM / PickAndPlace 制造包
+### 配方 I：零手写 JS 一键导出 Gerber / BOM / PickAndPlace / `.epro2` 制造包
+```bash
+# 🚀 强烈推荐：一条命令直接导出全部制造包与工程归档（无需手写导出脚本！）
+python <skill_dir>/scripts/eda_bridge.py export-mfg --session <SESSION_UUID> --out-dir hardware/manufacturing --name <ProjectName>
+```
 ```js
+// 底层调用的真实 V4.1.126 API（均已封装进 eda_bridge.py export-mfg）：
 const gerberFile = await eda.pcb_ManufactureData.getGerberFile('Gerber_Project');
-const bomFile    = await eda.pcb_ManufactureData.getBomFile('BOM_Project');
-const pnpFile    = await eda.pcb_ManufactureData.getPickAndPlaceFile('PickAndPlace_Project');
+const bomFile    = await eda.pcb_ManufactureData.getBomFile('BOM_Project', 'csv');
+const pnpFile    = await eda.pcb_ManufactureData.getPickAndPlaceFile('PickAndPlace_Project', 'csv');
+const projFile   = await eda.sys_FileManager.getProjectFile();
 ```
 
 ### 配方 J：导出原理图几何快照 JSON（直接喂给 `scripts/schematic_layout_checker.py`）

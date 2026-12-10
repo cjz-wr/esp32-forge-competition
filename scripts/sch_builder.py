@@ -113,8 +113,10 @@ def shorten_sch_display_name(raw_name: str, ref: str = "", explicit_value: str =
         cleaned = first_tok
     if len(cleaned) > 14:
         parts = cleaned.split("-")
-        if len(parts) >= 3 and len("-".join(parts[:2])) >= 5:
+        if len(parts) >= 3 and len("-".join(parts[:2])) <= 14 and len("-".join(parts[:2])) >= 5:
             cleaned = "-".join(parts[:2])
+        elif len(parts) >= 2 and 4 <= len(parts[0]) <= 14:
+            cleaned = parts[0]
     return cleaned[:14].rstrip(" -_/")
 
 
@@ -269,9 +271,15 @@ function shortenDisplayLabel(raw, ref, explicitVal) {{
   }}
   if (c.length > 14) {{
     const parts = c.split('-');
-    if (parts.length >= 3 && (parts[0] + '-' + parts[1]).length >= 5) c = parts[0] + '-' + parts[1];
+    if (parts.length >= 3 && (parts[0] + '-' + parts[1]).length >= 5 && (parts[0] + '-' + parts[1]).length <= 14) c = parts[0] + '-' + parts[1];
+    else if (parts.length >= 2 && parts[0].length >= 4 && parts[0].length <= 14) c = parts[0];
   }}
   return c.slice(0, 14).replace(/[\\s\\-_/]+$/, '');
+}}
+
+const explicitDisplayByRef = {{}};
+for (const s of spec) {{
+  if (s.display_name) explicitDisplayByRef[s.ref] = s.display_name;
 }}
 
 for (const s of spec) {{
@@ -296,21 +304,6 @@ for (const s of spec) {{
       comp.setState_Designator(s.ref);
       await withTimeout(comp.done(), 15000, 'designator:' + s.ref);
     }}
-    // Purify overlong schematic display label (e.g. 'S9015(RANGE:300-450)' -> 'S9015') without touching BOM ManufacturerId!
-    try {{
-      if (comp.setState_Name) {{
-        const curNm = String(comp.getState_Name ? comp.getState_Name() : '');
-        const op = comp.getState_OtherProperty ? (comp.getState_OtherProperty() || {{}}) : {{}};
-        let resolvedNm = curNm;
-        if (curNm === '={{Manufacturer Part}}') resolvedNm = String((comp.getState_ManufacturerId ? comp.getState_ManufacturerId() : '') || op['Manufacturer Part'] || '');
-        else if (curNm === '={{Value}}') resolvedNm = String(op['Value'] || op['Resistance'] || op['Capacitance'] || '');
-        const shortNm = shortenDisplayLabel(resolvedNm, s.ref, s.display_name);
-        if (shortNm && shortNm !== resolvedNm) {{
-          comp.setState_Name(shortNm);
-          await withTimeout(comp.done(), 10000, 'name:' + s.ref);
-        }}
-      }}
-    }} catch (e) {{}}
     const pid = comp.getState_PrimitiveId();
     const pins = await withTimeout(eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(pid), 10000, 'pins:' + s.ref);
     placed.push({{
@@ -331,6 +324,42 @@ for (const s of spec) {{
     errors.push(`Place error ${{s.ref}} (${{s.lcsc}}): ` + (e && e.message ? e.message : String(e)));
   }}
 }}
+// Post-placement pass: purify overlong schematic display labels on BOTH component Name and child Name Attribute
+// (e.g. 'SS8550 Y2(RANGE:200-350)' -> 'SS8550', 'S2B-PH-SM4-TB(LF)(SN)' -> 'PH2.0-2P', 'TP4056-42-ESOP8' -> 'TP4056-42')
+// without touching BOM ManufacturerId!
+try {{
+  const postComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => []) || []).filter(Boolean);
+  const postAttrs = (await eda.sch_PrimitiveAttribute.getAll().catch(() => []) || []).filter(Boolean);
+  const nameAttrByParent = {{}};
+  for (const a of postAttrs) {{
+    const apid = String(a.getState_ParentPrimitiveId ? a.getState_ParentPrimitiveId() : '');
+    const akey = String(a.getState_Key ? a.getState_Key() : '');
+    if (apid && akey === 'Name') nameAttrByParent[apid] = a;
+  }}
+  for (const c of postComps) {{
+    const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+    if (ct === 'sheet' || ct === 'netflag' || ct === 'netport') continue;
+    const des = String(c.getState_Designator ? c.getState_Designator() : '');
+    const cid = String(c.getState_PrimitiveId ? c.getState_PrimitiveId() : '');
+    const curNm = String(c.getState_Name ? c.getState_Name() : '');
+    const op = c.getState_OtherProperty ? (c.getState_OtherProperty() || {{}}) : {{}};
+    let resolvedNm = curNm;
+    if (curNm === '={{Manufacturer Part}}' || curNm.startsWith('=')) {{
+      if (curNm === '={{Value}}') resolvedNm = String(op['Value'] || op['Resistance'] || op['Capacitance'] || '');
+      else resolvedNm = String((c.getState_ManufacturerId ? c.getState_ManufacturerId() : '') || op['Manufacturer Part'] || op['Value'] || '');
+    }}
+    const shortNm = shortenDisplayLabel(resolvedNm, des, explicitDisplayByRef[des] || '');
+    if (shortNm && shortNm !== resolvedNm) {{
+      try {{
+        if (c.setState_Name) {{ c.setState_Name(shortNm); await withTimeout(c.done(), 8000, 'cname:' + des); }}
+      }} catch (e) {{}}
+      try {{
+        const na = nameAttrByParent[cid];
+        if (na && na.setState_Value) {{ na.setState_Value(shortNm); await withTimeout(na.done(), 8000, 'aname:' + des); }}
+      }} catch (e) {{}}
+    }}
+  }}
+}} catch (e) {{}}
 await eda.sch_Document.save();
 return {{ pageUuid, sheet_size: '{sheet_size}', placed_count: placed.length, prefetched_unique_lcsc: Object.keys(devCache).length, errors, components: placed }};
 """.strip()

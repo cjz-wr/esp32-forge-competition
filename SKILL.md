@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.5.8"
+version: "1.5.9"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -108,7 +108,7 @@ metadata:
 
 | 脚本 | 职责 |
 | :--- | :--- |
-| `scripts/eda_bridge.py` | CLI 探测、`session-bind` 防串台、**一键建工程+等重载+建 Board1 `create-project`**、**官方库批量搜料 `search-parts`（`uid:'lcsc'`）**、`env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live`（自动产出原理图 `sch_zone_*.png` 分区高清放大图、PCB 布线前 `--stage layout` 与布线后 `--stage routed` 双图 + 4 象限高清放大图与 `siPiAudit`） |
+| `scripts/eda_bridge.py` | CLI 探测、`session-bind` 防串台、**一键建工程+等重载+建 Board1 `create-project`**、**官方库批量搜料 `search-parts`（`uid:'lcsc'`）**、**一键导出制造包 `export-mfg`（`Gerber.zip` + `BOM_LCSC.csv` + `PickAndPlace.csv` + `.epro2`）**、`env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live`（自动产出原理图 `sch_tile_*.png` / `sch_zone_*.png`、PCB `--stage layout` 与 `--stage routed` 双图 + 4 象限高清放大图与 `siPiAudit`） |
 | `scripts/netlist_to_board.py` | **零坐标网表一键编译器（2~4 分钟直出引擎）**：内置 70+ 立创实测基础件字典（`catalog`），将 ~40 行无坐标 `circuit.json` 0.1 秒编译成标准 A3 `sch_blueprint.json` + 防撞 `pcb_blueprint.json`（`compile`）并可一条命令联动 `turbo/speed` 全跑到底（`build`） |
 | `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
 | `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place` 批量预取立创库 + 超长型号短名净化 + A3 红框；`wire --no-zones` 正交实线/电源地/短标/NC + 原生 ERC；**`move-group` 框选/按分区/按位号批量整块平移并正交保护跨界导线**；**`draw-zones` 视觉确认后按真实器件/导线/电源旗/网络标边界自动包出不压标题、不互叠的细实线蓝框与标题**） |

@@ -596,11 +596,23 @@ def _route_pcb_single_pass(
                     return False
         return True
 
-    # Precompute 4-direction monotonic symmetric fanout for fine-pitch USB* signal pins (0.5mm = 19.7mil pitch)
+    # Precompute 4-direction monotonic symmetric fanout for fine-pitch connectors (0.5mm = 19.7mil pitch)
     # Supports horizontal pin rows (bottom/top edge, rot=0/180) AND vertical pin columns (left/right edge, rot=270/90)!
+    # Detect by GEOMETRY as well as by "USB" prefix so J1 / CN1 / CON1 / TYPEC1 fine-pitch connectors
+    # with >= 2 sub-8mil SMD signal pads ALWAYS get clean symmetric fanout (never drop 24mil vias onto 0.5mm pads!).
+    _fine_des: set = set()
+    _fine_cnt: Dict[str, int] = defaultdict(int)
+    for _p in enriched:
+        if BOT not in _p["layers"] and _p["net"] and _p["net"] != "GND" and min(_p["hw"], _p["hh"]) <= 8.0:
+            _fine_cnt[str(_p["des"])] += 1
+    for _des, _cnt in _fine_cnt.items():
+        _du = _des.upper()
+        if _cnt >= 2 and (_du.startswith(("USB", "J", "CN", "CON", "TYPEC", "P"))):
+            _fine_des.add(_des)
+
     usb_smd_cands = [
         p for p in enriched
-        if str(p["des"]).upper().startswith("USB")
+        if (str(p["des"]).upper().startswith("USB") or str(p["des"]) in _fine_des)
         and BOT not in p["layers"]
         and p["net"]
         and p["net"] != "GND"
