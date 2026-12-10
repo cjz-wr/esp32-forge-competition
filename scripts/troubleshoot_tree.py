@@ -55,7 +55,7 @@ TROUBLESHOOT_NODES: List[Dict[str, Any]] = [
         "cause": "Part ID is unlisted/discontinued or searched via community library instead of `uid:'lcsc'`.",
         "fix_steps": [
             "Query local SQLite cache first (`parts_cache.py search`), or use `eda_bridge.py search-parts` with short parametric queries (`\"10uF 25V 0805 basic\"`).",
-            "Replace missing specialty parts (e.g. C118193) with verified official-library alternatives (`hdr_1x2` C492395).",
+            "Replace missing specialty parts (e.g. C118193) with verified official-library alternatives (`hdr_1x2` C492401).",
         ],
         "fix_cmd": "python <S>/scripts/parts_cache.py search --q \"<value package>\" --basic-only",
     },
@@ -243,7 +243,7 @@ TROUBLESHOOT_NODES: List[Dict[str, Any]] = [
         "cause": "Ground loops or missing galvanic gap destroy isolation.",
         "fix_steps": [
             "Maintain >= 2-4mm copper-free isolation moat between `GND` and `ISO_GND` across ALL 4 layers (only B0505S & CA-IS3082WX bridge the gap).",
-            "Include switchable 120R terminator (`hdr_1x2` C492395) and asymmetric RS485 TVS `PSM712` (C2905652).",
+            "Include switchable 120R terminator (`hdr_1x2` C492401) and asymmetric RS485 TVS `PSM712` (C2905652).",
         ],
         "fix_cmd": "Use verified block `rs485_iso` from `scripts/subcircuits.py`.",
     },

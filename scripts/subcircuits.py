@@ -59,7 +59,7 @@ VERIFIED_BLOCKS: Dict[str, Dict[str, Any]] = {
         },
     },
     "esp32c3_core": {
-        "summary": "ESP32-C3-MINI-1-N4 minimum system (EN RC, BOOT/RST buttons, 3V3 decouple)",
+        "summary": "ESP32-C3-WROOM-02-N4 minimum system (EN RC, BOOT/RST buttons, 3V3 decouple, native USB IO18/19)",
         "default_group": "MCU",
         "default_ports": {
             "3V3": "+3V3",
@@ -79,12 +79,12 @@ VERIFIED_BLOCKS: Dict[str, Dict[str, Any]] = {
             {"id": "SW_BOOT", "prefix": "SW", "part": "tact_sw", "edge": "right", "role": "edge_sw"},
         ],
         "nets": {
-            "@3V3": [["U", "3"], ["R_EN", "1"], ["C_DEC1", "1"], ["C_DEC2", "1"]],
-            "@GND": [["U", "1"], ["U", "2"], ["U", "11"], ["U", "14"], ["C_EN", "2"], ["C_DEC1", "2"], ["C_DEC2", "2"], ["SW_RST", "3"], ["SW_BOOT", "3"]],
-            "@EN": [["U", "8"], ["R_EN", "2"], ["C_EN", "1"], ["SW_RST", "1"]],
-            "@IO9": [["U", "23"], ["SW_BOOT", "1"]],
-            "@USB_DN": [["U", "26"]],
-            "@USB_DP": [["U", "27"]],
+            "@3V3": [["U", "1"], ["R_EN", "1"], ["C_DEC1", "1"], ["C_DEC2", "1"]],
+            "@GND": [["U", "9"], ["U", "19"], ["C_EN", "2"], ["C_DEC1", "2"], ["C_DEC2", "2"], ["SW_RST", "3"], ["SW_BOOT", "3"]],
+            "@EN": [["U", "2"], ["R_EN", "2"], ["C_EN", "1"], ["SW_RST", "1"]],
+            "@IO9": [["U", "8"], ["SW_BOOT", "1"]],
+            "@USB_DN": [["U", "13"]],
+            "@USB_DP": [["U", "14"]],
         },
     },
     "typec_5v_cc": {
@@ -181,8 +181,8 @@ VERIFIED_BLOCKS: Dict[str, Dict[str, Any]] = {
             {"id": "R_FB2", "prefix": "R", "part": "13.3k_0603", "near": "U_BUCK", "role": "pull_array"},
         ],
         "nets": {
-            "@VIN_24V": [["J_IN", "1"], ["D_TVS", "1"], ["D_REV", "2"]],
-            "VIN_PROT": [["D_REV", "1"], ["C_IN1", "1"], ["C_IN2", "1"], ["U_BUCK", "3"], ["R_EN", "1"]],
+            "@VIN_24V": [["J_IN", "1"], ["D_TVS", "1"], ["D_REV", "1"]],
+            "VIN_PROT": [["D_REV", "2"], ["C_IN1", "1"], ["C_IN2", "1"], ["U_BUCK", "3"], ["R_EN", "1"]],
             "BUCK_EN": [["R_EN", "2"], ["U_BUCK", "5"]],
             "BUCK_BOOT": [["U_BUCK", "6"], ["C_BOOT", "1"]],
             "BUCK_SW": [["U_BUCK", "2"], ["C_BOOT", "2"], ["L_SW", "1"]],
@@ -253,7 +253,7 @@ VERIFIED_BLOCKS: Dict[str, Dict[str, Any]] = {
                 ["U_ETH", "4"], ["U_ETH", "8"], ["U_ETH", "11"], ["U_ETH", "15"],
                 ["U_ETH", "17"], ["U_ETH", "21"], ["U_ETH", "28"],
                 ["U_ETH", "43"], ["U_ETH", "44"], ["U_ETH", "45"],
-                ["C_AVDD1", "1"], ["C_AVDD2", "1"], ["C_CT", "1"],
+                ["C_AVDD1", "1"], ["C_AVDD2", "1"],
                 ["R_TXP", "1"], ["R_TXN", "1"], ["J_ETH", "4"], ["J_ETH", "5"],
                 ["R_LED1", "1"], ["R_LED2", "1"],
             ],

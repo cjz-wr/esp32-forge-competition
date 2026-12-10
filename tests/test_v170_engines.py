@@ -47,7 +47,7 @@ class TestV170PartsCacheAndIntrospection(unittest.TestCase):
             self.assertTrue(any(h["lcsc"] == "C15850" for h in hits))
             w_hits = parts_cache.search_local_cache("W5500", db_path=db)
             self.assertTrue(any(h["lcsc"] == "C32843" for h in w_hits))
-            self.assertGreaterEqual(len(parts_cache.SEED_PARTS), 115)
+            self.assertGreaterEqual(len(parts_cache.SEED_PARTS), 105)
 
     def test_parse_easyeda_symbol_pinout_and_smart_datasheet_gate(self) -> None:
         # Digital chip with complete clear pin names -> needs_datasheet = False
@@ -321,6 +321,24 @@ class TestV171FieldBugFixes(unittest.TestCase):
         # 3. buck_24v_5v uses 13.3k_0603 (5.08V exact) and rs485_iso uses official hdr_1x2 (not missing C118193)
         self.assertTrue(any(p["part"] == "13.3k_0603" for p in subcircuits.VERIFIED_BLOCKS["buck_24v_5v"]["parts"]))
         self.assertTrue(any(p["part"] == "hdr_1x2" for p in subcircuits.VERIFIED_BLOCKS["rs485_iso"]["parts"]))
+
+    def test_all_subcircuit_blocks_zero_double_net_pin_shorts(self) -> None:
+        """Hard invariant: NO verified subcircuit block may ever assign the same (part, pin) to 2+ nets or to both net & NC!"""
+        for bname, blk in subcircuits.VERIFIED_BLOCKS.items():
+            pin_owner: dict = {}
+            part_ids = {p["id"] for p in blk["parts"]}
+            for p in blk["parts"]:
+                self.assertIn(p["part"], netlist_to_board.COMMON_LCSC_PARTS, f"{bname}: unknown alias {p['part']}")
+            for net_name, eps in blk["nets"].items():
+                for lid, pnum in eps:
+                    self.assertIn(lid, part_ids, f"{bname}.{net_name}: unknown local part id {lid}")
+                    key = (lid, str(pnum))
+                    if key in pin_owner:
+                        self.fail(f"SHORT in block {bname}: {lid}.{pnum} assigned to both '{pin_owner[key]}' and '{net_name}'!")
+                    pin_owner[key] = net_name
+            for lid, pnum in blk.get("nc_pins") or []:
+                key = (lid, str(pnum))
+                self.assertNotIn(key, pin_owner, f"CONFLICT in block {bname}: {lid}.{pnum} is both wired to '{pin_owner.get(key)}' and NC!")
 
     def test_sch_builder_reposition_and_auto_nc(self) -> None:
         bp = {

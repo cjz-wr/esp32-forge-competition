@@ -90,29 +90,29 @@ COMMON_LCSC_PARTS: Dict[str, Dict[str, Any]] = {
     "ph2_2p_smd": {"lcsc": "C7542141", "desc": "PH2.0-2P SMD Battery Socket", "pkg": "SMD-PH2-2P", "basic": False},
     "tact_sw": {"lcsc": "C318884", "desc": "TS-1187A Tactile Switch SMD-4P basic", "pkg": "SMD-4P", "basic": True},
     "slide_sw": {"lcsc": "C431540", "desc": "MSK12C02 SMD Slide Power Switch", "pkg": "SMD-7P", "basic": False},
-    "hdr_1x2": {"lcsc": "C492395", "desc": "1x2P 2.54mm Female Header", "pkg": "HDR-1x2", "basic": False},
-    "hdr_1x3": {"lcsc": "C492396", "desc": "1x3P 2.54mm Female Header", "pkg": "HDR-1x3", "basic": False},
-    "hdr_1x4": {"lcsc": "C124378", "desc": "1x4P 2.54mm Female Header", "pkg": "HDR-1x4", "basic": False},
-    "hdr_1x6": {"lcsc": "C492399", "desc": "1x6P 2.54mm Female Header", "pkg": "HDR-1x6", "basic": False},
-    "hdr_1x8": {"lcsc": "C492401", "desc": "1x8P 2.54mm Female Header", "pkg": "HDR-1x8", "basic": False},
-    "buzzer_smd": {"lcsc": "C96552", "desc": "SMD Passive Buzzer 5x5mm", "pkg": "SMD-5x5", "basic": False},
+    "hdr_1x2": {"lcsc": "C492401", "desc": "PZ254V-11-02P 1x2P 2.54mm Header (2P verified)", "pkg": "HDR-1x2", "basic": False},
+    "hdr_1x3": {"lcsc": "C492402", "desc": "PZ254V-11-03P 1x3P 2.54mm Header (3P verified)", "pkg": "HDR-1x3", "basic": False},
+    "hdr_1x4": {"lcsc": "C124378", "desc": "Header-Male-2.54 1x4P (4P verified)", "pkg": "HDR-1x4", "basic": False},
+    "hdr_1x6": {"lcsc": "C492405", "desc": "PZ254V-11-06P 1x6P 2.54mm Header (6P verified)", "pkg": "HDR-1x6", "basic": False},
+    "hdr_1x8": {"lcsc": "C492407", "desc": "PZ254V-11-08P 1x8P 2.54mm Header (8P verified)", "pkg": "HDR-1x8", "basic": False},
+    "buzzer_smd": {"lcsc": "C94598", "desc": "MLT-5020 SMD Passive Buzzer 5x5mm (verified)", "pkg": "SMD-5x5", "basic": False},
     # --- Power, Battery Protection, Timers, USB-UART & ESP32 ---
     "ams1117_3v3": {"lcsc": "C6186", "desc": "AMS1117-3.3 1A LDO SOT-223 basic", "pkg": "SOT-223", "basic": True},
-    "me6211_3v3": {"lcsc": "C23659", "desc": "ME6211C33M5G-N 500mA LDO SOT-23-5 basic", "pkg": "SOT-23-5", "basic": True},
-    "sy8089": {"lcsc": "C78989", "desc": "SY8089AAAC 2A Buck SOT-23-5 basic", "pkg": "SOT-23-5", "basic": True},
+    "me6211_3v3": {"lcsc": "C82942", "desc": "ME6211C33M5G-N 500mA LDO SOT-23-5 (verified)", "pkg": "SOT-23-5", "basic": False},
+    "sy8089": {"lcsc": "C78988", "desc": "SY8089AAAC 2A Buck SOT-23-5 (verified)", "pkg": "SOT-23-5", "basic": False},
     "tp4056": {"lcsc": "C16581", "desc": "TP4056-42-ESOP8 1A Li-Ion Charger", "pkg": "ESOP-8", "basic": False},
-    "dw01a": {"lcsc": "C14213", "desc": "DW01A 1S Li-Ion Protection SOT-23-6 basic", "pkg": "SOT-23-6", "basic": True},
+    "dw01a": {"lcsc": "C14213", "desc": "DW01A 1S Li-Ion Protection SOT-23-6", "pkg": "SOT-23-6", "basic": False},
     "fs8205a": {"lcsc": "C16052", "desc": "FS8205A Dual N-MOS Li-Ion Protection TSSOP-8", "pkg": "TSSOP-8", "basic": False},
-    "ne555": {"lcsc": "C46749", "desc": "NE555DR Timer SOIC-8 basic", "pkg": "SOIC-8", "basic": True},
+    "ne555": {"lcsc": "C46749", "desc": "NE555P Timer DIP-8", "pkg": "DIP-8", "basic": False},
     "tlc555": {"lcsc": "C6987", "desc": "TLC555IDR Low-Voltage CMOS 555 SOIC-8", "pkg": "SOIC-8", "basic": False},
     "ch340c": {"lcsc": "C84681", "desc": "CH340C USB-UART SOP-16 basic", "pkg": "SOP-16", "basic": True},
-    "esp32_s3": {"lcsc": "C2913202", "desc": "ESP32-S3-WROOM-1-N16R8", "pkg": "SMD-41P", "basic": False},
-    "esp32_c3": {"lcsc": "C2934560", "desc": "ESP32-C3-MINI-1-N4", "pkg": "SMD-53P", "basic": False},
-    "esp32_c6": {"lcsc": "C5362285", "desc": "ESP32-C6-WROOM-1-N4", "pkg": "SMD-41P", "basic": False},
-    "esp32_wroom32e": {"lcsc": "C701342", "desc": "ESP32-WROOM-32E-N4", "pkg": "SMD-38P", "basic": False},
+    "esp32_s3": {"lcsc": "C2913202", "desc": "ESP32-S3-WROOM-1-N16R8 (41P verified)", "pkg": "SMD-41P", "basic": False},
+    "esp32_c3": {"lcsc": "C2934560", "desc": "ESP32-C3-WROOM-02-N4 (19P verified)", "pkg": "SMD-19P", "basic": False},
+    "esp32_c6": {"lcsc": "C5366877", "desc": "ESP32-C6-WROOM-1-N8 (verified)", "pkg": "SMD-41P", "basic": False},
+    "esp32_wroom32e": {"lcsc": "C701342", "desc": "ESP32-WROOM-32E-N8 (39P verified)", "pkg": "SMD-39P", "basic": False},
 }
 
-ESP32_LCSC_IDS = {"C2913202", "C2934560", "C5362285", "C701342"}
+ESP32_LCSC_IDS = {"C2913202", "C2934560", "C5366877", "C701342"}
 
 # Merge 130+ live-verified 2-layer & 4-layer seed parts from parts_cache.py into COMMON_LCSC_PARTS
 for _k, _v in _CACHE_SEED_PARTS.items():
