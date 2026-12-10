@@ -7,12 +7,15 @@ plus multi-sheet auto-page creation in scripts/sch_builder.py.
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
+from scripts.eda_bridge import _encode_png_rows, crop_schematic_zones, write_sch_png_or_zip
 from scripts.pcb_placer import (
     align_pcb_components,
     auto_place_pcb,
@@ -29,6 +32,7 @@ from scripts.sch_builder import (
     compile_wire_plan,
     main as sch_builder_main,
     resolve_blueprint_group_refs,
+    validate_sch_blueprint,
 )
 from scripts.sch_placer import (
     align_sch_components,
@@ -322,6 +326,97 @@ class TestPlacers(unittest.TestCase):
                 0,
             )
             self.assertIn('"J1"', mg_out.read_text(encoding="utf-8"))
+
+    def test_multipage_zip_unpack_split_validation_and_w5500_pin_escape(self) -> None:
+        # 1) Deferred `{title, refs}` zones & split-pages output both pass validate_sch_blueprint with 0 errors!
+        deferred_bp = {
+            "sheet_size": "A3",
+            "components": [{"ref": "R1", "lcsc": "C21190", "x": 200, "y": 800}],
+            "zones": [{"title": "1. Power", "refs": ["R1"]}],
+        }
+        self.assertEqual(validate_sch_blueprint(deferred_bp), [])
+
+        big_comps = [{"ref": f"R{i}", "lcsc": "C25804", "x": 100 + (i % 8) * 100, "y": 900 - (i // 8) * 100} for i in range(1, 56)]
+        pages, _ = split_schematic_pages(
+            {
+                "sheet_size": "A3",
+                "components": big_comps,
+                "zones": [
+                    {"title": "Z1", "refs": [f"R{i}" for i in range(1, 28)]},
+                    {"title": "Z2", "refs": [f"R{i}" for i in range(28, 56)]},
+                ],
+            },
+            max_per_page=35,
+        )
+        self.assertEqual(len(pages), 2)
+        for pbp in pages:
+            self.assertEqual(validate_sch_blueprint(pbp), [], pbp["zones"])
+
+        # 2) Multi-page JLCEDA ZIP PNG export auto-unpacks into real per-page PNGs + valid primary PNG + crops!
+        def _mk_png(r: int, g: int, b: int) -> bytes:
+            rows = [bytes([r, g, b, 255] * 80) for _ in range(60)]
+            return _encode_png_rows(80, 60, 4, rows)
+
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            zf.writestr("schematic_page_1.png", _mk_png(255, 255, 255))
+            zf.writestr("schematic_page_2.png", _mk_png(240, 250, 255))
+            zf.writestr("schematic_page_3.png", _mk_png(255, 240, 240))
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            primary, all_pages = write_sch_png_or_zip(
+                zbuf.getvalue(), tdp, primary_name="schematic_preview.png", active_page_index=2
+            )
+            self.assertIsNotNone(primary)
+            self.assertEqual(len(all_pages), 3)
+            self.assertTrue(primary.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertEqual(primary.read_bytes(), Path(all_pages[1]).read_bytes())
+            # Cropping on the unpacked real PNG succeeds cleanly (no ZIP choke!)
+            tiles = crop_schematic_zones(primary, [], "A3", tdp)
+            self.assertEqual(len(tiles), 4)
+
+        # 3) Exact W5500 x=865 pin-column regression: ETH_ACT MUST NOT slice through U2.25 (LINKLED) or U2.26 (DUPLED NC)!
+        w5500_bp = {
+            "sheet_size": "A3",
+            "components": [
+                {"ref": "U2", "lcsc": "C32843", "x": 760, "y": 920},
+                {"ref": "R1", "lcsc": "C21190", "x": 865, "y": 730},
+            ],
+            "wires": [
+                {"net": "ETH_ACT", "pins": [["R1", "1"], ["U2", "27"]]},
+            ],
+            "nc_pins": {"U2": ["26"]},
+        }
+        w5500_pins = {
+            "pageUuid": "p1",
+            "components": [
+                {
+                    "ref": "U2",
+                    "pins": [
+                        {"num": "25", "name": "LINKLED", "x": 865, "y": 905, "rot": 0},
+                        {"num": "26", "name": "DUPLED", "x": 865, "y": 915, "rot": 0},
+                        {"num": "27", "name": "ACTLED", "x": 865, "y": 925, "rot": 0},
+                        {"num": "28", "name": "VDD", "x": 865, "y": 935, "rot": 0},
+                    ],
+                },
+                {
+                    "ref": "R1",
+                    "pins": [
+                        {"num": "1", "x": 865, "y": 730, "rot": 90},
+                        {"num": "2", "x": 865, "y": 690, "rot": 270},
+                    ],
+                },
+            ],
+        }
+        wplan = compile_wire_plan(w5500_bp, w5500_pins)
+        self.assertEqual(wplan["unresolved"], [])
+        self.assertEqual(wplan["collisions"], [], wplan["collisions"])
+        # Verify NO wire segment slices through U2.25 (865,905) or U2.26 NC (865,915)!
+        for w in wplan["wires"]:
+            s = w["seg"]
+            for bad_y in (905.0, 915.0):
+                if abs(s[0] - 865.0) < 0.6 and abs(s[2] - 865.0) < 0.6:
+                    self.assertFalse(min(s[1], s[3]) <= bad_y <= max(s[1], s[3]), f"Wire {s} sliced foreign/NC pin y={bad_y}!")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import io
 import json
 import os
 import platform
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -292,11 +294,18 @@ for (const c of (allComps || [])) {
   disp = disp.trim();
   if (disp.length > 14) longNames.push({ ref: des, display_name: disp, len: disp.length });
 }
+let activePageIdx = 1;
 try {
   const pi = await eda.dmt_Schematic.getCurrentSchematicPageInfo();
   const sz = pi && pi.titleBlock && pi.titleBlock.Size;
   const szTxt = typeof sz === 'object' ? String((sz && sz.value) || '') : String(sz || '');
   if (szTxt.toUpperCase().includes('A3')) sheetSize = 'A3';
+  const boards = (await eda.dmt_Board.getAllBoardsInfo().catch(() => [])) || [];
+  const pages = (boards[0] && boards[0].schematic && Array.isArray(boards[0].schematic.page)) ? boards[0].schematic.page : [];
+  if (pi && pi.uuid && pages.length) {
+    const found = pages.findIndex(p => p && p.uuid === pi.uuid);
+    if (found >= 0) activePageIdx = found + 1;
+  }
 } catch (e) {}
 const rawRects = await eda.sch_PrimitiveRectangle.getAll().catch(() => []);
 const rawTexts = await eda.sch_PrimitiveText.getAll().catch(() => []);
@@ -337,6 +346,7 @@ for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.s
 return {
   kind: 'sch',
   sheetSize,
+  activePageIndex: activePageIdx,
   zones,
   longNames: longNames.slice(0, 30),
   ercPassed,
@@ -1013,6 +1023,44 @@ def _crop_decoded_png(
     return {"path": str(out_path), "width": cw, "height": ch, "px_box": [cx0, cy0, cx1, cy1]}
 
 
+def write_sch_png_or_zip(
+    raw_bytes: bytes,
+    out_dir: Path,
+    primary_name: str = "schematic_preview.png",
+    *,
+    page_prefix: str = "schematic_page",
+    active_page_index: int = 1,
+) -> Tuple[Optional[Path], List[str]]:
+    """Save JLCEDA schematic PNG export safely.
+    On multi-page schematics (>= 2 pages), `sch_ManufactureData.getPngFile()` returns a ZIP
+    archive containing per-page PNGs instead of a single PNG! This helper detects ZIP (`PK\\x03\\x04`),
+    extracts every page as `<page_prefix>_1.png, <page_prefix>_2.png, ...`, and writes the active
+    page as a true PNG to `out_dir / primary_name` so vision tools & zone croppers NEVER choke!"""
+    if not raw_bytes:
+        return None, []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    primary_path = out_dir / primary_name
+    if raw_bytes[:4] == b"PK\x03\x04":
+        page_paths: List[Path] = []
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            png_names = sorted(
+                [n for n in zf.namelist() if n.lower().endswith(".png") and not n.endswith("/")],
+                key=lambda s: [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", s)],
+            )
+            for idx, name in enumerate(png_names, 1):
+                data = zf.read(name)
+                pp = out_dir / f"{page_prefix}_{idx}.png"
+                pp.write_bytes(data)
+                page_paths.append(pp)
+        if not page_paths:
+            return None, []
+        chosen_idx = max(0, min(len(page_paths) - 1, int(active_page_index or 1) - 1))
+        primary_path.write_bytes(page_paths[chosen_idx].read_bytes())
+        return primary_path, [str(p) for p in page_paths]
+    primary_path.write_bytes(raw_bytes)
+    return primary_path, [str(primary_path)]
+
+
 def crop_schematic_zones(
     png_path: Path,
     zones: List[Dict[str, Any]],
@@ -1410,8 +1458,22 @@ def main() -> int:
                 png_name = "pcb_preview.png"
                 rep_name = "live_pcb_audit.json"
             png_path = out_dir / png_name
+            page_previews: List[str] = []
             if png_b64:
-                png_path.write_bytes(base64.b64decode(png_b64))
+                raw_png = base64.b64decode(png_b64)
+                if args.kind == "sch":
+                    pg_prefix = "sch_layout_page" if stage == "place" else "schematic_page"
+                    saved_primary, page_previews = write_sch_png_or_zip(
+                        raw_png,
+                        out_dir,
+                        primary_name=png_name,
+                        page_prefix=pg_prefix,
+                        active_page_index=int(val.get("activePageIndex") or 1),
+                    )
+                    if saved_primary is not None:
+                        png_path = saved_primary
+                else:
+                    png_path.write_bytes(raw_png)
             preview_2d = None
             p2d_path = None
             if png2d_b64 and args.kind == "pcb":
@@ -1443,6 +1505,8 @@ def main() -> int:
             }
             if preview_2d:
                 out_obj["preview_2d"] = preview_2d
+            if len(page_previews) > 1:
+                out_obj["page_previews"] = page_previews
             if zone_crops:
                 out_obj["zone_crops"] = zone_crops
             if pcb_zoom_crops:

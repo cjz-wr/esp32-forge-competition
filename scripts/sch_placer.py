@@ -473,6 +473,7 @@ def split_schematic_pages(
             step_x = max(130.0, _snap((cell_w - 110.0) / max(1, sub_cols)))
             step_y = max(110.0, _snap((cell_h - 130.0) / max(1, math.ceil(len(clist) / sub_cols))))
             z_ref_list = []
+            zxs, zys = [], []
             for k, orig_c in enumerate(clist):
                 c_copy = copy.deepcopy(orig_c)
                 cx = _snap(bx0 + 80.0 + (k % sub_cols) * step_x)
@@ -481,7 +482,14 @@ def split_schematic_pages(
                 c_copy["y"] = min(1040.0, max(250.0, cy))
                 p_comps.append(c_copy)
                 z_ref_list.append(str(c_copy["ref"]))
-            p_zones.append({"title": ztitle, "refs": z_ref_list})
+                zxs.append(c_copy["x"])
+                zys.append(c_copy["y"])
+            # Also emit clean, disjoint initial x/y/w/h boxes inside this cell (compatible with both validate_sch_blueprint & draw-zones!)
+            zx = _snap(bx0)
+            zy = _snap(by_top)
+            zw = max(120.0, _snap(cell_w - 30.0))
+            zh = max(120.0, _snap(cell_h - 30.0))
+            p_zones.append({"title": ztitle, "x": zx, "y": zy, "w": zw, "h": zh, "refs": z_ref_list})
 
         # Partition wires: intra-page stays in `wires`; cross-page converts cleanly to matching `cross_labels`!
         p_wires: List[Dict[str, Any]] = []

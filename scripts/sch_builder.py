@@ -72,10 +72,12 @@ def validate_sch_blueprint(bp: Dict[str, Any]) -> List[str]:
     if overlap_rails:
         errors.append(f"CRITICAL POWER SHORT: pins {sorted(overlap_rails)} appear on both 5V and 3.3V rails!")
 
-    # 3. Block overlapping functional zone boxes before drawing
+    # 3. Block overlapping functional zone boxes before drawing (allow deferred `{title, refs}` zones for `draw-zones`!)
     zones = bp.get("zones", [])
     rects = []
     for z in zones:
+        if not all(k in z and z[k] is not None for k in ("x", "y", "w", "h")):
+            continue
         x, y, w, h = float(z["x"]), float(z["y"]), float(z["w"]), float(z["h"])
         rects.append((x, y - h, x + w, y))
     for i in range(len(rects)):
@@ -415,6 +417,92 @@ def _orthogonal_l_segments(p1: Tuple[float, float], p2: Tuple[float, float]) -> 
     return [[x1, y1, x2, y1], [x2, y1, x2, y2]]
 
 
+def _point_hits_seg(px: float, py: float, seg: List[float], tol: float = 1.2) -> bool:
+    x1, y1, x2, y2 = seg[0], seg[1], seg[2], seg[3]
+    if abs(y1 - y2) < 0.6 and abs(py - y1) <= tol:
+        return min(x1, x2) - tol <= px <= max(x1, x2) + tol
+    if abs(x1 - x2) < 0.6 and abs(px - x1) <= tol:
+        return min(y1, y2) - tol <= py <= max(y1, y2) + tol
+    return False
+
+
+def _route_hits_foreign_pin(
+    segs: List[List[float]],
+    foreign_pins: List[Tuple[float, float]],
+) -> bool:
+    for seg in segs:
+        if abs(seg[0] - seg[2]) < 0.2 and abs(seg[1] - seg[3]) < 0.2:
+            continue
+        for fx, fy in foreign_pins:
+            if _point_hits_seg(fx, fy, seg, tol=2.0):
+                return True
+    return False
+
+
+def _dedup_zero_segs(pts: List[Tuple[float, float]]) -> List[List[float]]:
+    segs: List[List[float]] = []
+    for i in range(len(pts) - 1):
+        x1, y1 = round(pts[i][0], 1), round(pts[i][1], 1)
+        x2, y2 = round(pts[i + 1][0], 1), round(pts[i + 1][1], 1)
+        if abs(x1 - x2) < 0.2 and abs(y1 - y2) < 0.2:
+            continue
+        segs.append([x1, y1, x2, y2])
+    return segs
+
+
+def _safe_orthogonal_wire(
+    p1: Tuple[float, float],
+    d1: Tuple[int, int],
+    p2: Tuple[float, float],
+    d2: Tuple[int, int],
+    foreign_pins: List[Tuple[float, float]],
+) -> Optional[List[List[float]]]:
+    """Build a collision-free orthogonal wire from p1 to p2 that NEVER slices through any foreign/NC pin column!
+    Returns None if no clean orthogonal route exists (caller auto-demotes to clean matching cross_labels)."""
+    x1, y1 = round(p1[0], 1), round(p1[1], 1)
+    x2, y2 = round(p2[0], 1), round(p2[1], 1)
+    if abs(x1 - x2) < 0.2 and abs(y1 - y2) < 0.2:
+        return []
+
+    candidates: List[List[List[float]]] = []
+    # 1) Direct straight line or 2-segment L-bends (both orientations)
+    if abs(x1 - x2) < 0.2 or abs(y1 - y2) < 0.2:
+        candidates.append([[x1, y1, x2, y2]])
+    else:
+        candidates.append([[x1, y1, x2, y1], [x2, y1, x2, y2]])
+        candidates.append([[x1, y1, x1, y2], [x1, y2, x2, y2]])
+
+    # 2) Pin-escape routes: escape outward along each pin's true direction (dx, dy) before turning!
+    for esc in (20.0, 30.0, 40.0, 60.0):
+        e1 = (round(x1 + d1[0] * esc, 1), round(y1 + d1[1] * esc, 1))
+        e2 = (round(x2 + d2[0] * esc, 1), round(y2 + d2[1] * esc, 1))
+        # Direct orthogonal bridge between escaped tips
+        if abs(e1[0] - e2[0]) < 0.2 or abs(e1[1] - e2[1]) < 0.2:
+            candidates.append(_dedup_zero_segs([(x1, y1), e1, e2, (x2, y2)]))
+        else:
+            candidates.append(_dedup_zero_segs([(x1, y1), e1, (e2[0], e1[1]), e2, (x2, y2)]))
+            candidates.append(_dedup_zero_segs([(x1, y1), e1, (e1[0], e2[1]), e2, (x2, y2)]))
+        # Detour corridors outside dense IC pin columns (offset X or Y by +/- 20..80)
+        for off in (20.0, -20.0, 40.0, -40.0, 60.0, -60.0):
+            mx = round(max(e1[0], e2[0]) + off if off > 0 else min(e1[0], e2[0]) + off, 1)
+            my = round(max(e1[1], e2[1]) + off if off > 0 else min(e1[1], e2[1]) + off, 1)
+            candidates.append(_dedup_zero_segs([(x1, y1), e1, (mx, e1[1]), (mx, e2[1]), e2, (x2, y2)]))
+            candidates.append(_dedup_zero_segs([(x1, y1), e1, (e1[0], my), (e2[0], my), e2, (x2, y2)]))
+
+    best: Optional[List[List[float]]] = None
+    best_cost = 1e18
+    for segs in candidates:
+        if not segs:
+            continue
+        if _route_hits_foreign_pin(segs, foreign_pins):
+            continue
+        cost = sum(abs(s[2] - s[0]) + abs(s[3] - s[1]) for s in segs) + len(segs) * 5.0
+        if cost < best_cost:
+            best_cost = cost
+            best = segs
+    return best
+
+
 def compile_wire_plan(
     bp: Dict[str, Any],
     pins_data: Dict[str, Any],
@@ -425,32 +513,57 @@ def compile_wire_plan(
 ) -> Dict[str, Any]:
     """Compile deterministic orthogonal wires, wired Power/GND flags, configurable-length stubs & NC list."""
     pins_by_ref: Dict[str, List[Dict[str, Any]]] = {}
+    all_pin_pts: List[Tuple[float, float]] = []
     for c in pins_data.get("components", []):
-        pins_by_ref[str(c["ref"])] = c.get("pins", [])
+        plist = c.get("pins", [])
+        pins_by_ref[str(c["ref"])] = plist
+        for p in plist:
+            all_pin_pts.append((round(float(p["x"]), 1), round(float(p["y"]), 1)))
 
     wires_out: List[Dict[str, Any]] = []
     flags_out: List[Dict[str, Any]] = []
     labels_out: List[Dict[str, Any]] = []
     unresolved: List[str] = []
+    demoted_cross_labels: List[Dict[str, Any]] = []
     pwr_stem_default = float(power_len_override if power_len_override is not None else bp.get("power_stub_len", 20.0))
     pwr_stem_default = max(10.0, min(80.0, round(pwr_stem_default / 10.0) * 10.0))
     gnd_stem_default = float(gnd_len_override if gnd_len_override is not None else bp.get("gnd_stub_len", 20.0))
     gnd_stem_default = max(10.0, min(80.0, round(gnd_stem_default / 10.0) * 10.0))
 
-    # 1. Local direct signal wires (connect every pin in sequence via orthogonal L-routing)
+    # 1. Local direct signal wires (pin-escape collision-free orthogonal routing; NEVER slices IC/NC pin columns!)
     for wspec in bp.get("wires", []):
         net = str(wspec.get("net", ""))
         used_local: set = set()
-        resolved_pts: List[Tuple[float, float]] = []
+        resolved_entries: List[Tuple[str, str, Tuple[float, float], Tuple[int, int]]] = []
         for ref, pkey in wspec.get("pins", []):
             p = _resolve_pin(pins_by_ref, str(ref), str(pkey), used_local)
             if not p:
                 unresolved.append(f"wire:{net}:{ref}.{pkey}")
                 continue
-            resolved_pts.append((float(p["x"]), float(p["y"])))
-        for i in range(len(resolved_pts) - 1):
-            for seg in _orthogonal_l_segments(resolved_pts[i], resolved_pts[i + 1]):
+            resolved_entries.append(
+                (str(ref), str(pkey), (round(float(p["x"]), 1), round(float(p["y"]), 1)), _pin_dir(p.get("rot", 0)))
+            )
+        own_pts = {e[2] for e in resolved_entries}
+        foreign_pins = [pt for pt in all_pin_pts if pt not in own_pts]
+        failed_direct = False
+        staged_segs: List[List[float]] = []
+        for i in range(len(resolved_entries) - 1):
+            _, _, pt1, d1 = resolved_entries[i]
+            _, _, pt2, d2 = resolved_entries[i + 1]
+            route = _safe_orthogonal_wire(pt1, d1, pt2, d2, foreign_pins)
+            if route is None:
+                failed_direct = True
+                break
+            staged_segs.extend(route)
+        if not failed_direct:
+            for seg in staged_segs:
                 wires_out.append({"net": net, "seg": seg})
+        elif len(resolved_entries) >= 2:
+            # Automatic zero-short fallback: convert impassable dense pin-forest wire into matching cross_labels!
+            demoted_cross_labels.append({
+                "net": net or f"AUTO_NET_{len(demoted_cross_labels) + 1}",
+                "pins": [[e[0], e[1]] for e in resolved_entries],
+            })
 
     # Pre-compute per-component, per-side (dx in {-1, +1}) Y spans so side-pin escapes NEVER collide with neighbor pins
     side_y_bounds: Dict[Tuple[str, int], Tuple[float, float]] = {}
@@ -685,7 +798,7 @@ def compile_wire_plan(
     stub_len = float(stub_len_override if stub_len_override is not None else bp.get("label_stub_len", 30.0))
     stub_len = max(10.0, min(120.0, round(stub_len / 10.0) * 10.0))
     vert_label_groups: Dict[Tuple[str, int], List[Tuple[str, float, float, float]]] = {}
-    for lbl in bp.get("cross_labels", []):
+    for lbl in list(bp.get("cross_labels", [])) + demoted_cross_labels:
         net = str(lbl.get("net", ""))
         entry_len_raw = lbl.get("len")
         entry_len = max(10.0, min(120.0, round(float(entry_len_raw) / 10.0) * 10.0)) if entry_len_raw is not None else None
