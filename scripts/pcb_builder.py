@@ -492,9 +492,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_lay.add_argument("--timeout", type=int, default=180000, help="CLI invoke timeout in ms (default: 180000)")
     p_lay.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
 
-    p_rt = sub.add_parser("apply-route", help="Apply route_plan.json (vias + 45-deg tracks + GND pours) & run native DRC")
+    p_rt = sub.add_parser("apply-route", help="Apply route_plan.json (vias + 45-deg tracks + GND pours), run 2D bitmap auto-silkscreen & native DRC")
     p_rt.add_argument("--plan", required=True, help="Path to route_plan.json from scripts/pcb_router.py")
     p_rt.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
+    p_rt.add_argument("--skip-bitmap-silkscreen", action="store_true", help="Skip post-route 2D bitmap auto-silkscreen pass")
     p_rt.add_argument("--timeout", type=int, default=180000, help="CLI invoke timeout in ms (default: 180000)")
     p_rt.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
 
@@ -559,12 +560,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         res = invoke_js_body(args.session, js, timeout_ms=args.timeout)
         val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
         if res.get("ok") and isinstance(val, dict):
-            print(json.dumps({
+            silk_report = None
+            if not args.skip_bitmap_silkscreen:
+                try:
+                    from pcb_silkscreen import fix_live_silkscreen  # noqa: E402
+
+                    silk_report = fix_live_silkscreen(args.session, timeout_ms=min(args.timeout, 90000))
+                except Exception as exc:
+                    silk_report = {"ok": False, "error": str(exc)}
+            payload = {
                 "ok": True,
                 "post_route_visual_gate": True,
                 "next_visual_check": f"python scripts/eda_bridge.py audit-live --session {args.session} --kind pcb --stage routed --out-dir hardware/reports",
                 **val,
-            }, ensure_ascii=False, indent=2))
+            }
+            if silk_report is not None:
+                payload["bitmap_silkscreen"] = silk_report
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 0 if val.get("drcPassed") and not val.get("errs") else 1
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1

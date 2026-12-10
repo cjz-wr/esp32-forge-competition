@@ -154,6 +154,34 @@ def _extract_net_graph(pads_data: Optional[Dict[str, Any]]) -> Tuple[Dict[str, s
     return net_to_comps, comp_to_nets
 
 
+def _extract_pad_positions_mm(
+    bp: Dict[str, Any], pads_data: Optional[Dict[str, Any]]
+) -> Dict[Tuple[str, str], List[Tuple[float, float]]]:
+    """Return (comp_des, net) -> list of real pad (x_mm, y_mm) coordinates, shifted by any delta
+    between live `pcb_pads.json` component origin and current `bp['components']` origin."""
+    live_org: Dict[str, Tuple[float, float]] = {}
+    for c in (pads_data or {}).get("components", []):
+        des = str(c.get("des", "")).strip()
+        if des:
+            live_org[des] = (float(c.get("x", 0.0)) * MIL_TO_MM, float(c.get("y", 0.0)) * MIL_TO_MM)
+    comps = bp.get("components", {})
+    by_comp_net: Dict[Tuple[str, str], List[Tuple[float, float]]] = defaultdict(list)
+    for p in (pads_data or {}).get("pads", []):
+        des = str(p.get("des", "")).strip()
+        net = str(p.get("net", "")).strip()
+        if not des or not net or des not in comps:
+            continue
+        px = float(p.get("x", 0.0)) * MIL_TO_MM
+        py = float(p.get("y", 0.0)) * MIL_TO_MM
+        if des in live_org:
+            cx, cy = _get_xy_mm(comps[des])
+            lx, ly = live_org[des]
+            px += cx - lx
+            py += cy - ly
+        by_comp_net[(des, net)].append((px, py))
+    return by_comp_net
+
+
 def score_pcb_placement(
     bp: Dict[str, Any],
     pads_data: Optional[Dict[str, Any]] = None,
@@ -241,9 +269,34 @@ def score_pcb_placement(
         if best_ic is not None and best_ic > max_decouple_mm:
             max_decouple_mm = best_ic
 
+    comp_area_mm2 = sum(
+        (envs[r]["left"] + envs[r]["right"]) * (envs[r]["bottom"] + envs[r]["top"]) for r in refs
+    )
+    board_area_mm2 = max(1.0, bw * bh)
+    util_pct = round(100.0 * comp_area_mm2 / board_area_mm2, 1)
+    layers = int(bp.get("layers", 2) or 2)
+    min_util = 28.0 if layers >= 4 else 24.0
+    max_util = 72.0 if layers >= 4 else 62.0
+    density_status = (
+        "BOARD_TOO_SPARSE" if util_pct < min_util else ("BOARD_TOO_DENSE" if util_pct > max_util else "OPTIMAL")
+    )
+    suggested_compact = None
+    if density_status == "BOARD_TOO_SPARSE" and comp_area_mm2 > 10.0:
+        target_util = 0.48 if layers >= 4 else 0.38
+        target_area = comp_area_mm2 / target_util + 160.0
+        asp = max(1.15, min(1.9, bw / max(1.0, bh)))
+        sw = max(34.0, math.ceil(math.sqrt(target_area * asp) / 2.0) * 2.0)
+        sh = max(28.0, math.ceil((sw / asp) / 2.0) * 2.0)
+        suggested_compact = [round(sw, 1), round(sh, 1)]
+
     return {
         "board_mm": [round(bw, 2), round(bh, 2)],
+        "layers": layers,
         "component_count": len(refs),
+        "component_area_mm2": round(comp_area_mm2, 1),
+        "board_utilization_pct": util_pct,
+        "density_status": density_status,
+        "suggested_compact_mm": suggested_compact,
         "overlap_count": len(overlaps),
         "overlaps": overlaps[:20],
         "hole_collisions": hole_collisions,
@@ -396,6 +449,145 @@ def ring_pcb_components(
     return out, {"ok": True, "center_mm": [cx_mm, cy_mm], "radius_mm": radius_mm, "placed": placed}
 
 
+def shrink_wrap_board(
+    bp: Dict[str, Any],
+    pads_data: Optional[Dict[str, Any]] = None,
+    *,
+    min_gap_mm: float = 0.55,
+    edge_margin_mm: float = 3.2,
+    min_w_mm: float = 36.0,
+    min_h_mm: float = 28.0,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Auto-compact & shrink-wrap board outline around real component envelopes (eliminates oversized empty boards).
+    1. Gently pulls interior components toward cluster/board center to eliminate dead red-copper alleys.
+    2. Computes tight bounding box of all components + antenna keepout + corner mounting holes.
+    3. Resizes width_mm / height_mm to compact even mm (maintaining 1.15~2.0 aspect), re-anchors MH1~MH4,
+       re-snaps edge connectors flush to the new edges, and guarantees 0 overlaps."""
+    out = copy.deepcopy(bp)
+    if out.get("fixed_size"):
+        return out, {"ok": True, "skipped": True, "reason": "fixed_size=true"}
+    comps = out.get("components", {})
+    refs = list(comps.keys())
+    if not refs:
+        return out, {"ok": False, "error": "No components in pcb_blueprint.json"}
+
+    old_w = float(out["width_mm"])
+    old_h = float(out["height_mm"])
+    envs = _build_comp_envelopes_mm(out, pads_data)
+
+    # Pull interior components 35% closer to their collective centroid so oversized initial gaps close cleanly
+    interior = [r for r in refs if not _is_edge_part(r, comps[r])]
+    if len(interior) >= 2:
+        icx = sum(_get_xy_mm(comps[r])[0] for r in interior) / len(interior)
+        icy = sum(_get_xy_mm(comps[r])[1] for r in interior) / len(interior)
+        for r in interior:
+            x, y = _get_xy_mm(comps[r])
+            _set_xy_mm(comps[r], icx + (x - icx) * 0.65, icy + (y - icy) * 0.65)
+
+    # Separate any overlaps introduced by inward pull BEFORE measuring tight bounding box
+    for _ in range(40):
+        moved = False
+        for i in range(len(interior)):
+            r1 = interior[i]
+            b1 = _comp_box_mm(comps[r1], envs[r1])
+            for j in range(i + 1, len(interior)):
+                r2 = interior[j]
+                b2 = _comp_box_mm(comps[r2], envs[r2])
+                gx = max(b2[0] - b1[2], b1[0] - b2[2])
+                gy = max(b2[1] - b1[3], b1[1] - b2[3])
+                if gx < min_gap_mm and gy < min_gap_mm:
+                    nx_need = (min_gap_mm - gx) + 0.12
+                    ny_need = (min_gap_mm - gy) + 0.12
+                    x1, y1 = _get_xy_mm(comps[r1])
+                    x2, y2 = _get_xy_mm(comps[r2])
+                    if nx_need <= ny_need:
+                        sgn = -1.0 if x1 <= x2 else 1.0
+                        x1 += sgn * nx_need * 0.5
+                        x2 -= sgn * nx_need * 0.5
+                    else:
+                        sgn = -1.0 if y1 <= y2 else 1.0
+                        y1 += sgn * ny_need * 0.5
+                        y2 -= sgn * ny_need * 0.5
+                    _set_xy_mm(comps[r1], x1, y1)
+                    _set_xy_mm(comps[r2], x2, y2)
+                    b1 = _comp_box_mm(comps[r1], envs[r1])
+                    moved = True
+        if not moved:
+            break
+
+    # Measure tight interior envelope + account for edge connectors & corner mounting holes
+    boxes = [_comp_box_mm(comps[r], envs[r]) for r in (interior or refs)]
+    min_x = min(b[0] for b in boxes)
+    min_y = min(b[1] for b in boxes)
+    max_x = max(b[2] for b in boxes)
+    max_y = max(b[3] for b in boxes)
+
+    edge_pad_l = max([envs[r]["left"] + envs[r]["right"] + 1.5 for r in refs if comps[r].get("edge") == "left"] or [0.0])
+    edge_pad_r = max([envs[r]["left"] + envs[r]["right"] + 1.5 for r in refs if comps[r].get("edge") == "right"] or [0.0])
+    edge_pad_b = max([envs[r]["bottom"] + envs[r]["top"] + 1.5 for r in refs if comps[r].get("edge") == "bottom"] or [0.0])
+    edge_pad_t = max([envs[r]["bottom"] + envs[r]["top"] + 1.5 for r in refs if comps[r].get("edge") == "top"] or [0.0])
+
+    # Reserve at least 4.2mm margin on sides with mounting holes/edge connectors
+    pad_l = max(edge_margin_mm + 1.2, edge_pad_l * 0.75)
+    pad_r = max(edge_margin_mm + 1.2, edge_pad_r * 0.75)
+    pad_b = max(edge_margin_mm + 1.2, edge_pad_b * 0.75)
+    pad_t = max(edge_margin_mm + 1.2, edge_pad_t * 0.75)
+
+    # Also honor density floor so 2-layer boards retain enough routing channels (~45-55% max utilization)
+    comp_area = sum((envs[r]["left"] + envs[r]["right"]) * (envs[r]["bottom"] + envs[r]["top"]) for r in refs)
+    layers = int(out.get("layers", 2) or 2)
+    max_target_util = 0.54 if layers >= 4 else 0.44
+    min_area = comp_area / max_target_util + 180.0
+
+    raw_w = max(min_w_mm, (max_x - min_x) + pad_l + pad_r)
+    raw_h = max(min_h_mm, (max_y - min_y) + pad_b + pad_t)
+    if raw_w * raw_h < min_area:
+        scale = math.sqrt(min_area / max(1.0, raw_w * raw_h))
+        raw_w *= scale
+        raw_h *= scale
+
+    # Never expand larger than original board unless original was critically cramped
+    new_w = float(math.ceil(min(old_w, raw_w) / 2.0) * 2.0) if old_w >= raw_w else float(math.ceil(raw_w / 2.0) * 2.0)
+    new_h = float(math.ceil(min(old_h, raw_h) / 2.0) * 2.0) if old_h >= raw_h else float(math.ceil(raw_h / 2.0) * 2.0)
+    new_w = max(min_w_mm, min(98.0, new_w))
+    new_h = max(min_h_mm, min(98.0, new_h))
+
+    # Re-center interior block inside new board & scale edge connector positions proportionally
+    dx_shift = (new_w - (max_x - min_x)) * 0.5 - min_x
+    dy_shift = (new_h - (max_y - min_y)) * 0.5 - min_y
+    for r in interior:
+        x, y = _get_xy_mm(comps[r])
+        _set_xy_mm(comps[r], x + dx_shift, y + dy_shift)
+    for r in refs:
+        if r not in interior:
+            x, y = _get_xy_mm(comps[r])
+            _set_xy_mm(comps[r], x * (new_w / max(1.0, old_w)), y * (new_h / max(1.0, old_h)))
+
+    out["width_mm"] = new_w
+    out["height_mm"] = new_h
+    new_w_mil = new_w * MM_TO_MIL
+    new_h_mil = new_h * MM_TO_MIL
+    if out.get("mounting_holes"):
+        mh_inset = 140.0
+        new_mhs = [
+            {"ref": "MH1", "x": mh_inset, "y": mh_inset, "drill_mil": 88, "pad_mil": 110, "keepout_radius_mil": 118},
+            {"ref": "MH2", "x": round(new_w_mil - mh_inset, 1), "y": mh_inset, "drill_mil": 88, "pad_mil": 110, "keepout_radius_mil": 118},
+            {"ref": "MH3", "x": mh_inset, "y": round(new_h_mil - mh_inset, 1), "drill_mil": 88, "pad_mil": 110, "keepout_radius_mil": 118},
+            {"ref": "MH4", "x": round(new_w_mil - mh_inset, 1), "y": round(new_h_mil - mh_inset, 1), "drill_mil": 88, "pad_mil": 110, "keepout_radius_mil": 118},
+        ]
+        out["mounting_holes"] = new_mhs[: len(out["mounting_holes"])]
+    if "antenna_keepout_y" in out:
+        old_ant_gap = old_h * MM_TO_MIL - float(out["antenna_keepout_y"])
+        out["antenna_keepout_y"] = round(max(200.0, new_h_mil - max(25.0, old_ant_gap)), 1)
+
+    return out, {
+        "ok": True,
+        "old_board_mm": [round(old_w, 1), round(old_h, 1)],
+        "new_board_mm": [round(new_w, 1), round(new_h, 1)],
+        "area_saved_pct": round(100.0 * (1.0 - (new_w * new_h) / max(1.0, old_w * old_h)), 1),
+    }
+
+
 def auto_place_pcb(
     bp: Dict[str, Any],
     pads_data: Optional[Dict[str, Any]] = None,
@@ -403,12 +595,20 @@ def auto_place_pcb(
     min_gap_mm: float = 0.50,
     max_iters: int = 60,
     pull_decoupling: bool = True,
+    pin_aware: bool = True,
+    shrink_wrap: bool = False,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """One-shot deterministic PCB placement cleaner for weak models:
-    1. Snap any explicit edge-tagged connectors flush with board edge using real pad_bbox_mil.
-    2. Pull far-away decoupling capacitors (> 12mm from their target IC) next to their IC when `pull_decoupling=True`.
-    3. Iteratively resolve ALL real-envelope body overlaps, mounting-hole collisions, antenna intrusions,
+    """One-shot deterministic Pin-Aware PCB placement + optional Shrink-Wrap auto-trim:
+    1. Snap explicit edge-tagged connectors flush with board edge using real pad_bbox_mil.
+    2. Pin-Aware semantic placement (when `pin_aware=True` & `pads_data` available):
+       - Decoupling caps snap directly outside their exact connected IC power PAD (rotated radially)
+       - Crystals & load caps snap next to IC XI/XO pads
+       - Series / matching resistors (2 non-GND nets or role='series') snap to pad-to-pad midpoint inline
+       - Guard/ESD parts sit on the inward pin side of their edge connector
+       - Pull-up / config resistor arrays (`role='pull_array'`) form tidy uniform rows/columns
+    3. Iteratively resolve ALL real-envelope overlaps, mounting-hole collisions, antenna intrusions,
        and board-edge overflows while keeping edge connectors anchored.
+    4. Optional Shrink-Wrap (`shrink_wrap=True`): compacts oversized empty boards and re-snaps edges!
     """
     out = copy.deepcopy(bp)
     bw = float(out["width_mm"])
@@ -433,39 +633,123 @@ def auto_place_pcb(
             comps = out["components"]
             snapped_edges.append(r)
 
-    # 2. Pull excessively distant decoupling capacitors (> 12mm from IC) closer to their target IC
+    # 2. Pin-Aware semantic & decoupling placement using REAL IC pad coordinates
     pulled_caps: List[str] = []
-    if pull_decoupling and pads_data:
+    series_aligned: List[str] = []
+    crystals_placed: List[str] = []
+    arrays_aligned: List[str] = []
+    if (pull_decoupling or pin_aware) and pads_data:
         net_to_comps, comp_to_nets = _extract_net_graph(pads_data)
-        for r in refs:
-            if not r.upper().startswith("C") or _is_edge_part(r, comps[r]):
-                continue
-            cnets = comp_to_nets.get(r, set())
-            if "GND" not in {n.upper() for n in cnets}:
-                continue
-            pwr_rails = [n for n in cnets if n.upper() in POWER_NETS or n.upper().startswith(("VDD", "VCC", "+3V3", "+5V"))]
-            if not pwr_rails:
-                continue
-            cx, cy = _get_xy_mm(comps[r])
-            target_ic = None
-            best_d = 1e9
-            for pr in pwr_rails:
-                for other in net_to_comps.get(pr, set()):
-                    if other != r and other in comps and other.upper().startswith("U"):
-                        ox, oy = _get_xy_mm(comps[other])
-                        d = math.hypot(cx - ox, cy - oy)
-                        if d < best_d:
-                            best_d = d
-                            target_ic = other
-            if target_ic and best_d > 12.0:
-                ox, oy = _get_xy_mm(comps[target_ic])
-                e_ic = envs[target_ic]
-                e_c = envs[r]
-                # Place cap neatly to the side of the IC along current direction vector
-                ang = math.atan2(cy - oy, cx - ox)
-                dist_target = max(e_ic["right"] + e_c["left"], e_ic["top"] + e_c["bottom"]) + min_gap_mm + 0.6
-                _set_xy_mm(comps[r], ox + dist_target * math.cos(ang), oy + dist_target * math.sin(ang))
-                pulled_caps.append(r)
+        pad_pos_mm = _extract_pad_positions_mm(out, pads_data)
+
+        # 2a. Pin-Aware Decoupling Capacitors -> snap outside exact IC power PAD (not IC center!)
+        if pull_decoupling:
+            for r in refs:
+                role = str(comps[r].get("role") or "").lower()
+                if (not r.upper().startswith("C") and role != "decouple") or _is_edge_part(r, comps[r]):
+                    continue
+                cnets = comp_to_nets.get(r, set())
+                if "GND" not in {n.upper() for n in cnets} and role != "decouple":
+                    continue
+                pwr_rails = [n for n in cnets if n.upper() in POWER_NETS or n.upper().startswith(("VDD", "VCC", "+3V3", "+5V"))]
+                if not pwr_rails:
+                    continue
+                cx, cy = _get_xy_mm(comps[r])
+                near_hint = str(comps[r].get("near") or "").strip()
+                best_ic = near_hint if (near_hint and near_hint in comps) else None
+                best_pad_xy: Optional[Tuple[float, float]] = None
+                best_d = 1e9
+                for pr in pwr_rails:
+                    candidates_ic = [best_ic] if best_ic else [o for o in net_to_comps.get(pr, set()) if o != r and o in comps and o.upper().startswith("U")]
+                    for other in candidates_ic:
+                        if not other or other not in comps:
+                            continue
+                        ic_pads = pad_pos_mm.get((other, pr)) or [_get_xy_mm(comps[other])]
+                        for pxy in ic_pads:
+                            d = math.hypot(cx - pxy[0], cy - pxy[1])
+                            if d < best_d:
+                                best_d = d
+                                best_ic = other
+                                best_pad_xy = pxy
+                thresh = 5.5 if pin_aware else 12.0
+                if best_ic and best_pad_xy and best_d > thresh:
+                    ox, oy = _get_xy_mm(comps[best_ic])
+                    px, py = best_pad_xy
+                    e_c = envs[r]
+                    # Push radially outward from IC center through the exact power pad!
+                    vx, vy = px - ox, py - oy
+                    vn = math.hypot(vx, vy)
+                    if vn < 0.2:
+                        vx, vy = cx - ox, cy - oy
+                        vn = math.hypot(vx, vy) or 1.0
+                    ux, uy = vx / vn, vy / vn
+                    standoff = (e_c["left"] + e_c["right"]) * 0.5 + min_gap_mm + 0.9
+                    rot = 0 if abs(ux) >= abs(uy) else 90
+                    _set_xy_mm(comps[r], px + ux * standoff, py + uy * standoff, rot=rot if pin_aware else None)
+                    pulled_caps.append(r)
+
+        # 2b. Pin-Aware Crystal clusters -> snap adjacent to IC XI/XO pads
+        if pin_aware:
+            for r in refs:
+                role = str(comps[r].get("role") or "").lower()
+                if (not r.upper().startswith(("Y", "X")) and role != "crystal") or _is_edge_part(r, comps[r]):
+                    continue
+                cnets = [n for n in comp_to_nets.get(r, set()) if n.upper() not in ("GND", "AGND", "PGND")]
+                ic_pad_pts: List[Tuple[float, float]] = []
+                host_ic = None
+                for n in cnets:
+                    for other in net_to_comps.get(n, set()):
+                        if other != r and other in comps and other.upper().startswith("U"):
+                            host_ic = other
+                            ic_pad_pts.extend(pad_pos_mm.get((other, n)) or [])
+                if host_ic and ic_pad_pts:
+                    ox, oy = _get_xy_mm(comps[host_ic])
+                    px = sum(p[0] for p in ic_pad_pts) / len(ic_pad_pts)
+                    py = sum(p[1] for p in ic_pad_pts) / len(ic_pad_pts)
+                    vx, vy = px - ox, py - oy
+                    vn = math.hypot(vx, vy) or 1.0
+                    standoff = max(envs[r]["left"], envs[r]["bottom"]) + min_gap_mm + 1.2
+                    _set_xy_mm(comps[r], px + (vx / vn) * standoff, py + (vy / vn) * standoff)
+                    crystals_placed.append(r)
+
+            # 2c. Pin-Aware Series / Matching Resistors -> midpoint inline between endpoint A & endpoint B pads
+            for r in refs:
+                role = str(comps[r].get("role") or "").lower()
+                if not r.upper().startswith("R") and role != "series":
+                    continue
+                if _is_edge_part(r, comps[r]) or role == "pull_array":
+                    continue
+                sig_nets = [n for n in comp_to_nets.get(r, set()) if n.upper() not in ("GND", "AGND", "PGND")]
+                if len(sig_nets) != 2 and role != "series":
+                    continue
+                end_pts: List[Tuple[float, float]] = []
+                for sn in sig_nets[:2]:
+                    others = [o for o in net_to_comps.get(sn, set()) if o != r and o in comps]
+                    if len(others) == 1:
+                        pts = pad_pos_mm.get((others[0], sn)) or [_get_xy_mm(comps[others[0]])]
+                        end_pts.append(pts[0])
+                if len(end_pts) == 2:
+                    mx = (end_pts[0][0] + end_pts[1][0]) * 0.5
+                    my = (end_pts[0][1] + end_pts[1][1]) * 0.5
+                    rot = 0 if abs(end_pts[1][0] - end_pts[0][0]) >= abs(end_pts[1][1] - end_pts[0][1]) else 90
+                    _set_xy_mm(comps[r], mx, my, rot=rot)
+                    series_aligned.append(r)
+
+            # 2d. Tidy Pull-Up / Config Resistor Arrays (`role == 'pull_array'` grouped by `near`)
+            pull_groups: Dict[str, List[str]] = defaultdict(list)
+            for r in refs:
+                if str(comps[r].get("role") or "").lower() == "pull_array" and not _is_edge_part(r, comps[r]):
+                    anchor = str(comps[r].get("near") or comps[r].get("group") or "")
+                    if anchor:
+                        pull_groups[anchor].append(r)
+            for anchor, members in pull_groups.items():
+                if len(members) < 2:
+                    continue
+                x0, y0 = _get_xy_mm(comps[members[0]])
+                step_y = max(envs[members[0]]["bottom"] + envs[members[0]]["top"] + min_gap_mm + 0.3, 2.0)
+                for idx, mr in enumerate(members):
+                    _set_xy_mm(comps[mr], x0, y0 - idx * step_y, rot=0)
+                    arrays_aligned.append(mr)
 
     def _clamp_inside(r: str) -> None:
         cx, cy = _get_xy_mm(comps[r])
@@ -492,55 +776,77 @@ def auto_place_pcb(
                 cy += (vy / vn) * push
         _set_xy_mm(comps[r], cx, cy)
 
+    def _run_separation() -> None:
+        for _ in range(max_iters):
+            any_moved = False
+            for r in refs:
+                _clamp_inside(r)
+            for i in range(len(refs)):
+                r1 = refs[i]
+                b1 = _comp_box_mm(comps[r1], envs[r1])
+                for j in range(i + 1, len(refs)):
+                    r2 = refs[j]
+                    b2 = _comp_box_mm(comps[r2], envs[r2])
+                    gx = max(b2[0] - b1[2], b1[0] - b2[2])
+                    gy = max(b2[1] - b1[3], b1[1] - b2[3])
+                    if gx < min_gap_mm and gy < min_gap_mm:
+                        need_x = (min_gap_mm - gx) + 0.1
+                        need_y = (min_gap_mm - gy) + 0.1
+                        p1_fixed = _is_edge_part(r1, comps[r1])
+                        p2_fixed = _is_edge_part(r2, comps[r2])
+                        p1_ic = r1.upper().startswith("U")
+                        p2_ic = r2.upper().startswith("U")
+                        if p1_fixed and not p2_fixed:
+                            w1, w2 = 0.0, 1.0
+                        elif p2_fixed and not p1_fixed:
+                            w1, w2 = 1.0, 0.0
+                        elif p1_ic and not p2_ic:
+                            w1, w2 = 0.15, 0.85
+                        elif p2_ic and not p1_ic:
+                            w1, w2 = 0.85, 0.15
+                        else:
+                            w1, w2 = 0.5, 0.5
+                        x1, y1 = _get_xy_mm(comps[r1])
+                        x2, y2 = _get_xy_mm(comps[r2])
+                        if need_x <= need_y:
+                            sgn = -1.0 if x1 <= x2 else 1.0
+                            x1 += sgn * need_x * w1
+                            x2 -= sgn * need_x * w2
+                        else:
+                            sgn = -1.0 if y1 <= y2 else 1.0
+                            y1 += sgn * need_y * w1
+                            y2 -= sgn * need_y * w2
+                        _set_xy_mm(comps[r1], x1, y1)
+                        _set_xy_mm(comps[r2], x2, y2)
+                        _clamp_inside(r1)
+                        _clamp_inside(r2)
+                        b1 = _comp_box_mm(comps[r1], envs[r1])
+                        any_moved = True
+            if not any_moved:
+                break
+
     # 3. Deterministic iterative separation of all real-envelope collisions
-    for _ in range(max_iters):
-        any_moved = False
-        for r in refs:
-            _clamp_inside(r)
-        for i in range(len(refs)):
-            r1 = refs[i]
-            b1 = _comp_box_mm(comps[r1], envs[r1])
-            for j in range(i + 1, len(refs)):
-                r2 = refs[j]
-                b2 = _comp_box_mm(comps[r2], envs[r2])
-                gx = max(b2[0] - b1[2], b1[0] - b2[2])
-                gy = max(b2[1] - b1[3], b1[1] - b2[3])
-                if gx < min_gap_mm and gy < min_gap_mm:
-                    need_x = (min_gap_mm - gx) + 0.1
-                    need_y = (min_gap_mm - gy) + 0.1
-                    # Keep edge connectors / heavy ICs anchored so small passives yield cleanly!
-                    p1_fixed = _is_edge_part(r1, comps[r1])
-                    p2_fixed = _is_edge_part(r2, comps[r2])
-                    p1_ic = r1.upper().startswith("U")
-                    p2_ic = r2.upper().startswith("U")
-                    if p1_fixed and not p2_fixed:
-                        w1, w2 = 0.0, 1.0
-                    elif p2_fixed and not p1_fixed:
-                        w1, w2 = 1.0, 0.0
-                    elif p1_ic and not p2_ic:
-                        w1, w2 = 0.15, 0.85
-                    elif p2_ic and not p1_ic:
-                        w1, w2 = 0.85, 0.15
-                    else:
-                        w1, w2 = 0.5, 0.5
-                    x1, y1 = _get_xy_mm(comps[r1])
-                    x2, y2 = _get_xy_mm(comps[r2])
-                    if need_x <= need_y:
-                        sgn = -1.0 if x1 <= x2 else 1.0
-                        x1 += sgn * need_x * w1
-                        x2 -= sgn * need_x * w2
-                    else:
-                        sgn = -1.0 if y1 <= y2 else 1.0
-                        y1 += sgn * need_y * w1
-                        y2 -= sgn * need_y * w2
-                    _set_xy_mm(comps[r1], x1, y1)
-                    _set_xy_mm(comps[r2], x2, y2)
-                    _clamp_inside(r1)
-                    _clamp_inside(r2)
-                    b1 = _comp_box_mm(comps[r1], envs[r1])
-                    any_moved = True
-        if not any_moved:
-            break
+    _run_separation()
+
+    # 4. Optional Shrink-Wrap Auto-Trim to eliminate oversized empty boards!
+    shrink_info: Optional[Dict[str, Any]] = None
+    if shrink_wrap:
+        out, shrink_info = shrink_wrap_board(out, pads_data, min_gap_mm=min_gap_mm)
+        bw = float(out["width_mm"])
+        bh = float(out["height_mm"])
+        ant_y_mm = float(out.get("antenna_keepout_y", bh * MM_TO_MIL)) * MIL_TO_MM
+        if ant_y_mm <= 0 or ant_y_mm > bh + 5.0:
+            ant_y_mm = bh
+        holes = _mounting_holes_mm(out, None)
+        comps = out["components"]
+        # Re-snap edge connectors flush with the newly trimmed board edges
+        for r in snapped_edges:
+            edge = comps[r].get("edge")
+            if edge in ("left", "right", "top", "bottom"):
+                ovh = float(comps[r].get("overhang_mm", 0.6 if r.upper().startswith(("USB", "J1")) else 0.0))
+                out, _ = snap_component_to_edge(out, r, edge, pads_data=pads_data, overhang_mm=ovh)
+                comps = out["components"]
+        _run_separation()
 
     moved_refs = [
         r for r in refs
@@ -553,6 +859,10 @@ def auto_place_pcb(
         "moved_refs": moved_refs,
         "snapped_edges": snapped_edges,
         "pulled_decoupling_caps": pulled_caps,
+        "crystals_placed": crystals_placed,
+        "series_aligned": series_aligned,
+        "arrays_aligned": arrays_aligned,
+        "shrink_wrap": shrink_info,
         "before_overlaps": before["overlap_count"],
         "after_overlaps": after["overlap_count"],
         "after_score": after,
@@ -563,12 +873,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Deterministic PCB Component Placer for ESP32-Forge")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_auto = sub.add_parser("auto", help="1-shot automatic PCB placement cleaner (snap edges, pull decoupling caps, resolve all real-bbox collisions)")
+    p_auto = sub.add_parser("auto", help="1-shot Pin-Aware PCB placement cleaner + optional Shrink-Wrap auto-trim")
     p_auto.add_argument("--blueprint", required=True, help="Path to pcb_blueprint.json")
     p_auto.add_argument("--pads", help="Path to live pcb_pads.json from `pcb_builder.py layout`")
     p_auto.add_argument("--min-gap-mm", type=float, default=0.50, help="Minimum SMT component gap in mm (default 0.50)")
     p_auto.add_argument("--no-pull-decoupling", action="store_true")
+    p_auto.add_argument("--no-pin-aware", action="store_true", help="Disable pin-aware crystal/series/array snapping")
+    p_auto.add_argument("--shrink-wrap", action="store_true", help="Auto-compact oversized board outline around real component envelopes")
     p_auto.add_argument("--out", help="Output path (defaults to overwriting --blueprint)")
+
+    p_sw = sub.add_parser("shrink-wrap", help="Auto-compact oversized PCB outline & re-anchor MH1~MH4 + edge connectors")
+    p_sw.add_argument("--blueprint", required=True)
+    p_sw.add_argument("--pads")
+    p_sw.add_argument("--min-gap-mm", type=float, default=0.55)
+    p_sw.add_argument("--out")
 
     p_se = sub.add_parser("snap-edge", help="Snap a connector/switch flush with a board edge using real pad_bbox_mil")
     p_se.add_argument("--blueprint", required=True)
@@ -623,7 +941,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "auto":
         out_bp, summary = auto_place_pcb(
-            bp, pads_d, min_gap_mm=args.min_gap_mm, pull_decoupling=not args.no_pull_decoupling
+            bp,
+            pads_d,
+            min_gap_mm=args.min_gap_mm,
+            pull_decoupling=not args.no_pull_decoupling,
+            pin_aware=not args.no_pin_aware,
+            shrink_wrap=args.shrink_wrap,
         )
         out_p = Path(args.out or args.blueprint)
         out_p.write_text(json.dumps(out_bp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -633,6 +956,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             f"pcb_builder.py layout --blueprint {out_p} --session <UUID> --skip-import --pads-out hardware/pcb_pads.json -> "
             f"eda_bridge.py audit-live --session <UUID> --kind pcb --stage layout --out-dir hardware/reports"
         )
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "shrink-wrap":
+        out_bp, summary = auto_place_pcb(
+            bp, pads_d, min_gap_mm=args.min_gap_mm, pull_decoupling=False, pin_aware=False, shrink_wrap=True
+        )
+        out_p = Path(args.out or args.blueprint)
+        out_p.write_text(json.dumps(out_bp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        summary["out"] = str(out_p)
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0
 

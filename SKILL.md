@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.6.3"
+version: "1.7.0"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -33,7 +33,7 @@ metadata:
 
 1. **安全与零幻觉底线**：
    - **MUST NOT** 生成 220V 市电直连 / 非隔离强电高压电路；
-   - **板上元件 MUST 100% 源自嘉立创官方系统库（立创商城 `uid:'lcsc'`）**：常用阻容/LED/开关/电源/555/ESP32 优先 0.05 秒查 `scripts/netlist_to_board.py catalog`；其余器件用 `scripts/eda_bridge.py search-parts` 一次性查齐，**MUST 用「数值 + 耐压 + 封装 + basic」短词（如 `"1k 0603 basic"`、`"1uF 16V 0603 basic"`），严禁凭记忆拼写 `CL21A...`/`0603WAF...` 长厂家料号、严禁编造 `C` 编号或调 `eda.lib_Device.search()` 抓社区伪编号 `C99xxxxxxx`**；常规件与常见模块自主检索直接拍板，不反复追问用户。
+   - **板上元件 MUST 100% 源自嘉立创官方系统库（立创商城 `uid:'lcsc'`）**：优先 **0.01 秒**查本机共享缓存 `scripts/parts_cache.py search` / 内置 130+ 字典 `netlist_to_board.py catalog` 与 **10 个已验证参数化积木块 `scripts/subcircuits.py list`**；遇到新/冷门芯片先跑 **`eda_bridge.py inspect-parts --parts <C号/别名>`**（直接从立创真实符号抽完整 `(pinNumber, pinName)` + 真实 `footprint_mm` + `needs_datasheet` 开关，**`needs_datasheet=false` 时禁止浪费时间全网搜 PDF/转图看引脚！**）；仅未命中本机缓存的关键字补跑 1 次 `eda_bridge.py search-parts`（**MUST 用「数值 + 耐压 + 封装 + basic」短词，严禁凭记忆编造 `C` 编号或调用社区伪编号 `C99xxxxxxx`**）。
 2. **100% 纯 CLI + 禁用黑盒自动布线 + 禁探测螺旋**：
    - **MUST NOT** 使用 `computer-use` / 模拟键鼠点击操作 EDA（沙箱阻断时申请 unsandboxed 重跑 CLI）；
    - **MUST NOT** 调用嘉立创黑盒原生自动布线（`startAutoRouting`）——全程统一用自研确定性 **`scripts/pcb_router.py`**（45° 倒角 + 去耦短回路优先 + `20mil` 主电源 + 晶振 0 过孔 + `12mil` 自动降级）+ **`scripts/pcb_builder.py apply-route`**（含 `auto_silkscreen` 自动避焊盘位号）；
@@ -44,8 +44,8 @@ metadata:
         - **多页原理图铁律（`> 48` 颗器件自动新建图纸！）**：单张 A3 图纸严禁硬塞 >48 颗器件！先跑 `sch_placer.py split-pages --blueprint sch_blueprint.json --out-dir hardware/pages --max-per-page 45` 自动按功能区切多页并把跨页连线转为同名跨页网络标，再用 `sch_builder.py place --page-index 1 / 2 / ...` **自动新建图纸并逐页画图**；
         - **先摆件（无导线！）+ 视觉校验 + 按功能批量移动**：`sch_builder.py place` 放件后，先跑 `sch_placer.py auto` 自动推开拥挤件、拉直直连引脚对，再跑 **`eda_bridge.py audit-live --kind sch --stage place`**（自动跳过 ERC 防误报，切 4 张高清图 `sch_tile_*.png`）看纯元件摆放！发现某功能区偏了/挤了直接 **`sch_builder.py move-group --blueprint sch_blueprint.json --group "<功能名>" --dx ... --dy ... --pins-out pins.json`** 按功能整块批量移动并顺手刷新 `pins.json`（零扯线、速度快 3 倍！）；
         - **再连线 & 按需微调导线长短 → 最后画边框**：摆件视觉无瑕后再跑 `sch_builder.py wire --no-zones`（支持全局 `--stub-len/--power-len/--gnd-len` 与单条 `len` 覆盖；连线后看图若某根引线过长/过短直接用 **`sch_builder.py adjust-wire --net <网名> --delta <+/-mil>`** 实时伸缩导线并同步挪动网络标/电源旗！），全部干净后再 `sch_builder.py draw-zones` 自动包蓝框与标题并看 `sch_zone_*.png` 终审！
-     2. **PCB 布线前摆件视觉硬闸门（先用 `pcb_placer.py` + 视觉把元件摆好，再连线！）**：跑 `pcb_builder.py layout` 拿到真实 `pcb_pads.json` 后、**调用 `pcb_router.py` 之前**，若有任何撞件/去耦过远/接口缩进，直接跑 1 条 **`pcb_placer.py auto`**（或精确微调 `snap-edge` / `move-group` / `align` / `ring`）+ `pcb_builder.py layout --skip-import`（**3 秒快调**）→ `eda_bridge.py audit-live --kind pcb --stage layout` 看 `pcb_layout_2d.png` + 4 张象限放大图 `pcb_layout_zoom_*.png`，**直到摆件像量产成品一样舒服，才允许运行 `pcb_router.py` 连线！**
-     3. **PCB 布线后双图视觉终审（交付前必过）**：跑完 `pcb_router.py` + `pcb_builder.py apply-route` 后，MUST 跑 `eda_bridge.py audit-live --kind pcb --stage routed` 并查看 `pcb_preview.png` + `pcb_2d_preview.png` + 4 张 `pcb_2d_zoom_*.png` 象限放大图，逐区确认丝印零压焊盘/过孔/重叠、45° 走线整洁、极性方向清晰、覆铜避天线完整后方可交付！
+     2. **PCB「大模型定语义 + 引脚级落位 + 自动紧缩裁板」硬闸门（先摆好再连线，微调 3~5 轮 → 0~1 轮！）**：大模型不猜毫米坐标，只需在 `circuit.json` 标宏观分区、贴边 `edge` 与语义角色（`decouple/crystal/series/guard/pull_array/power_loop`）；跑 `pcb_builder.py layout` 拿到真实 `pcb_pads.json` 后、**调用 `pcb_router.py` 之前**，运行 **`pcb_placer.py auto --blueprint hardware/pcb_blueprint.json --pads hardware/pcb_pads.json --shrink-wrap`**（自动完成 **Pin-Aware 引脚级吸附**——电容直贴对应电源脚旋正、晶振贴 XI/XO、串联电阻居中顺向、上拉电阻列队——+ **Shrink-Wrap 自动紧缩裁板** 消除大空板，2 层目标占地 `35~50%`，4 层 `45~62%`）→ `pcb_builder.py layout --skip-import`（**3 秒快调**）→ `eda_bridge.py audit-live --kind pcb --stage layout` 看 2D + 4 象限放大图，**摆件像量产成品一样舒服后再连线！**
+     3. **PCB 布线后「2D 位图自动丝印 + 双图视觉终审」（AI 零手调丝印！）**：跑完 `pcb_router.py` + `pcb_builder.py apply-route`（已自动内置调用 **`scripts/pcb_silkscreen.py`** 2D 位图占用栅格引擎：避焊盘/过孔/安装孔/元件本体/白色丝印框/固定大字 + 阶梯缩字号 + 局部拆移重排，直接达成 `pad/via/silk/text_overlaps = 0`）后，MUST 跑 `eda_bridge.py audit-live --kind pcb --stage routed` 查看 `pcb_2d_preview.png` + 4 张 `pcb_2d_zoom_*.png` 确认无瑕后交付！
    - 任何档位交付前 MUST 实机验证嘉立创原生 **`ERC = 0`** 与 **`DRC = 0`（飞线 = 0）**，同时落盘留档 `hardware/reports/live_sch_audit.json`、`schematic_preview.png`、`live_pcb_audit.json` 与 `pcb_2d_preview.png`，严禁跳过原理图留档或伪造日志；
    - **6 条通用 PCB 摆放常识（所有板子通用）**：① 所有对外物理接口（`USB / DC / TF / 网口 / 音频 / 电池座 / 按键 / 拨动开关 / 排母`）**MUST 贴齐板边且插口/拨柄朝向板外**，严禁开口对着板内芯片；② 按「供电输入 → 稳压/充电 → 主控 → 负载/显示」单向能量与信号流分区铺开；③ 去耦电容贴 IC 电源脚、晶振贴 MCU、CC/ESD 贴接口引脚侧外面（**绝不塞进金属壳体内**）、限流电阻贴 LED；④ 按键/开关靠板边易操作区、指示灯成排对齐、大电流发热件远离热敏传感器；⑤ `discrete_smt` 贴片板 IC 优先贴片封装（SOIC/QFN/SOT-23），避免混入大体积直插 DIP；⑥ 信任 `netlist_to_board.py` 生成的 4 角定位孔（**严禁手工把 `MH1~MH4` 排成板中央一字线**），调整坐标后 MUST 确认 `pcb_builder.py layout` 返回 `body_overlaps == []`（零器件外框撞件）再布线；
    - **禁止套娃子目录**：直接在当前工作区根目录下创建 `hardware/`（不要在工作区内再多套一层项目同名子目录）；面向人类阅读的分区标题、说明与功能丝印跟随用户对话语言（中文对话用中文，电气网名保持 ASCII）。
@@ -65,8 +65,10 @@ metadata:
 - **托管模式**：`gated`（默认，3 个关键闸门确认）/ `auto`（全自动）/ `expert`（全开放）。
 - **板层数**：默认 `2` 层；高速接口（以太网 / USB HUB / 音频混合信号 / STM32 / 多电源轨）优先推荐 **`4` 层**（嘉立创 10×10cm 免费打样券同样适用：`pcb_blueprint.json` 设 `"layers": 4` 或命令加 `--layers 4`，自动切 4 层叠构 + `Inner1(L15)` 整面完整 `GND` + `Inner2(L16)` 主电源平面）。
 - **💻 固件代码按需询问铁律（Hardware-First！）**：本 Skill **以硬件画板为核心**！开场卡片 **MUST 询问用户是否需要附带固件代码（默认：`否，仅专注硬件原理图 + PCB + 制造包`）**；**严禁在用户未明确要求时擅自生成/编译固件或伪造 `firmware/include/board_pins.h`！** 若用户在开场或硬件交付后表示需要，再调用 `scripts/firmware_gen.py`（ESP-IDF / Arduino / PlatformIO）生成对应引脚固件。
-- **执行模式**：`single`（默认，所有模型零风险）/ `multi_agent`（仅复杂板可选：Coordinator 持唯一 EDA 单写锁，SSOT 锁定后可并行派发审图/脚本子智能体；不支持平台自动降级 `single`）。
-- **紧凑板框原则**：用户未指定板子尺寸时，省略 `width_mm` / `height_mm`（让 `netlist_to_board.py` 按器件总面积自动算出紧凑饱满的小板尺寸，避免画成空旷大板）。
+- **⚡ Phase 1 并行备料与单写锁铁律（把冷启动从 4.6 分钟压到 20~45 秒！）**：
+  - **支持多子代理平台（Codex / Claude / Antigravity / TRAE）**：确认档位后，**Phase 1 备料建盘默认并发派发 2~3 个只读子代理**——① 线 A 调 `eda_bridge.py create-project --new-session --name <名>` 自动启独立无头 EDA 会话建空工程（绝不碰用户 GUI，禁跑 `--help` 试探！）；② 线 B 查 `subcircuits.py list` 命中积木块 + `eda_bridge.py inspect-parts` 批量抽冷门芯片真实符号引脚与尺寸；③ 线 C **仅对 `needs_datasheet_parts` 非空的 1~2 颗料**点射查手册公式！**进入原理图/PCB 写入后，严格回归主代理独占单写锁！**
+  - **单代理平台（DSH 等）**：直接 1 条命令跑 **`scripts/parallel_prep.py --name <名> --blocks ... --parts ... --out hardware/prep_report.json`**，Python 多线程同时干完 ①+②+③！
+- **紧凑板框原则**：用户未指定板子尺寸时，**严禁拍脑袋写大 `width_mm / height_mm`**！省略尺寸让 `netlist_to_board.py` 用真实 `footprint_mm` 自动算紧凑初板，布局后再用 `pcb_placer.py auto --shrink-wrap` 自动裁板。
 
 ### 2.1 🚀 `turbo`（极速直出模式）硬执行纪律（2~4 分钟零坐标心算出 2D PCB）
 凡用户选 **`🚀 turbo`** 且为 **≤ 50 颗器件的常规 2 层板**（如 ESP32 物联网板、555、充电/驱动/屏幕底板），严格按以下 **3 步（总轮次 ≤ 4 轮）** 一气呵成，**绝不做任何多余查料、坐标心算与文档**：
@@ -98,7 +100,7 @@ metadata:
 - **场景 A：绿地新建（Bootstrap）** — 空目录或无 `.eprj3`：
   - 选 **`🚀 turbo`** → 直接执行第 2.1 节 4 步直出；
   - 选 **`⚡ speed`** → 落盘 `spec/*.json` + `sch/pcb_blueprint.json` → 跑 `fast_pipeline.py --mode speed` → 看 2D 图交付并询问升级；
-  - 选 **`🏆 quality`** → 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md) 与 [`references/base-engineering-protocol.md`](references/base-engineering-protocol.md)，按完整硬件闭环执行：`workflow_init.py` → 选型与组装形态 → `spec/*.json` + `validate_esp32_rules.py`（非 ESP32 硬件跳过 MCU 专属项）→ `sch_builder.py place`（自动精简超长立创型号显示名）→ `sch_builder.py wire --no-zones` → **原理图视觉校验 + `move-group` 批量移动（`audit-live --kind sch` 看 `sch_tile_*.png`）→ `sch_builder.py draw-zones` 自动严丝合缝画蓝框与标题 → `SCH-L01~L10` + `sch_zone_*.png` 终审** → `pcb_builder.py layout`（4 层板加 `--layers 4`）→ **PCB 布线前摆件视觉闸门（`audit-live --kind pcb --stage layout` 看 4 象限放大图把件摆好！）** → `pcb_router.py` → `pcb_builder.py apply-route` + `PCB-Q01~Q13` + `S001~S005` + **PCB 布线后双图与 4 象限放大图视觉精修（`audit-live --kind pcb --stage routed`）** → `eda_bridge.py export-mfg` 导出 `Gerber/BOM/CPL/.epro2` + 5 件套 `docs/` 交付；**仅当用户明确要求固件代码时**才跑 `firmware_gen.py`（否则交付后礼貌询问是否需要补固件）。
+  - 选 **`🏆 quality`** → 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md) 与 [`references/base-engineering-protocol.md`](references/base-engineering-protocol.md)，**先并行备料画图、收尾再补 `.workflow/` 文档**（杜绝开场花 2 分钟建空模板！）：**Phase 1 并行备料**（`create-project --new-session` ∥ `subcircuits.py` 积木块 ∥ `inspect-parts` 符号自省，单代理用 `parallel_prep.py`）→ `circuit.json`（支持 `"uses"` 展开积木块 + 语义角色）→ `netlist_to_board.py compile`（>48 件自动 `sch_placer.py split-pages` 多页）→ 原理图先摆件看 `sch_tile_*.png` + `move-group` → `wire --no-zones` + `adjust-wire` → `draw-zones` + `ERC=0` → `pcb_builder.py layout`（4 层加 `--layers 4`）→ **`pcb_placer.py auto --shrink-wrap`**（引脚级吸附 + 自动紧缩裁板）+ `layout --skip-import` + 看 4 象限摆件图 → `pcb_router.py` → `pcb_builder.py apply-route`（自动内置 2D 位图丝印重排）+ `DRC=0` + 看布线终审 4 象限图 → `eda_bridge.py export-mfg` 导出 `Gerber/BOM/CPL/.epro2` → **收尾一次性补齐 `workflow_init.py` + `docs/` 文档**（仅在用户明确要固件时才跑 `firmware_gen.py`）。
 - **场景 B：已有工程增量改版（Feature Change ECO）** — 工作区已有 `.eprj3` 或 `.workflow/`：
   - 读取 [`references/feature-change-layer.md`](references/feature-change-layer.md) 与 [`references/quality-mode-rules.md`](references/quality-mode-rules.md)，严格按 6 阶段 ECO 推进：`hw_impact_graph.py` 评估 L0–L4 Blast Radius → Git 保护与 `feature/rev-*` 分支 + Before Snapshot → 分单元改图 / `importChanges(undefined, true)` 同步 PCB / 同步固件 → 三轨全验 → 增量更新文档与 Conventional Commit。
 
@@ -107,18 +109,50 @@ metadata:
 - **全在线 / 半离线先探测**：多项目并行先用 `eda_bridge.py session-bind --match <项目名>` 防串台，再用 `eda_bridge.py env-info` 查模式（全在线模式交付前须导出 `.eprj3` 备份）；
 - **安全 API 铁律**：`openProject()` 必须独立一次 `invoke`（直接用 `eda_bridge.py create-project` 自动处理重载）；标 `NC` 只能用 `pinObj.setState_NoConnected(true); await pinObj.done()`；自动烧录三极管必选 NPN `C2149`（SS8050），严禁误选 PNP `C2150`；**原理图局部挪位避让/ECO 腾空间直接用 `sch_builder.py move-group --zone/--box/--refs --dx/--dy`**，无需推倒重画全页（严禁调失效的 `sch_PrimitiveWire.setState_Line().done()`）。
 
+### 3.2 高频命令精确参数速查（免跑 `--help` / `rg`，拿来即用！）
+```bash
+# 1. Phase 1 并行备料 + 自动启独立无头 EDA 工程（绝不碰用户 GUI）
+python <S>/scripts/parallel_prep.py --name "<板名>" --blocks esp32s3_core w5500_magjack rs485_iso --parts C2686274 --out hardware/prep_report.json
+# 或独立建工程 / 符号引脚+真实尺寸自省 / 本地 0.01s 搜缓存 / 查积木块
+python <S>/scripts/eda_bridge.py create-project --new-session --name "<板名>"
+python <S>/scripts/eda_bridge.py inspect-parts --parts C32843 C12074 [--session <UUID>]
+python <S>/scripts/parts_cache.py search --q "10uF 25V 0805" [--basic-only]
+python <S>/scripts/subcircuits.py list
+# 2. 编译零坐标 circuit.json（支持 "uses" 积木块）+ 自动多页拆分（>48件）
+python <S>/scripts/netlist_to_board.py compile --circuit hardware/circuit.json --project .
+python <S>/scripts/sch_placer.py split-pages --blueprint hardware/sch_blueprint.json --out-dir hardware/pages --max-per-page 45
+# 3. 原理图先摆件看图 -> 按功能批量移 -> 连线调线长 -> 最后画蓝框
+python <S>/scripts/sch_builder.py place --blueprint hardware/sch_blueprint.json --session <UUID> --page-index 1 --pins-out hardware/pins.json
+python <S>/scripts/eda_bridge.py audit-live --session <UUID> --kind sch --stage place --out-dir hardware/reports
+python <S>/scripts/sch_builder.py move-group --blueprint hardware/sch_blueprint.json --session <UUID> --group "<功能>" --dx 40 --dy 0 --pins-out hardware/pins.json
+python <S>/scripts/sch_builder.py wire --blueprint hardware/sch_blueprint.json --pins hardware/pins.json --session <UUID> --no-zones
+python <S>/scripts/sch_builder.py draw-zones --blueprint hardware/sch_blueprint.json --session <UUID>
+# 4. PCB 引脚级自动摆件 + 自动紧缩裁板 -> 3 秒刷新看图 -> 布线 + 位图自动丝印 -> 制造包
+python <S>/scripts/pcb_builder.py layout --blueprint hardware/pcb_blueprint.json --session <UUID> --layers 4 --pads-out hardware/pcb_pads.json
+python <S>/scripts/pcb_placer.py auto --blueprint hardware/pcb_blueprint.json --pads hardware/pcb_pads.json --shrink-wrap --out hardware/pcb_blueprint.json
+python <S>/scripts/pcb_builder.py layout --blueprint hardware/pcb_blueprint.json --session <UUID> --skip-import --pads-out hardware/pcb_pads.json
+python <S>/scripts/eda_bridge.py audit-live --session <UUID> --kind pcb --stage layout --out-dir hardware/reports
+python <S>/scripts/pcb_router.py --pads hardware/pcb_pads.json --out hardware/route_plan.json --layers 4
+python <S>/scripts/pcb_builder.py apply-route --plan hardware/route_plan.json --session <UUID>
+python <S>/scripts/eda_bridge.py export-mfg --session <UUID> --out-dir hardware/manufacturing --name "<板名>"
+```
+
 ---
 
 ## 4. 工具脚本速查表
 
 | 脚本 | 职责 |
 | :--- | :--- |
-| `scripts/eda_bridge.py` | CLI 探测、`session-bind` 防串台、**一键建工程+等重载+建 Board1 `create-project`**、**官方库批量搜料 `search-parts`（`uid:'lcsc'`）**、**一键导出制造包 `export-mfg`（`Gerber.zip` + `BOM_LCSC.csv` + `PickAndPlace.csv` + `.epro2`）**、`env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live`（自动产出原理图 `sch_tile_*.png` / `sch_zone_*.png`、PCB `--stage layout` 与 `--stage routed` 双图 + 4 象限高清放大图与 `siPiAudit`） |
-| `scripts/netlist_to_board.py` | **零坐标网表一键编译器（2~4 分钟直出引擎）**：内置 70+ 立创实测基础件字典（`catalog`），将 ~40 行无坐标 `circuit.json` 0.1 秒编译成标准 A3 `sch_blueprint.json` + 防撞 `pcb_blueprint.json`（`compile`）并可一条命令联动 `turbo/speed` 全跑到底（`build`） |
+| `scripts/parts_cache.py` | **跨平台共享 SQLite 零件缓存（130+ 2/4 层种子 + 越用越快）& 三级符号自省引擎**：`search`（0.01s 本地参数搜）、`inspect`（并发抽真实 `(pinNumber, pinName)` + `footprint_mm` + `needs_datasheet` 智能门控） |
+| `scripts/subcircuits.py` | **10 个已实测参数化积木块引擎**：`esp32s3_core / esp32c3_core / typec_5v_cc / tp4056_dw01_lipo / buck_24v_5v / ldo_5v_3v3 / w5500_magjack / rs485_iso / rs485_noniso / spi_display_hdr`，支持 `circuit.json` `"uses"` 一行展开并自带 PCB 语义角色 |
+| `scripts/parallel_prep.py` | **全平台多线程 Phase 1 并发预热**：1 条命令同时跑通独立无头建工程 + 积木块校验 + `inspect-parts` 符号自省（单代理平台如 DSH 同样享并发提速） |
+| `scripts/pcb_silkscreen.py` | **2D 位图占用栅格自动丝印重排引擎（AI 零手调丝印）**：顶/底层独立 5mil 位图避焊盘/过孔/安装孔/元件本体/白色丝印框/固定大字 + 阶梯缩字号 + 局部拆移重排（已内嵌于 `apply-route`） |
+| `scripts/eda_bridge.py` | CLI 探测、`session-bind`、**`create-project --new-session` 自动启独立无头会话建工程**、**`inspect-parts` 符号引脚自省**、`search-parts`、`export-mfg`、`env-info`/`snapshot-*`/`audit-live` |
+| `scripts/netlist_to_board.py` | **零坐标网表一键编译器**：内置 130+ 立创实测件字典（`catalog`）+ 自动展开 `uses` 积木块 + 用真实 `footprint_mm` 按层数算紧致初板，0.1 秒编译 `sch_blueprint.json` + `pcb_blueprint.json`（含 `role` 语义透传） |
+| `scripts/pcb_placer.py` | **Pin-Aware 引脚级 PCB 摆件 + `--shrink-wrap` 自动紧缩裁板引擎**：读真实焊盘做电容贴电源脚旋正/晶振贴 XI-XO/串联电阻居中顺向/上拉电阻列队 + 自动裁掉大空板 + `snap-edge`/`move-group`/`align`/`ring` + 面积利用率红绿灯 `score` |
 | `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
 | `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place --page-index N` 批量预取立创库 + **多页自动新建图纸** + 超长型号短名净化 + A3 红框；`wire --no-zones --stub-len/--power-len/--gnd-len` 正交实线/可调线长/电源地/短标/NC + 原生 ERC；**`move-group --group/--refs/--pins-out` 按功能区整块批量平移并刷新引脚坐标**；**`adjust-wire` 实时伸缩指定网络引线长短并联动标签/电源旗**；**`draw-zones` 视觉确认后自动画蓝框与标题**） |
 | `scripts/sch_placer.py` | **弱模型防心算原理图摆件与自动分页引擎**：`auto` 按真实 `pins.json` 符号外框自动推开拥挤件+引脚对齐+10 格吸附；`align`/`distribute` 对齐/等距分布；**`split-pages` 在器件 `>48` 颗时自动按功能区拆多张 A3 图纸并生成跨页同名网络标** |
-| `scripts/pcb_placer.py` | **弱模型防心算 PCB 摆件引擎**：`auto` 按真实 `pcb_pads.json` 自动贴边+去耦电容吸附 IC+消碰避定位孔/天线+算飞线 HPWL；`snap-edge` 精确贴板边；`move-group` 整块平移；`align` 行列对齐；`ring` 极坐标环形排布（如 8 灯环）；`score` 摆件打分 |
 | `scripts/sch_autofix.py` | 0.2 秒原理图离线体检与自动修复（`--auto-fit` 自动把器件吸附 10 格、撑大蓝框防越界、自动升 A3） |
 | `scripts/pcb_builder.py` | 零手写 JS PCB 编译器（`layout` 同步网表/板框/定位孔 `MH1~MH4`/摆件/模块角标，支持 **`--layers 4/6`** 自动切换多层叠构；`apply-route` 写入走线/过孔/表层与 **`Inner1(L15)=GND` + `Inner2(L16)=PWR` 内电层避天线覆铜** + **`auto_silkscreen` 自动避焊盘位号** + 原生 DRC） |
 | `scripts/pcb_router.py` | 确定性 **2/4/6 层** 45° A* 路由器（去耦短回路优先、`20mil` 主电源、晶振顶层 0 过孔、拆线重布 + `12mil` 自动降级、**按几何识别任意 `J*/USB*/CN*` 细间距 Type-C 扇出**、4 层内层 GND 零割裂 + 自动识别主电源内电层、天线边界 GND 缝合孔） |

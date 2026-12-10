@@ -26,8 +26,10 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from fast_pipeline import run_pipeline  # noqa: E402
+from parts_cache import SEED_PARTS as _CACHE_SEED_PARTS, get_cached_footprint_mm  # noqa: E402
 from pcb_builder import validate_pcb_blueprint  # noqa: E402
 from sch_builder import validate_sch_blueprint  # noqa: E402
+from subcircuits import expand_circuit_blocks  # noqa: E402
 
 MM_TO_MIL = 39.3701
 
@@ -112,6 +114,16 @@ COMMON_LCSC_PARTS: Dict[str, Dict[str, Any]] = {
 
 ESP32_LCSC_IDS = {"C2913202", "C2934560", "C5362285", "C701342"}
 
+# Merge 130+ live-verified 2-layer & 4-layer seed parts from parts_cache.py into COMMON_LCSC_PARTS
+for _k, _v in _CACHE_SEED_PARTS.items():
+    if _k not in COMMON_LCSC_PARTS:
+        COMMON_LCSC_PARTS[_k] = {
+            "lcsc": _v["lcsc"],
+            "desc": _v.get("desc", _k),
+            "pkg": _v.get("pkg", ""),
+            "basic": bool(_v.get("basic", False)),
+        }
+
 
 def _snap10(v: float) -> float:
     return float(int(round(v / 10.0)) * 10)
@@ -160,7 +172,12 @@ def resolve_part_lcsc(part: Dict[str, Any]) -> Tuple[str, str]:
 
 
 def _pcb_footprint_box_mil(ref: str, pkg: str, lcsc: str) -> Tuple[float, float]:
-    """Conservative PCB courtyard (width_mil, height_mil) including >=1.2mm assembly clearance."""
+    """PCB courtyard (width_mil, height_mil) using real cached footprint_mm when available,
+    falling back to conservative package-based estimates."""
+    real_fp = get_cached_footprint_mm(lcsc)
+    if real_fp and real_fp[0] > 0.5 and real_fp[1] > 0.5:
+        # Real physical pad/body envelope + 1.4mm (~55mil) SMT assembly/routing margin
+        return round((real_fp[0] + 1.4) * MM_TO_MIL, 1), round((real_fp[1] + 1.4) * MM_TO_MIL, 1)
     p = pkg.upper()
     r = ref.upper()
     if lcsc in ESP32_LCSC_IDS or "SMD-41P" in p or "SMD-38P" in p:
@@ -195,23 +212,33 @@ def _pcb_footprint_box_mil(ref: str, pkg: str, lcsc: str) -> Tuple[float, float]
 
 
 def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Compile a zero-coordinate `circuit.json` into validated `sch_blueprint.json` + `pcb_blueprint.json`."""
+    """Compile a zero-coordinate `circuit.json` (with optional `"uses"` verified subcircuit blocks)
+    into validated `sch_blueprint.json` + `pcb_blueprint.json`."""
+    circuit = expand_circuit_blocks(circuit)
     project_name = str(circuit.get("project_name") or "ESP32-Forge-Board")
     explicit_w = circuit.get("width_mm")
     explicit_h = circuit.get("height_mm")
+    layers = int(circuit.get("layers", 2) or 2)
     assembly_mode = str(circuit.get("assembly_mode") or "discrete_smt")
     raw_parts = list(circuit.get("parts") or [])
     if not raw_parts:
         raise ValueError("circuit.json must define a non-empty 'parts' list.")
 
-    # Resolve all LCSC IDs & group memberships
+    # Resolve all LCSC IDs & group memberships (accepts list[{id,title}] or dict{id: title})
     parts: List[Dict[str, Any]] = []
     group_order: List[str] = []
     group_titles: Dict[str, str] = {}
-    for g in circuit.get("groups") or []:
-        gid = str(g["id"])
-        group_order.append(gid)
-        group_titles[gid] = str(g.get("title") or gid)
+    raw_groups = circuit.get("groups") or []
+    if isinstance(raw_groups, dict):
+        for gid, gtitle in raw_groups.items():
+            gs = str(gid)
+            group_order.append(gs)
+            group_titles[gs] = str(gtitle or gs)
+    else:
+        for g in raw_groups:
+            gid = str(g["id"])
+            group_order.append(gid)
+            group_titles[gid] = str(g.get("title") or gid)
 
     has_esp32 = False
     part_by_ref: Dict[str, Dict[str, Any]] = {}
@@ -231,6 +258,7 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             "group": gid,
             "edge": str(rp.get("edge") or "").lower(),
             "near": str(rp.get("near") or "").strip(),
+            "role": str(rp.get("role") or "").strip().lower(),
             "mirror": bool(rp.get("mirror", False)),
             "rot": int(rp.get("rot", 0)),
             "pcb_rot": int(rp["pcb_rot"]) if "pcb_rot" in rp and rp["pcb_rot"] is not None else None,
@@ -348,6 +376,16 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
                     continue
             cross_labels.append({"net": net_name, "pins": norm_pins})
 
+    raw_nc = circuit.get("nc_pins") or {}
+    if isinstance(raw_nc, list):
+        norm_nc: Dict[str, List[str]] = defaultdict(list)
+        for item in raw_nc:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                norm_nc[str(item[0])].append(str(item[1]))
+        nc_pins_dict: Dict[str, List[str]] = dict(norm_nc)
+    else:
+        nc_pins_dict = dict(raw_nc)
+
     sch_blueprint: Dict[str, Any] = {
         "sheet_size": "A3",
         "clear_existing_components": bool(circuit.get("clear_existing_components", False)),
@@ -366,7 +404,7 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
         "power_rails": power_rails,
         "gnd_pins": gnd_pins,
         "cross_labels": cross_labels,
-        "nc_pins": dict(circuit.get("nc_pins") or {}),
+        "nc_pins": nc_pins_dict,
     }
 
     # =========================================================================
@@ -383,15 +421,16 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             * _pcb_footprint_box_mil(p["ref"], p["pkg"], p["lcsc"])[1]
             for p in parts
         )
-        # Add 4x M2.5 mounting holes + comfortable 1.85x routing factor (~55% courtyard occupancy -> snug commercial board!)
-        target_area_mm2 = (total_area_mil2 + 4 * 260.0 * 260.0) * 1.85 / (MM_TO_MIL * MM_TO_MIL)
+        # Layer-aware compact commercial board sizing (4/6-layer inner planes halve surface routing overhead!)
+        routing_factor = 1.55 if layers >= 4 else 1.80
+        target_area_mm2 = (total_area_mil2 + 4 * 250.0 * 250.0) * routing_factor / (MM_TO_MIL * MM_TO_MIL)
         if has_esp32:
-            target_area_mm2 += 350.0  # Reserve 10mm RF antenna keepout strip
+            target_area_mm2 += 320.0  # Reserve 10mm RF antenna keepout strip
         aspect = 1.28  # Pleasing ~4:3 compact board ratio
         auto_w = math.ceil(math.sqrt(target_area_mm2 * aspect) / 2.0) * 2.0
         auto_h = math.ceil((auto_w / aspect) / 2.0) * 2.0
-        width_mm = float(explicit_w) if explicit_w is not None else max(38.0, min(96.0, auto_w))
-        height_mm = float(explicit_h) if explicit_h is not None else max(30.0, min(96.0, auto_h))
+        width_mm = float(explicit_w) if explicit_w is not None else max(36.0, min(96.0, auto_w))
+        height_mm = float(explicit_h) if explicit_h is not None else max(28.0, min(96.0, auto_h))
 
     w_mil = width_mm * MM_TO_MIL
     h_mil = height_mm * MM_TO_MIL
@@ -583,9 +622,22 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             gx, gy = group_centers[p["group"]]
             _place_near(ref, gx, gy, bw, bh, rot=p["pcb_rot"] or 0, allow_edge=False)
 
+    # Propagate semantic metadata (group, edge, near, role) into pcb_comps for Pin-Aware pcb_placer.py!
+    for p in parts:
+        ref = p["ref"]
+        if ref in pcb_comps:
+            pcb_comps[ref]["group"] = p["group"]
+            if p["edge"]:
+                pcb_comps[ref]["edge"] = p["edge"]
+            if p["near"]:
+                pcb_comps[ref]["near"] = p["near"]
+            if p["role"]:
+                pcb_comps[ref]["role"] = p["role"]
+
     pcb_blueprint: Dict[str, Any] = {
         "width_mm": width_mm,
         "height_mm": height_mm,
+        "layers": layers,
         "corner_radius_mil": 118.0,
         "free_prototype_eligible": width_mm <= 100.0 and height_mm <= 100.0,
         "assembly_mode": assembly_mode,

@@ -617,36 +617,71 @@ return {
 """.strip()
 
 
+def open_isolated_headless_session(timeout: int = 35) -> Dict[str, Any]:
+    """Launch a brand-new isolated headless JLCEDA Pro session without touching existing GUI windows."""
+    res = run_cli_command(["open", "--headless", "true"], timeout=timeout)
+    val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
+    sid = None
+    if isinstance(val, dict):
+        sid = val.get("sessionId") or val.get("id")
+    elif isinstance(val, str) and len(val) >= 16:
+        sid = val.strip()
+    if not sid:
+        # Fallback: parse UUID from stdout if CLI prints plain text
+        m = re.search(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", str(res.get("stdout") or ""))
+        if m:
+            sid = m.group(0)
+    if res.get("ok") and sid:
+        return {"ok": True, "sessionId": sid, "opened_new": True}
+    return {"ok": False, "stage": "open_headless_session", "detail": res}
+
+
 def create_and_open_project(
     session: Optional[str],
     friendly_name: str,
     *,
     project_slug: Optional[str] = None,
     description: str = "",
+    new_session: bool = False,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    """One-shot zero-JS project creation + reload-safe open + unique Board1 init."""
+    """One-shot zero-JS project creation + reload-safe open + unique Board1 init.
+    Pass `new_session=True` (or omit `session` with `--new-session`) to automatically launch an
+    isolated headless JLCEDA session so the user's open GUI projects are NEVER hijacked!"""
     create_js = build_create_project_js(friendly_name, project_slug=project_slug, description=description)
     init_js = build_init_board_js()
     if dry_run:
         return {
             "ok": True,
             "dry_run": True,
+            "new_session": bool(new_session),
             "friendly_name": friendly_name,
             "project_slug": project_slug,
             "stages": [
+                *(
+                    [{"stage": "0_open_isolated_headless_session", "cli": ["open", "--headless", "true"]}]
+                    if new_session
+                    else []
+                ),
                 {"stage": "1_create_project", "js_preview": create_js},
                 {"stage": "2_open_project", "js_preview": build_open_project_js("<PROJECT_UUID>")},
                 {"stage": "3_init_board_and_open_sch", "js_preview": init_js},
             ],
         }
-    if not session:
-        return {"ok": False, "error": "--session is required unless --dry-run is set"}
+    opened_new = False
+    if new_session or not session:
+        if not new_session and not session:
+            return {"ok": False, "error": "Provide --session <UUID> or pass --new-session to launch an isolated headless session"}
+        opened = open_isolated_headless_session()
+        if not opened.get("ok"):
+            return opened
+        session = str(opened["sessionId"])
+        opened_new = True
 
     r_create = invoke_js_body(session, create_js, timeout_ms=30000)
     cval = (r_create.get("parsed") or {}).get("value") if isinstance(r_create.get("parsed"), dict) else None
     if not r_create.get("ok") or not isinstance(cval, dict) or not cval.get("projectUuid"):
-        return {"ok": False, "stage": "create_project", "detail": r_create}
+        return {"ok": False, "stage": "create_project", "sessionId": session, "opened_new_session": opened_new, "detail": r_create}
 
     project_uuid = str(cval["projectUuid"])
     mode = cval.get("mode", "unknown")
@@ -666,6 +701,7 @@ def create_and_open_project(
             return {
                 "ok": True,
                 "sessionId": session,
+                "opened_new_session": opened_new,
                 "mode": mode,
                 "open_status": open_note,
                 "init_attempts": attempt,
@@ -675,6 +711,8 @@ def create_and_open_project(
     return {
         "ok": False,
         "stage": "init_board_after_open",
+        "sessionId": session,
+        "opened_new_session": opened_new,
         "projectUuid": project_uuid,
         "mode": mode,
         "open_status": open_note,
@@ -1326,17 +1364,25 @@ def main() -> int:
     p_sp.add_argument("--limit", type=int, default=3, help="Max candidates per query (default: 3)")
     p_sp.add_argument("--basic-only", action="store_true", help="Filter for JLCPCB SMT Basic library parts")
 
+    p_ip = sub.add_parser("inspect-parts", help="Fast 3-tier LCSC symbol pinout + real footprint_mm introspection (SQLite L1 -> parallel jlcsearch L2 -> optional EDA L3)")
+    p_ip.add_argument("--parts", nargs="+", required=True, help="LCSC C-numbers, catalog aliases, or keywords")
+    p_ip.add_argument("--session", help="Optional live JLCEDA session UUID to resolve unknown keywords via official library")
+    p_ip.add_argument("--no-net", action="store_true", help="Offline mode (local SQLite cache only)")
+    p_ip.add_argument("--refresh", action="store_true", help="Force refresh from network even if cached")
+    p_ip.add_argument("--db", help="Optional override SQLite cache path")
+
     p_sb = sub.add_parser("session-bind", help="Safely bind to a dedicated EDA session by project name/path (prevents multi-project session hijacking)")
     p_sb.add_argument("--match", required=True, help="Substring of target project title or .eprj3 path")
     p_sb.add_argument("--open-path", help="Optional .eprj3 path to open in a dedicated window if no session matches")
     p_sb.add_argument("--headless", action="store_true", help="Open dedicated window in headless mode when using --open-path")
 
     p_cp = sub.add_parser("create-project", help="One-shot zero-JS project creation + reload-safe open + unique Board1 & Schematic1 init (online & half-offline)")
-    p_cp.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
+    p_cp.add_argument("--session", help="Live JLCEDA session UUID (omit when using --new-session or --dry-run)")
+    p_cp.add_argument("--new-session", action="store_true", help="Automatically launch an isolated headless JLCEDA session without touching existing GUI windows")
     p_cp.add_argument("--name", required=True, help="Project friendly name (e.g. 'ESP32-CyberTank')")
     p_cp.add_argument("--slug", help="Optional ASCII slug (a-zA-Z0-9-)")
     p_cp.add_argument("--description", default="", help="Optional project description")
-    p_cp.add_argument("--dry-run", action="store_true", help="Print the 3-stage JS plan without invoking EDA")
+    p_cp.add_argument("--dry-run", action="store_true", help="Print the JS plan without invoking EDA")
 
     p_em = sub.add_parser("export-mfg", help="Zero-JS 1-command export of Gerber.zip, BOM_LCSC.csv, PickAndPlace.csv, and .epro2 project backup")
     p_em.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
@@ -1567,6 +1613,18 @@ def main() -> int:
             return 0
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1
+    if args.cmd == "inspect-parts":
+        from parts_cache import inspect_parts as _inspect_parts  # noqa: E402
+
+        res = _inspect_parts(
+            args.parts,
+            session_id=args.session,
+            use_network=not args.no_net,
+            refresh=args.refresh,
+            db_path=args.db,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
     if args.cmd == "session-bind":
         sl = run_cli_command(["session", "list"])
         sessions = (sl.get("parsed") or {}).get("value") if isinstance(sl.get("parsed"), dict) else []
@@ -1643,6 +1701,7 @@ def main() -> int:
             args.name,
             project_slug=args.slug,
             description=args.description,
+            new_session=bool(args.new_session),
             dry_run=args.dry_run,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))

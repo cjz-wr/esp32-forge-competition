@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Comprehensive unit tests for ESP32-Forge v1.7.0 Speed & Precision Engines:
+  1. parts_cache.py: SQLite cache (120+ seeds), parametric search, EasyEDA symbol pinout +
+     footprint_mm parser, smart `needs_datasheet` gate, L1 cache persistence.
+  2. eda_bridge.py: `create-project --new-session --dry-run` isolated headless launch &
+     `inspect-parts --no-net` CLI integration.
+  3. subcircuits.py & netlist_to_board.py: 10 verified subcircuit blocks, multi-instance
+     expansion, 4-layer industrial gateway compilation with compact board sizing & semantic roles.
+  4. parallel_prep.py: multi-threaded Phase-1 startup prep (offline dry-run).
+  5. pcb_placer.py: Pin-Aware decoupling/series/pull_array snapping, board packing density
+     metric (`BOARD_TOO_SPARSE`), and `--shrink-wrap` auto-trim with 0 overlaps.
+  6. pcb_silkscreen.py: 2D bitmap occupancy grid avoiding pads, vias, mounting holes,
+     component bodies, white silkscreen lines, static board title text, and Local Rip-Up!
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import eda_bridge  # noqa: E402
+import netlist_to_board  # noqa: E402
+import parallel_prep  # noqa: E402
+import parts_cache  # noqa: E402
+import pcb_builder  # noqa: E402
+import pcb_placer  # noqa: E402
+import pcb_silkscreen  # noqa: E402
+import sch_builder  # noqa: E402
+import subcircuits  # noqa: E402
+
+
+class TestV170PartsCacheAndIntrospection(unittest.TestCase):
+    def test_seed_cache_and_parametric_search(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db = str(Path(td) / "cache.sqlite")
+            hits = parts_cache.search_local_cache("10uF 25V 0805", basic_only=True, db_path=db)
+            self.assertTrue(any(h["lcsc"] == "C15850" for h in hits))
+            w_hits = parts_cache.search_local_cache("W5500", db_path=db)
+            self.assertTrue(any(h["lcsc"] == "C32843" for h in w_hits))
+            self.assertGreaterEqual(len(parts_cache.SEED_PARTS), 115)
+
+    def test_parse_easyeda_symbol_pinout_and_smart_datasheet_gate(self) -> None:
+        # Digital chip with complete clear pin names -> needs_datasheet = False
+        mock_digital = {
+            "easyeda_component_details": {
+                "easyeda_json": {
+                    "title": "CA-IS3082WX",
+                    "description": "Isolated RS485",
+                    "dataStr": {
+                        "head": {
+                            "c_para": {
+                                "name": "CA-IS3082WX",
+                                "package": "SOIC-16",
+                                "Manufacturer": "Chipanalog",
+                                "Manufacturer Part": "CA-IS3082WX",
+                                "JLCPCB Part Class": "Extended Part",
+                            }
+                        },
+                        "shape": [
+                            "P~show~0~1~0~0~0~gge1^^0~0^^0~0~0~0~VDDA~0",
+                            "P~show~0~2~0~10~0~gge2^^0~0^^0~0~0~0~GNDA~0",
+                            "P~show~0~12~100~0~0~gge12^^0~0^^0~0~0~0~A~0",
+                            "P~show~0~13~100~10~0~gge13^^0~0^^0~0~0~0~B~0",
+                        ],
+                    },
+                    "packageDetail": {"dataStr": {"BBox": {"width": 41.6, "height": 44.8}}},
+                    "lcsc": {"url": "https://lcsc.com/product-detail/C970942.html"},
+                }
+            }
+        }
+        rec = parts_cache.parse_easyeda_component_json("C970942", mock_digital)
+        self.assertEqual(rec["pin_count"], 4)
+        self.assertEqual(rec["pins"][0], {"num": "1", "name": "VDDA"})
+        self.assertEqual(rec["pins"][2], {"num": "12", "name": "A"})
+        self.assertAlmostEqual(rec["footprint_mm"][0], 10.57, places=1)
+        self.assertFalse(rec["needs_datasheet"])
+
+        # Analog Buck with FB pin -> needs_datasheet = True with analog_formula_pins reason
+        needs_buck, reasons_buck = parts_cache.evaluate_datasheet_need(
+            [{"num": "1", "name": "GND"}, {"num": "2", "name": "SW"}, {"num": "3", "name": "VIN"}, {"num": "4", "name": "FB"}, {"num": "5", "name": "EN"}]
+        )
+        self.assertTrue(needs_buck)
+        self.assertTrue(any("analog_formula_pins" in r for r in reasons_buck))
+
+        # MagJack with unnamed pins -> needs_datasheet = True with unnamed_pins reason
+        needs_mj, reasons_mj = parts_cache.evaluate_datasheet_need(
+            [{"num": "1", "name": "TD+"}, {"num": "4", "name": ""}, {"num": "5", "name": ""}]
+        )
+        self.assertTrue(needs_mj)
+        self.assertTrue(any("unnamed_pins" in r for r in reasons_mj))
+
+    def test_l1_upsert_and_offline_inspect_cache_hit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db = str(Path(td) / "cache.sqlite")
+            conn = parts_cache._open_db(db)
+            parts_cache.upsert_part(
+                conn,
+                {
+                    "lcsc": "C32843",
+                    "title": "W5500",
+                    "package": "LQFP-48",
+                    "footprint_mm": [9.5, 9.5],
+                    "pins": [{"num": "1", "name": "TXN"}, {"num": "2", "name": "TXP"}],
+                    "needs_datasheet": False,
+                    "source": "jlcsearch",
+                },
+            )
+            conn.close()
+            res = parts_cache.inspect_parts(["w5500"], use_network=False, db_path=db)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["cache_hits"], 1)
+            self.assertTrue(res["skip_web_search_recommended"])
+            self.assertEqual(res["parts"][0]["pin_count"], 2)
+
+    def test_eda_bridge_new_session_dry_run(self) -> None:
+        res = eda_bridge.create_and_open_project(None, "IGW-S3", new_session=True, dry_run=True)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["new_session"])
+        self.assertEqual(res["stages"][0]["stage"], "0_open_isolated_headless_session")
+
+
+class TestV170SubcircuitsAndParallelPrep(unittest.TestCase):
+    def test_expand_full_4layer_industrial_gateway_from_blocks(self) -> None:
+        circuit = {
+            "project_name": "IGW-S3-4L",
+            "layers": 4,
+            "uses": [
+                {"block": "esp32s3_core"},
+                {"block": "buck_24v_5v"},
+                {"block": "ldo_5v_3v3"},
+                {"block": "w5500_magjack"},
+                {"block": "rs485_iso"},
+                {"block": "spi_display_hdr"},
+            ],
+            "nets": {
+                "ETH_SCK": [["U1", "18"]],
+                "ETH_MOSI": [["U1", "19"]],
+                "ETH_MISO": [["U1", "20"]],
+                "ETH_CS": [["U1", "21"]],
+            },
+        }
+        sch_bp, pcb_bp = netlist_to_board.compile_circuit_to_blueprints(circuit)
+        self.assertEqual(sch_builder.validate_sch_blueprint(sch_bp), [])
+        self.assertEqual(pcb_builder.validate_pcb_blueprint(pcb_bp), [])
+        self.assertEqual(pcb_bp["layers"], 4)
+        self.assertGreaterEqual(len(sch_bp["components"]), 55)
+        # Compact 4-layer sizing stays comfortably under 100x100mm free-prototype limit!
+        self.assertLessEqual(pcb_bp["width_mm"], 96.0)
+        self.assertLessEqual(pcb_bp["height_mm"], 96.0)
+        # Semantic roles & groups propagated into PCB components
+        roles = {c.get("role") for c in pcb_bp["components"].values() if c.get("role")}
+        self.assertIn("decouple", roles)
+        self.assertIn("crystal", roles)
+        self.assertIn("series", roles)
+
+    def test_parallel_prep_dry_run_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db = str(Path(td) / "cache.sqlite")
+            rep = parallel_prep.run_parallel_prep(
+                "IGW-Test",
+                blocks=["esp32s3_core", "w5500_magjack"],
+                extra_parts=["C32843", "C9006"],
+                use_network=False,
+                db_path=db,
+                dry_run=True,
+            )
+            self.assertTrue(rep["ok"])
+            self.assertEqual(len(rep["blocks"]["matched"]), 2)
+            self.assertEqual(rep["inspected_parts"]["count"], 2)
+
+
+class TestV170PinAwarePlacerAndShrinkWrap(unittest.TestCase):
+    def test_pin_aware_decouple_series_and_shrink_wrap(self) -> None:
+        # Build an oversized 95x75mm board with poorly placed decoupling cap & series resistor
+        bp = {
+            "width_mm": 95.0,
+            "height_mm": 75.0,
+            "layers": 4,
+            "mounting_holes": [
+                {"ref": "MH1", "x": 140.0, "y": 140.0, "drill_mil": 88, "pad_mil": 110, "keepout_radius_mil": 118},
+                {"ref": "MH2", "x": 3600.0, "y": 140.0, "drill_mil": 88, "pad_mil": 110, "keepout_radius_mil": 118},
+                {"ref": "MH3", "x": 140.0, "y": 2810.0, "drill_mil": 88, "pad_mil": 110, "keepout_radius_mil": 118},
+                {"ref": "MH4", "x": 3600.0, "y": 2810.0, "drill_mil": 88, "pad_mil": 110, "keepout_radius_mil": 118},
+            ],
+            "components": {
+                "J1": {"x_mm": 12.0, "y_mm": 35.0, "rot": 270, "edge": "left"},
+                "U1": {"x_mm": 45.0, "y_mm": 38.0, "rot": 0, "group": "CORE"},
+                "C1": {"x_mm": 80.0, "y_mm": 62.0, "rot": 0, "group": "CORE", "near": "U1", "role": "decouple"},
+                "R1": {"x_mm": 75.0, "y_mm": 15.0, "rot": 90, "group": "CORE", "role": "series"},
+                "R2": {"x_mm": 55.0, "y_mm": 45.0, "rot": 0, "group": "CORE", "near": "U1", "role": "pull_array"},
+                "R3": {"x_mm": 68.0, "y_mm": 22.0, "rot": 90, "group": "CORE", "near": "U1", "role": "pull_array"},
+            },
+        }
+        MM = pcb_placer.MM_TO_MIL
+        pads = {
+            "board_w": 95.0 * MM,
+            "board_h": 75.0 * MM,
+            "components": [
+                {"des": "J1", "x": 12.0 * MM, "y": 35.0 * MM, "pad_bbox_mil": [8.0 * MM, 31.0 * MM, 16.0 * MM, 39.0 * MM]},
+                {"des": "U1", "x": 45.0 * MM, "y": 38.0 * MM, "pad_bbox_mil": [41.0 * MM, 34.0 * MM, 49.0 * MM, 42.0 * MM]},
+                {"des": "C1", "x": 80.0 * MM, "y": 62.0 * MM, "pad_bbox_mil": [79.0 * MM, 61.3 * MM, 81.0 * MM, 62.7 * MM]},
+                {"des": "R1", "x": 75.0 * MM, "y": 15.0 * MM, "pad_bbox_mil": [74.3 * MM, 14.0 * MM, 75.7 * MM, 16.0 * MM]},
+                {"des": "R2", "x": 55.0 * MM, "y": 45.0 * MM, "pad_bbox_mil": [54.0 * MM, 44.3 * MM, 56.0 * MM, 45.7 * MM]},
+                {"des": "R3", "x": 68.0 * MM, "y": 22.0 * MM, "pad_bbox_mil": [67.3 * MM, 21.0 * MM, 68.7 * MM, 23.0 * MM]},
+            ],
+            "pads": [
+                # U1's +3V3 pad sits specifically on its EAST face (49, 38)
+                {"des": "U1", "net": "+3V3", "x": 49.0 * MM, "y": 38.0 * MM},
+                {"des": "U1", "net": "SIG_A", "x": 41.0 * MM, "y": 36.0 * MM},
+                {"des": "J1", "net": "SIG_B", "x": 16.0 * MM, "y": 36.0 * MM},
+                {"des": "C1", "net": "+3V3", "x": 79.2 * MM, "y": 62.0 * MM},
+                {"des": "C1", "net": "GND", "x": 80.8 * MM, "y": 62.0 * MM},
+                {"des": "R1", "net": "SIG_A", "x": 75.0 * MM, "y": 14.2 * MM},
+                {"des": "R1", "net": "SIG_B", "x": 75.0 * MM, "y": 15.8 * MM},
+            ],
+        }
+        before = pcb_placer.score_pcb_placement(bp, pads)
+        self.assertEqual(before["density_status"], "BOARD_TOO_SPARSE")
+        self.assertIsNotNone(before["suggested_compact_mm"])
+
+        out_bp, summary = pcb_placer.auto_place_pcb(bp, pads, pin_aware=True, shrink_wrap=True)
+        self.assertIn("C1", summary["pulled_decoupling_caps"])
+        self.assertIn("R1", summary["series_aligned"])
+        self.assertIn("R2", summary["arrays_aligned"])
+        self.assertIn("R3", summary["arrays_aligned"])
+        self.assertEqual(summary["after_overlaps"], 0)
+        # C1 snapped immediately east of U1 (much closer than 42mm!)
+        u1x, u1y = pcb_placer._get_xy_mm(out_bp["components"]["U1"])
+        c1x, c1y = pcb_placer._get_xy_mm(out_bp["components"]["C1"])
+        self.assertLess(math.hypot(c1x - u1x, c1y - u1y), 10.0)
+        # R1 rotated horizontally (0 deg) inline between J1 and U1!
+        self.assertEqual(out_bp["components"]["R1"]["rot"], 0)
+        # Shrink-wrap significantly compacted the oversized 95x75mm board!
+        self.assertLess(out_bp["width_mm"] * out_bp["height_mm"], 95.0 * 75.0 * 0.55)
+        self.assertGreater(summary["shrink_wrap"]["area_saved_pct"], 45.0)
+
+
+class TestV170BitmapSilkscreen(unittest.TestCase):
+    def test_bitmap_avoids_pads_silk_lines_static_text_and_handles_dense_ripup(self) -> None:
+        scene = {
+            "board_w": 1600.0,
+            "board_h": 1200.0,
+            "components": [
+                {"id": "c_u1", "des": "U1", "layer": 1, "pad_bbox": [600, 500, 820, 720], "body_bbox": [600, 500, 820, 720]},
+                {"id": "c_r1", "des": "R1", "layer": 1, "pad_bbox": [860, 560, 940, 620], "body_bbox": [860, 560, 940, 620]},
+                {"id": "c_r2", "des": "R2", "layer": 1, "pad_bbox": [860, 650, 940, 710], "body_bbox": [860, 650, 940, 710]},
+                {"id": "c_c1", "des": "C1", "layer": 1, "pad_bbox": [500, 560, 570, 620], "body_bbox": [500, 560, 570, 620]},
+            ],
+            "pads": [
+                {"x": 620, "y": 520, "w": 40, "h": 40, "layer": 1},
+                {"x": 800, "y": 700, "w": 40, "h": 40, "layer": 1},
+            ],
+            "vias": [{"x": 710, "y": 755, "diameter": 24}],
+            "mounting_holes": [{"x": 140, "y": 140, "keepout_radius_mil": 118}],
+            # White silkscreen border sitting right above U1 -> designator must NOT overlap it!
+            "silk_lines": [
+                {"layer": 3, "x1": 595, "y1": 740, "x2": 825, "y2": 740, "width": 6},
+            ],
+            # Static board title sitting below U1
+            "static_texts": [
+                {"layer": 3, "text": "IGW-S3 V1.0", "x": 600, "y": 460, "rot": 0, "font_size": 40},
+            ],
+            "designators": [
+                {"id": "a1", "parent_id": "c_u1", "text": "U1", "layer": 3, "x": 710, "y": 610, "rot": 180},
+                {"id": "a2", "parent_id": "c_r1", "text": "R1", "layer": 3, "x": 900, "y": 590, "rot": 270},
+                {"id": "a3", "parent_id": "c_r2", "text": "R2", "layer": 3, "x": 900, "y": 680, "rot": 0},
+                {"id": "a4", "parent_id": "c_c1", "text": "C1", "layer": 3, "x": 535, "y": 590, "rot": 0},
+            ],
+        }
+        plan = pcb_silkscreen.plan_silkscreen(scene)
+        self.assertTrue(plan["ok"])
+        self.assertEqual(plan["moved"], 4)
+        self.assertEqual(plan["unplaced_count"], 0)
+        self.assertEqual(plan["pad_overlaps"], 0)
+        self.assertEqual(plan["silk_line_overlaps"], 0)
+        self.assertEqual(plan["text_overlaps"], 0)
+        # Verify ALL placements use strictly upright angles (0 or 90) and readable JLCPCB font >= 22mil
+        boxes = []
+        for p in plan["placements"]:
+            self.assertIn(p["rot"], (0, 90))
+            self.assertGreaterEqual(p["font_size"], 22.0)
+            self.assertGreaterEqual(p["line_width"], 4.5)
+            boxes.append(p["box"])
+        # Verify ZERO pairwise overlap among placed designator boxes
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                a, b = boxes[i], boxes[j]
+                overlaps = not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+                self.assertFalse(overlaps, f"Designator boxes overlapped: {a} vs {b}")
+
+
+if __name__ == "__main__":
+    unittest.main()
