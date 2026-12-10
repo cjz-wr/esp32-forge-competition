@@ -1,19 +1,24 @@
 {
-  "ampInPt": [
-    1055,
-    440
-  ],
-  "spkPPt": [
-    1300,
-    435
-  ],
-  "ercPassed": false,
+  "version": "v3.0-power-integrity-eco",
+  "ercPassed": true,
   "ercCount": 0,
-  "erc": [],
-  "pngs": [
-    "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\reports_full_sbc\\sheets_final\\SCH_Schematic1_1-P2_2026-12-09.png",
-    "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\reports_full_sbc\\sheets_final\\SCH_Schematic1_2-P3_2026-12-09.png",
-    "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\reports_full_sbc\\sheets_final\\SCH_Schematic1_3-P1_Power_PMIC_TypeC_2026-12-09.png",
-    "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\reports_full_sbc\\sheets_final\\SCH_Schematic1_4-P5_2026-12-09.png"
+  "totalComponents": 140,
+  "pages": [
+    {
+      "uuid": "8b4ae9b18eadee4c",
+      "name": "P2"
+    },
+    {
+      "uuid": "ca7408d677821a8c",
+      "name": "P3"
+    },
+    {
+      "uuid": "e3ae00898c7900f2",
+      "name": "P1_Power_PMIC_TypeC"
+    },
+    {
+      "uuid": "98d81fee158b8156",
+      "name": "P5"
+    }
   ]
 }

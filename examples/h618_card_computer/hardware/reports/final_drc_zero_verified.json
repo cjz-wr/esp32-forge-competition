@@ -1,9 +1,16 @@
 {
+  "version": "v3.0-power-integrity-eco",
   "drcPassed": true,
-  "summary": {},
-  "openNets": [],
-  "clrItems": [],
-  "lines": 4116,
-  "vias": 651,
-  "pours": 9
+  "drcCount": 0,
+  "stats": {
+    "components": 140,
+    "pads": 970,
+    "tracks": 4322,
+    "vias": 754,
+    "pours": 9,
+    "nets": 179,
+    "layers": 6,
+    "board_mm": "98x85"
+  },
+  "silkMoved": 121
 }

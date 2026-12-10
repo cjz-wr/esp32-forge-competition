@@ -1,8 +1,8 @@
-# 采购清单（H618-Full-Discrete-SBC）
+# 采购清单（H618-Full-Discrete-SBC · v3.0 140 件加固版）
 
-> **采购原则**：全部板载元器件 100% 采用**立创商城（LCSC）实料编号**（与 [BOM_H618_Full_Discrete_SBC.csv](../hardware/manufacturing/BOM_H618_Full_Discrete_SBC.csv) 逐项一致），零核心板；仅板载 1 颗 `RTL8189ES-M` Wi-Fi 模组，外接配件（天线、屏幕、喇叭、TF 卡、5V/3A 电源）可在淘宝/京东/拼多多选购。
+> **采购原则**：全部板载元器件 100% 采用**立创商城（LCSC）实料编号**（与 [BOM_H618_Full_Discrete_SBC.csv](../hardware/manufacturing/BOM_H618_Full_Discrete_SBC.csv) 逐项一致），零核心板；v3.0 新增的 58 颗去耦/滤波电容电阻全部选用**立创 SMT 基础库**（`C1525`, `C52923`, `C19666`, `C19702`, `C59461`, `C15008`, `C25804`），无额外换料费；仅板载 1 颗 `RTL8189ES-M` Wi-Fi 模组，外接配件（天线、屏幕、喇叭、TF 卡、5V/3A 电源）可在淘宝/京东/拼多多选购。
 
-## 1. 板载元器件清单（立创商城 LCSC，共 31 项 / 82 颗）
+## 1. 板载元器件清单（立创商城 LCSC，共 36 项 / 140 颗）
 
 | 序号 | 数量 | 位号 | 型号 / 规格 | 封装 | 立创编号（LCSC） |
 |---:|---:|---|---|---|---|
@@ -27,16 +27,21 @@
 | 19 | 1 | `Y1` | X322524MOB4SI（24MHz 主晶振） | `CRYSTAL-SMD_3225` | `C70590` |
 | 20 | 1 | `Y2` | 25MHz（以太网 PHY 晶振） | `CRYSTAL-SMD_3225` | `C2914306` |
 | 21 | 1 | `LED2` | 19-217/GHC-YR1S2/3T（绿色指示灯） | `LED0603` | `C72043` |
-| 22 | 11 | `C3,C4,C6,C9,C14,C_D4..6,C_DR1,C_PHY1,C_PMIN1` | 10uF 陶瓷电容（CL10A106KP8NNNC） | `C0603` | `C19702` |
-| 23 | 14 | `C7,C8,C10..13,C15,C_DR2..3,C_FL1,C_PHY2,C_SOC1..3` | 100nF 陶瓷电容（CC0603KRX7R9BB104） | `C0603` | `C14663` |
-| 24 | 8 | `C_A2,C_DL2,C_DR4,C_DXLDO,C_RTC1,C_VRA1..2,C_VREF1` | 1uF 陶瓷电容（CL10A105KB8NNNC） | `C0603` | `C15849` |
-| 25 | 4 | `C_P1,C_P2,C_X1,C_X2` | 18pF 晶振匹配电容（CL10C180JB8NNNC） | `C0603` | `C1647` |
-| 26 | 3 | `R5,R6,R14` | 1kΩ 1% 电阻 | `R0603` | `C21190` |
-| 27 | 7 | `R7..10,R_FEL,R_IRQ1,R_PON1` | 10kΩ 1% 电阻 | `R0603` | `C25804` |
-| 28 | 4 | `R12,R13,R15,R16` | 5.1kΩ 1% 电阻（Type-C CC 下拉） | `R0603` | `C23186` |
-| 29 | 1 | `R_BIAS` | 2.49kΩ 1% 电阻（YT8531C 偏置） | `R0603` | `C22908` |
-| 30 | 3 | `R_REXT,R_SCL1,R_SDA1` | 2.2kΩ 1% 电阻 | `R0603` | `C4190` |
-| 31 | 2 | `R_ZQ1,R_ZQ2` | 240Ω 1% 电阻（LPDDR4X ZQ 校准） | `R0603` | `C23350` |
+| 22 | 36 | `C_1V8_1..2,C_3V3S1..2,C_AMP2,C_CPU2..4,C_D4C..6C,C_DR7..12,C_DR15..16,C_GPU2..4,C_HUB18B,C_LDO2,C_PHY3..4,C_PHY6..7,C_PHYRST,C_PMIN3..4,C_RST1,C_U3,C_USBA3..4,C_VIN2` | 100nF 16V X7R 高频贴身去耦（CL05B104KO5NNNC，基础库） | `C0402` | `C1525` |
+| 23 | 14 | `C1,C7,C8,C10..13,C_DR2..3,C_FL1,C_PHY2,C_SOC1..3` | 100nF 50V X7R 陶瓷电容（CC0603KRX7R9BB104） | `C0603` | `C14663` |
+| 24 | 2 | `C_DR13,C_DR14` | 1uF 10V X5R 陶瓷电容（CL05A105KA5NQNC，基础库） | `C0402` | `C52923` |
+| 25 | 8 | `C_A2,C_DL2,C_DR4,C_DXLDO,C_RTC1,C_VRA1..2,C_VREF1` | 1uF 16V X7R 陶瓷电容（CL10A105KB8NNNC） | `C0603` | `C15849` |
+| 26 | 4 | `C_A2B,C_DL2B,C_HUB18,C_HUB33` | 4.7uF 10V X5R 陶瓷电容（CL10A475KO8NNNC，基础库） | `C0603` | `C19666` |
+| 27 | 15 | `C3,C4,C6,C9,C14,C_AMP1,C_D4..6,C_DR1,C_DR6,C_PHY1,C_PHY5,C_PMIN1,C_TF1` | 10uF 10V X5R 陶瓷电容（CL10A106KP8NNNC，基础库） | `C0603` | `C19702` |
+| 28 | 9 | `C_CPU1,C_D4B..6B,C_DR5,C_GPU1,C_LDO1,C_PMIN2,C_VIN1` | 22uF 10V X5R 大容量滤波（CL10A226MQ8NRNC，基础库） | `C0603` | `C59461` |
+| 29 | 2 | `C_USBA1,C_USBA2` | 100uF 10V USB-A 热插拔储能（CL31A107MQHNNNE，基础库） | `C1206` | `C15008` |
+| 30 | 4 | `C_P1,C_P2,C_X1,C_X2` | 18pF 晶振匹配电容（CL10C180JB8NNNC） | `C0603` | `C1647` |
+| 31 | 3 | `R2,R5,R6` | 1kΩ 1% 电阻 | `R0603` | `C21190` |
+| 32 | 8 | `R7..10,R_FEL,R_IRQ1,R_PON1,R_RST1` | 10kΩ 1% 电阻（含 `SYS_RESET` 上拉） | `R0603` | `C25804` |
+| 33 | 4 | `R1,R3,R4,R12` | 5.1kΩ 1% 电阻（Type-C CC 下拉） | `R0603` | `C23186` |
+| 34 | 1 | `R_BIAS` | 2.49kΩ 1% 电阻（YT8531C 偏置） | `R0603` | `C22908` |
+| 35 | 3 | `R_REXT,R_SCL1,R_SDA1` | 2.2kΩ 1% 电阻 | `R0603` | `C4190` |
+| 36 | 2 | `R_ZQ1,R_ZQ2` | 240Ω 1% 电阻（LPDDR4X ZQ 校准） | `R0603` | `C23350` |
 
 ## 2. 板外配套件（淘宝 / 京东 / 拼多多通用件）
 

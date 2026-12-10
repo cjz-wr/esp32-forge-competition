@@ -1,6 +1,12 @@
 {
-  "kind": "pcb",
   "drcPassed": true,
   "drcCount": 0,
-  "drcDetails": []
+  "components": 140,
+  "pads": 970,
+  "tracks": 4322,
+  "vias": 754,
+  "pours": 9,
+  "nets": 179,
+  "layers": 6,
+  "board_mm": "98x85"
 }

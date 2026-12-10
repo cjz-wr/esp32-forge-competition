@@ -3,7 +3,7 @@
     "label": "Gerber",
     "ok": true,
     "path": "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\manufacturing\\Gerber_H618_Full_Discrete_SBC.zip",
-    "size_bytes": 598343,
+    "size_bytes": 702002,
     "orig_name": "Gerber_H618_Full_Discrete_SBC",
     "zip_entries": [
       "Gerber_TopLayer.GTL",
@@ -31,19 +31,14 @@
     "label": "BOM",
     "ok": true,
     "path": "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\manufacturing\\BOM_H618_Full_Discrete_SBC.csv",
-    "size_bytes": 5784,
+    "size_bytes": 7208,
     "orig_name": "BOM_H618_Full_Discrete_SBC.csv"
   },
   {
     "label": "CPL",
     "ok": true,
     "path": "H:\\esp32skill\\examples\\h618_card_computer\\hardware\\manufacturing\\CPL_H618_Full_Discrete_SBC.csv",
-    "size_bytes": 34282,
+    "size_bytes": 58324,
     "orig_name": "CPL_H618_Full_Discrete_SBC"
-  },
-  {
-    "label": "InteractiveBOM",
-    "ok": false,
-    "error": "RESULT_TOO_LARGE: result exceeds 8388608 bytes\n"
   }
 ]
