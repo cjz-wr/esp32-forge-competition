@@ -3,7 +3,7 @@
 
 Installs a clean, self-contained copy of `esp32-forge` (`SKILL.md`, `README.md`,
 `references/`, `schemas/`, `scripts/`, `templates/`) into Antigravity, GitHub Copilot,
-OpenAI Codex, Claude Code, DeepSeek Harness (`dsh`), and/or TRAE CN global skill directories.
+OpenAI Codex, Claude Code, DeepSeek Harness (`dsh`), TRAE CN, and/or WorkBuddy global skill directories.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ def default_targets(home: Path) -> Dict[str, Path]:
         "claude": home / ".claude" / "skills" / SKILL_NAME,
         "dsh": home / ".dsh" / "skills" / SKILL_NAME,
         "trae-cn": home / ".trae-cn" / "skills" / SKILL_NAME,
+        "workbuddy": home / ".workbuddy" / "skills" / SKILL_NAME,
     }
 
 
