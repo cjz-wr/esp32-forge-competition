@@ -583,6 +583,35 @@ class TestV171FieldBugFixes(unittest.TestCase):
         js_append = sch_builder.build_place_js(bp, append=True)
         self.assertIn("if (false) {\n  // Idempotent clean-slate wipe", js_append)
 
+    def test_v176_weighted_split_pages_and_electrical_erc_gate(self) -> None:
+        """Heavy-IC 4-layer gateway must auto-split into >= 3 spacious pages on try #1 (not cramped 2 pages!),
+        and wire/audit-live JS must compute electricalErcPassed ignoring benign ATTRMATCHCODE hints."""
+        from scripts import eda_bridge, sch_placer
+
+        circuit = {
+            "project_name": "Gateway-Weighted-Split",
+            "layers": 4,
+            "uses": [
+                {"block": "buck_24v_5v", "group": "PWR_24V"},
+                {"block": "ldo_5v_3v3", "group": "PWR_3V3"},
+                {"block": "esp32s3_core", "group": "MCU"},
+                {"block": "w5500_magjack", "group": "ETH"},
+                {"block": "rs485_iso", "group": "RS485"},
+                {"block": "spi_display_hdr", "group": "DISPLAY"},
+                {"block": "typec_5v_cc", "group": "USB"},
+            ],
+        }
+        sch_bp, _ = netlist_to_board.compile_circuit_to_blueprints(circuit)
+        pages, meta = sch_placer.split_schematic_pages(sch_bp, max_per_page=45)
+        self.assertTrue(meta["split_performed"])
+        self.assertGreaterEqual(len(pages), 3, f"Expected >= 3 spacious pages for heavy-IC gateway, got {len(pages)}")
+        # Check electricalErcPassed exists in both build_wire_js and BUILTIN_AUDIT_SCH_JS
+        wjs = sch_builder.build_wire_js({"wires": [], "flags": [], "labels": [], "zones": [], "notes": []})
+        self.assertIn("electricalErcPassed", wjs)
+        self.assertIn("ATTRMATCHCODE", wjs)
+        self.assertIn("electricalErcPassed", eda_bridge.BUILTIN_AUDIT_SCH_JS)
+        self.assertIn("ATTRMATCHCODE", eda_bridge.BUILTIN_AUDIT_SCH_JS)
+
 
 if __name__ == "__main__":
     unittest.main()

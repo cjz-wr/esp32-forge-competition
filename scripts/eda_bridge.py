@@ -343,6 +343,7 @@ const img = await eda.sch_ManufactureData.getPngFile('schematic_preview.png');
 const buf = new Uint8Array(await img.arrayBuffer());
 let bin = '';
 for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+const nonCosmeticErc = (ercDetails || []).filter(g => String((g && g.rule) || '').toUpperCase() !== 'ATTRMATCHCODE');
 return {
   kind: 'sch',
   sheetSize,
@@ -350,7 +351,9 @@ return {
   zones,
   longNames: longNames.slice(0, 30),
   ercPassed,
+  electricalErcPassed: nonCosmeticErc.length === 0,
   ercCount: (ercDetails || []).length,
+  electricalErcCount: nonCosmeticErc.length,
   ercDetails: (ercDetails || []).slice(0, 20),
   overlaps: overlaps || [],
   pngBase64: btoa(bin),
@@ -1568,8 +1571,12 @@ def main() -> int:
                 out_obj["zone_crops"] = zone_crops
             if pcb_zoom_crops:
                 out_obj["pcb_zoom_crops"] = pcb_zoom_crops
-            # Auto-attach decision-tree diagnosis whenever native ERC/DRC reports any issue (0.01s, eliminates blind debugging!)
-            if (args.kind == "sch" and int(val.get("ercCount") or 0) > 0) or (
+            # Auto-attach decision-tree diagnosis whenever native electrical ERC/DRC reports any real issue (0.01s, eliminates blind debugging!)
+            sch_elec_err = int(val.get("electricalErcCount", val.get("ercCount") or 0))
+            if args.kind == "sch" and val.get("electricalErcPassed") and int(val.get("ercCount") or 0) > 0:
+                out_obj["ready_for_pcb"] = True
+                out_obj["erc_note"] = "Electrical ERC = 0 (only benign JLCEDA ATTRMATCHCODE prefix hints remain). Proceed straight to PCB without reworking schematic!"
+            if (args.kind == "sch" and sch_elec_err > 0) or (
                 args.kind == "pcb" and int(val.get("drcCount") or 0) > 0
             ):
                 try:

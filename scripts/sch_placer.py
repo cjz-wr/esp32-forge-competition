@@ -351,8 +351,8 @@ def auto_place_schematic(
                 b2 = _comp_bbox(c2, e2)
                 r1_heavy = r1.upper().startswith(("U", "J", "USB")) or (e1[0] + e1[2] > 100.0)
                 r2_heavy = r2.upper().startswith(("U", "J", "USB")) or (e2[0] + e2[2] > 100.0)
-                # Large IC/connector pairs get wider wiring corridors (>= 90x70 mil) automatically!
-                eff_gx = max(min_gap_x, 90.0) if (r1_heavy and r2_heavy) else (max(min_gap_x, 60.0) if (r1_heavy or r2_heavy) else min_gap_x)
+                # Large IC/connector pairs get wider wiring corridors (>= 150x70 mil) automatically so W5500/MagJack labels never touch!
+                eff_gx = max(min_gap_x, 150.0) if (r1_heavy and r2_heavy) else (max(min_gap_x, 75.0) if (r1_heavy or r2_heavy) else min_gap_x)
                 eff_gy = max(min_gap_y, 70.0) if (r1_heavy and r2_heavy) else min_gap_y
                 gx, gy = _rects_gap(b1, b2)
                 if gx < eff_gx and gy < eff_gy:
@@ -401,16 +401,31 @@ def auto_place_schematic(
     }
 
 
+# Visual-weight map for multi-pin / tall symbols so split-pages gives ESP32 / W5500 / MagJack spacious sheets on try #1!
+_HUGE_SYMBOL_LCSCS = {"C2913202", "C2934560", "C5366877", "C701342", "C32843", "C12074"}
+_MED_SYMBOL_LCSCS = {"C970942", "C84681", "C165948", "C16581"}
+
+
+def _comp_visual_weight(comp: Dict[str, Any]) -> int:
+    cid = str(comp.get("lcsc") or "").strip().upper()
+    if cid in _HUGE_SYMBOL_LCSCS:
+        return 8
+    if cid in _MED_SYMBOL_LCSCS:
+        return 3
+    return 1
+
+
 def split_schematic_pages(
     bp: Dict[str, Any],
     *,
     max_per_page: int = 45,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Automatically split an overcrowded schematic blueprint (> max_per_page components) into
+    """Automatically split an overcrowded schematic blueprint (> max_per_page components or visual weight) into
     multiple spacious A3 pages grouped by functional zones, converting cross-page wires into
     matching cross-sheet NetLabels (`cross_labels`) so Global Multi-Sheet ERC = 0!"""
     comps = bp.get("components", [])
-    if len(comps) <= max_per_page:
+    total_weight = sum(_comp_visual_weight(c) for c in comps)
+    if len(comps) <= max_per_page and total_weight <= max_per_page:
         single = copy.deepcopy(bp)
         single["page_index"] = 1
         return [single], {"ok": True, "split_performed": False, "page_count": 1, "total_components": len(comps)}
@@ -461,13 +476,18 @@ def split_schematic_pages(
     page_buckets: List[List[Tuple[str, List[Dict[str, Any]]]]] = []
     cur_bucket: List[Tuple[str, List[Dict[str, Any]]]] = []
     cur_cnt = 0
+    cur_wt = 0
     for title, clist in expanded_clusters:
-        if cur_bucket and cur_cnt + len(clist) > max_per_page:
+        cl_wt = sum(_comp_visual_weight(c) for c in clist)
+        # Never pack two huge-IC clusters (e.g. ESP32-S3 + W5500/MagJack) tightly if combined visual weight exceeds max_per_page!
+        if cur_bucket and (cur_cnt + len(clist) > max_per_page or cur_wt + cl_wt > max_per_page):
             page_buckets.append(cur_bucket)
             cur_bucket = []
             cur_cnt = 0
+            cur_wt = 0
         cur_bucket.append((title, clist))
         cur_cnt += len(clist)
+        cur_wt += cl_wt
     if cur_bucket:
         page_buckets.append(cur_bucket)
 
@@ -487,9 +507,15 @@ def split_schematic_pages(
         p_refs = {str(c["ref"]) for _, clist in bucket for c in clist}
         p_comps: List[Dict[str, Any]] = []
         p_zones: List[Dict[str, Any]] = []
-        # Arrange this page's clusters cleanly onto a spacious 2-row A3 grid (1655x1170)
+        # Arrange this page's clusters cleanly onto a spacious A3 grid (1655x1170):
+        # When 1-2 clusters contain a huge IC (ESP32/W5500/MagJack), give each cluster a full-width row (1480 mil wide)!
         n_cl = len(bucket)
-        cols_per_row = min(2, max(1, math.ceil(n_cl / 2)))
+        has_huge_ic = any(
+            str(c.get("lcsc") or "").strip().upper() in _HUGE_SYMBOL_LCSCS
+            for _, clist in bucket
+            for c in clist
+        )
+        cols_per_row = 1 if (n_cl <= 2 and has_huge_ic) else min(2, max(1, math.ceil(n_cl / 2)))
         rows_n = math.ceil(n_cl / cols_per_row)
         cell_w = 1480.0 / cols_per_row
         cell_h = 820.0 / max(1, rows_n)
@@ -499,9 +525,9 @@ def split_schematic_pages(
             col_i = ci % cols_per_row
             bx0 = _snap(70.0 + col_i * cell_w)
             by_top = _snap(1080.0 - row_i * cell_h)
-            sub_cols = max(2, min(5, int(math.ceil(math.sqrt(len(clist) * 1.4)))))
-            step_x = max(130.0, _snap((cell_w - 110.0) / max(1, sub_cols)))
-            step_y = max(110.0, _snap((cell_h - 130.0) / max(1, math.ceil(len(clist) / sub_cols))))
+            sub_cols = max(2, min(6 if cols_per_row == 1 else 5, int(math.ceil(math.sqrt(len(clist) * 1.6)))))
+            step_x = max(145.0, _snap((cell_w - 130.0) / max(1, sub_cols)))
+            step_y = max(115.0, _snap((cell_h - 130.0) / max(1, math.ceil(len(clist) / sub_cols))))
             z_ref_list = []
             zxs, zys = [], []
             for k, orig_c in enumerate(clist):
