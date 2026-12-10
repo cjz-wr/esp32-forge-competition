@@ -521,6 +521,68 @@ class TestV171FieldBugFixes(unittest.TestCase):
         u3 = next(c for c in placed["components"] if c["ref"] == "U3")
         self.assertGreaterEqual(u3["x"], 160.0, f"Heavy IC U3 too close to left border: x={u3['x']}")
 
+    def test_v175_mcu_u1_lock_and_gpio_shorthand(self) -> None:
+        """Regardless of `uses` order, esp32s3_core MUST deterministically claim U1 (never drift to U3!)."""
+        circuit = {
+            "project_name": "Gateway-U1-Lock",
+            "layers": 4,
+            "uses": [
+                {"block": "buck_24v_5v", "group": "PWR"},
+                {"block": "ldo_5v_3v3", "group": "PWR3V3"},
+                {
+                    "block": "esp32s3_core",
+                    "group": "MCU",
+                    "gpio": {"20": "ETH_SCK", "19": "ETH_MOSI"},
+                },
+                {"block": "w5500_magjack", "group": "ETH"},
+            ],
+            "nets": {
+                "ETH_CS": [["U1", "18"]],
+            },
+        }
+        expanded = subcircuits.expand_circuit_blocks(circuit)
+        bmap = expanded.get("_block_ref_map") or {}
+        self.assertEqual(bmap["esp32s3_core"]["U"], "U1")
+        self.assertEqual(bmap["buck_24v_5v"]["U_BUCK"], "U2")
+        self.assertEqual(bmap["ldo_5v_3v3"]["U_LDO"], "U3")
+        self.assertEqual(bmap["w5500_magjack"]["U_ETH"], "U4")
+        self.assertIn(["U1", "20"], expanded["nets"]["ETH_SCK"])
+        self.assertIn(["U1", "19"], expanded["nets"]["ETH_MOSI"])
+        # Full compile must succeed with clear_existing_components defaulting to True
+        sch_bp, _ = netlist_to_board.compile_circuit_to_blueprints(circuit)
+        self.assertTrue(sch_bp["clear_existing_components"])
+
+    def test_v175_offline_pin_check_catches_wrong_pin_instantly(self) -> None:
+        """0.05s offline compile check MUST reject 6-pin TPS54302 wired to pin 20 or unknown ref U99."""
+        bad_circuit = {
+            "project_name": "Bad-Pin-Catch",
+            "uses": [
+                {"block": "buck_24v_5v", "group": "PWR"},
+                {"block": "esp32s3_core", "group": "MCU"},
+            ],
+            "nets": {
+                "ETH_SCK": [["U2", "20"]],  # U2 is 6-pin TPS54302!
+                "BAD_NET": [["U99", "1"]],  # U99 does not exist!
+            },
+        }
+        with self.assertRaises(ValueError) as ctx:
+            netlist_to_board.compile_circuit_to_blueprints(bad_circuit)
+        msg = str(ctx.exception)
+        self.assertIn("Invalid pin U2.20", msg)
+        self.assertIn("Unknown refdes 'U99'", msg)
+        self.assertIn("block_ref_map", msg)
+
+    def test_v175_place_idempotent_clear_by_default(self) -> None:
+        bp = {
+            "sheet_size": "A3",
+            "components": [{"ref": "R1", "lcsc": "C25804", "x": 300, "y": 800}],
+        }
+        js_default = sch_builder.build_place_js(bp)
+        self.assertIn("existingNonSheetIds", js_default)
+        self.assertIn("if (true) {\n  // Idempotent clean-slate wipe", js_default)
+        js_append = sch_builder.build_place_js(bp, append=True)
+        self.assertIn("if (false) {\n  // Idempotent clean-slate wipe", js_append)
+
 
 if __name__ == "__main__":
     unittest.main()

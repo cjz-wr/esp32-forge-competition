@@ -122,10 +122,18 @@ def shorten_sch_display_name(raw_name: str, ref: str = "", explicit_value: str =
     return cleaned[:14].rstrip(" -_/")
 
 
-def build_place_js(bp: Dict[str, Any], *, page_index: int = 1, page_name: str = "") -> str:
+def build_place_js(
+    bp: Dict[str, Any],
+    *,
+    page_index: int = 1,
+    page_name: str = "",
+    append: bool = False,
+) -> str:
     comps = bp.get("components", [])
     sheet_size = str(bp.get("sheet_size", "A3" if len(comps) >= 10 else "A4")).upper()
-    clear_existing = bool(bp.get("clear_existing_components", False))
+    # v1.7.5: Idempotent by default (clear_existing=True unless --append or explicit clear_existing_components=false)
+    # Prevents double-stacking 70+ overlapping components when re-placing a page after fixing circuit.json!
+    clear_existing = False if append else bool(bp.get("clear_existing_components", True))
     eff_page_idx = max(1, int(page_index or bp.get("page_index", 1)))
     eff_page_name = str(page_name or bp.get("page_name", "")).strip()
     spec_json = json.dumps(
@@ -208,15 +216,25 @@ if ({'true' if sheet_size == 'A3' else 'false'}) {{
 }}
 
 const existingByDes = {{}};
+const existingNonSheetIds = [];
 for (const c of allExisting) {{
   const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
-  if (ct === 'sheet' || ct === 'netflag' || ct === 'netport') continue;
+  if (ct === 'sheet' || ct.includes('sheet')) continue;
+  const pid = c.getState_PrimitiveId ? c.getState_PrimitiveId() : null;
+  if (pid) existingNonSheetIds.push(pid);
+  if (ct === 'netflag' || ct === 'netport') continue;
   const des = String(c.getState_Designator ? c.getState_Designator() : '');
   if (des) existingByDes[des] = c;
 }}
 if ({'true' if clear_existing else 'false'}) {{
-  const ids = Object.values(existingByDes).map(c => c.getState_PrimitiveId());
-  if (ids.length) await eda.sch_PrimitiveComponent.delete(ids);
+  // Idempotent clean-slate wipe of THIS sheet (all duplicate components, NetFlags, old wires, rectangles, orphan NetLabels)
+  for (const api of [eda.sch_PrimitiveWire, eda.sch_PrimitiveRectangle, eda.sch_PrimitiveText]) {{
+    try {{
+      const items = (await api.getAll().catch(() => [])) || [];
+      if (items.length) await api.delete(items.map(i => i.getState_PrimitiveId()));
+    }} catch (e) {{}}
+  }}
+  if (existingNonSheetIds.length) await eda.sch_PrimitiveComponent.delete(existingNonSheetIds).catch(() => {{}});
   for (const k of Object.keys(existingByDes)) delete existingByDes[k];
 }}
 
@@ -2310,6 +2328,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pl.add_argument("--blueprint", required=True, help="Path to sch_blueprint.json")
     p_pl.add_argument("--page-index", type=int, default=1, help="1-based schematic page index (auto-creates missing schematic sheets when >= 2)")
     p_pl.add_argument("--page-name", default="", help="Optional schematic page name when creating/placing multi-sheet schematics")
+    p_pl.add_argument("--append", action="store_true", help="Keep existing components on the sheet instead of idempotently wiping them first")
     p_pl.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
     p_pl.add_argument("--pins-out", help="Path to save live dumped pin coordinates JSON")
     p_pl.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
@@ -2484,7 +2503,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     if args.cmd == "place":
-        js = build_place_js(bp, page_index=args.page_index, page_name=args.page_name)
+        js = build_place_js(
+            bp,
+            page_index=args.page_index,
+            page_name=args.page_name,
+            append=bool(getattr(args, "append", False)),
+        )
         if args.dry_run:
             Path(args.dry_run).write_text(js + "\n", encoding="utf-8")
             print(json.dumps({"ok": True, "dry_run": args.dry_run, "page_index": args.page_index, "component_count": len(bp.get("components", []))}, ensure_ascii=False, indent=2))

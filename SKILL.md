@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.7.4"
+version: "1.7.5"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -150,11 +150,11 @@ python <S>/scripts/troubleshoot_tree.py query --code SHOWDANDLING FLAGTONET
 | :--- | :--- |
 | `scripts/troubleshoot_tree.py` | **🌳 树型故障诊断与硬件避坑速查引擎（配套 [`references/troubleshooting-tree.md`](references/troubleshooting-tree.md)）**：`tree`/`query`/`diagnose` 0.01s 把嘉立创 ERC/DRC 代码（`SHOWDANDLING`/`FLAGTONET`/`GLOBALNETSHORTED`/`Clearance`/`SilkToPad` 等）映射成精确根因与 1 条修复命令（已自动内嵌于 `audit-live` 报错输出） |
 | `scripts/parts_cache.py` | **跨平台共享 SQLite 零件缓存（130+ 2/4 层种子 + 越用越快）& 三级符号自省引擎**：`search`（0.01s 本地参数搜）、`inspect`（并发抽真实 `(pinNumber, pinName)` + `footprint_mm` + `needs_datasheet` 智能门控） |
-| `scripts/subcircuits.py` | **10 个已实测参数化积木块引擎**：`esp32s3_core / esp32c3_core / typec_5v_cc / tp4056_dw01_lipo / buck_24v_5v / ldo_5v_3v3 / w5500_magjack / rs485_iso / rs485_noniso / spi_display_hdr`，支持 `circuit.json` `"uses"` 一行展开并自带 PCB 语义角色 |
+| `scripts/subcircuits.py` | **10 个已实测参数化积木块引擎**：`esp32s3_core / esp32c3_core / typec_5v_cc / tp4056_dw01_lipo / buck_24v_5v / ldo_5v_3v3 / w5500_magjack / rs485_iso / rs485_noniso / spi_display_hdr`，支持 `"uses"` 一行展开、**主控永远确定性锁定 `U1`**、`gpio` 直连简写与 PCB 语义角色 |
 | `scripts/parallel_prep.py` | **全平台多线程 Phase 1 并发预热**：1 条命令同时跑通独立无头建工程 + 积木块校验 + `inspect-parts` 符号自省（单代理平台如 DSH 同样享并发提速） |
 | `scripts/pcb_silkscreen.py` | **2D 位图占用栅格自动丝印重排引擎（AI 零手调丝印）**：顶/底层独立 5mil 位图避焊盘/过孔/安装孔/元件本体/白色丝印框/固定大字 + 阶梯缩字号 + 局部拆移重排（已内嵌于 `apply-route`） |
 | `scripts/eda_bridge.py` | CLI 探测、`session-bind`、**`create-project --new-session` 自动启独立无头会话建工程**、**`inspect-parts` 符号引脚自省**、`search-parts`、`export-mfg`、`env-info`/`snapshot-*`/`audit-live` |
-| `scripts/netlist_to_board.py` | **零坐标网表一键编译器**：内置 130+ 立创实测件字典（`catalog`）+ 自动展开 `uses` 积木块 + 用真实 `footprint_mm` 按层数算紧致初板，0.1 秒编译 `sch_blueprint.json` + `pcb_blueprint.json`（含 `role` 语义透传） |
+| `scripts/netlist_to_board.py` | **零坐标网表一键编译器**：内置 130+ 立创实测件字典（`catalog`）+ 自动展开 `uses` 积木块 + **0.05 秒离线引脚硬校验（杜绝接错位号/脚号浪费云端摆件时间）** + 用真实 `footprint_mm` 按层数算紧致初板，输出 `block_ref_map` 与 `sch/pcb_blueprint.json` |
 | `scripts/pcb_placer.py` | **Pin-Aware 引脚级 PCB 摆件 + `--shrink-wrap` 自动紧缩裁板引擎**：读真实焊盘做电容贴电源脚旋正/晶振贴 XI-XO/串联电阻居中顺向/上拉电阻列队 + 自动裁掉大空板 + `snap-edge`/`move-group`/`align`/`ring` + 面积利用率红绿灯 `score` |
 | `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
 | `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place --page-index N` 批量预取立创库 + **多页自动新建图纸** + 超长型号短名净化 + A3 红框；`wire --no-zones --stub-len/--power-len/--gnd-len` 正交实线/可调线长/电源地/短标/NC + 原生 ERC；**`move-group --group/--refs/--pins-out` 按功能区整块批量平移并刷新引脚坐标**；**`adjust-wire` 实时伸缩指定网络引线长短并联动标签/电源旗**；**`draw-zones` 视觉确认后自动画蓝框与标题**） |

@@ -449,8 +449,23 @@ def expand_circuit_blocks(circuit: Dict[str, Any]) -> Dict[str, Any]:
         used_refs.add(ref)
         return ref
 
+    # Deterministic U1 lock (v1.7.5): ALWAYS reserve U1 for the primary MCU core block (`esp32s3_core` / `esp32c3_core`)
+    # regardless of array ordering in `uses`! Eliminates random U1-vs-U3 refdes drift across AI runs!
+    mcu_u1_use_idx: Optional[int] = None
+    if "U1" not in used_refs:
+        for idx_u, raw_use in enumerate(uses):
+            u_obj = {"block": raw_use} if isinstance(raw_use, str) else raw_use
+            bn = str(u_obj.get("block", "")).strip()
+            ro = u_obj.get("refs") or {}
+            if bn in ("esp32s3_core", "esp32c3_core") and "U" not in ro:
+                mcu_u1_use_idx = idx_u
+                used_refs.add("U1")
+                prefix_max["U"] = max(prefix_max["U"], 1)
+                break
+
     block_counts: Dict[str, int] = defaultdict(int)
-    for use in uses:
+    block_ref_map: Dict[str, Dict[str, str]] = {}
+    for idx_u, use in enumerate(uses):
         if isinstance(use, str):
             use = {"block": use}
         bname = str(use.get("block", "")).strip()
@@ -476,9 +491,13 @@ def expand_circuit_blocks(circuit: Dict[str, Any]) -> Dict[str, Any]:
             if lid in ref_overrides:
                 real_ref = str(ref_overrides[lid])
                 used_refs.add(real_ref)
+            elif idx_u == mcu_u1_use_idx and lid == "U":
+                real_ref = "U1"
             else:
                 real_ref = _alloc_ref(bp["prefix"])
             id_to_ref[lid] = real_ref
+        block_key = bname if inst_idx == 1 else f"{bname}#{inst_idx}"
+        block_ref_map[block_key] = dict(id_to_ref)
 
         # Emit expanded parts (resolving `near` local ids to real refdes!)
         for bp in blk["parts"]:
@@ -509,6 +528,20 @@ def expand_circuit_blocks(circuit: Dict[str, Any]) -> Dict[str, Any]:
                 if ep not in bucket:
                     bucket.append(ep)
 
+        # Optional `gpio` / `pins` shorthand on a block (e.g. `"gpio": {"20": "ETH_SCK", "19": "ETH_MOSI"}`)
+        # binds directly to the block's primary IC (`U` or first part) so AI never needs to guess refdes!
+        extra_pins = use.get("gpio") or use.get("pins") or {}
+        if isinstance(extra_pins, dict) and extra_pins:
+            primary_ref = id_to_ref.get("U") or id_to_ref[blk["parts"][0]["id"]]
+            for pkey, net_val in extra_pins.items():
+                net_s = str(net_val).strip()
+                if not net_s:
+                    continue
+                bucket = nets.setdefault(net_s, [])
+                ep = [primary_ref, str(pkey).strip()]
+                if ep not in bucket:
+                    bucket.append(ep)
+
         for lid, pin in blk.get("nc_pins") or []:
             ep = [id_to_ref[lid], str(pin)]
             if ep not in nc_pins:
@@ -517,6 +550,7 @@ def expand_circuit_blocks(circuit: Dict[str, Any]) -> Dict[str, Any]:
     out["groups"] = groups
     out["parts"] = parts
     out["nets"] = nets
+    out["_block_ref_map"] = block_ref_map
     if nc_pins:
         out["nc_pins"] = nc_pins
     out.pop("uses", None)

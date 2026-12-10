@@ -702,6 +702,53 @@ def get_cached_footprint_mm(lcsc: str, db_path: Optional[str] = None) -> Optiona
     return None
 
 
+# Offline fallback maximum pin count for common seed ICs when SQLite pin cache hasn't been fetched yet
+_SEED_PIN_COUNT_HINTS: Dict[str, int] = {
+    "C311983": 6,    # TPS54302DDCR TSOT-23-6
+    "C15051": 9,     # MP1584EN SOIC-8-EP
+    "C6186": 4,      # AMS1117-3.3 SOT-223
+    "C82942": 5,     # ME6211 SOT-23-5
+    "C78988": 5,     # SY8089 SOT-23-5
+    "C2992394": 4,   # B0505S-1WR3 SIP-4
+    "C16581": 9,     # TP4056 ESOP-8
+    "C14213": 6,     # DW01A SOT-23-6
+    "C16052": 8,     # FS8205A TSSOP-8
+    "C8963": 8,      # SP3485EN SOIC-8
+    "C970942": 16,   # CA-IS3082WX SOIC-16W
+    "C84681": 16,    # CH340C SOP-16
+    "C32843": 48,    # W5500 LQFP-48
+    "C2913202": 41,  # ESP32-S3-WROOM-1-N16R8
+    "C2934560": 19,  # ESP32-C3-WROOM-02-N4
+    "C5366877": 41,  # ESP32-C6-WROOM-1-N8
+    "C701342": 39,   # ESP32-WROOM-32E-N8
+}
+
+
+def get_cached_pins(lcsc: str, db_path: Optional[str] = None) -> Optional[List[Dict[str, str]]]:
+    """0.001s purely offline SQLite pinout lookup for compile-time pin sanity checking (zero network calls!)."""
+    cid = str(lcsc or "").strip().upper()
+    if not cid:
+        return None
+    try:
+        p = resolve_cache_path(db_path)
+        if p.exists():
+            conn = sqlite3.connect(str(p), timeout=2.0)
+            row = conn.execute(
+                "SELECT pins_json, pin_count FROM parts WHERE lcsc = ?", (cid,)
+            ).fetchone()
+            conn.close()
+            if row and row[0]:
+                pins = json.loads(row[0])
+                if isinstance(pins, list) and len(pins) > 0:
+                    return pins
+    except Exception:
+        pass
+    hint_n = _SEED_PIN_COUNT_HINTS.get(cid)
+    if hint_n:
+        return [{"num": str(i), "name": ""} for i in range(1, hint_n + 1)]
+    return None
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="ESP32-Forge Local LCSC Parts Cache & Symbol Pinout Introspection")
     parser.add_argument("--db", help="Optional override SQLite cache path")

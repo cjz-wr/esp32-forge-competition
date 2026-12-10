@@ -26,7 +26,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from fast_pipeline import run_pipeline  # noqa: E402
-from parts_cache import SEED_PARTS as _CACHE_SEED_PARTS, get_cached_footprint_mm  # noqa: E402
+from parts_cache import SEED_PARTS as _CACHE_SEED_PARTS, get_cached_footprint_mm, get_cached_pins  # noqa: E402
 from pcb_builder import validate_pcb_blueprint  # noqa: E402
 from sch_builder import validate_sch_blueprint  # noqa: E402
 from subcircuits import expand_circuit_blocks  # noqa: E402
@@ -266,6 +266,59 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
         parts.append(entry)
         part_by_ref[ref] = entry
 
+    # 0.05s Offline Pinout Pre-Check (v1.7.5): catch unknown refdes or impossible pin numbers (e.g., 6-pin TPS54302 wired to pin 20!)
+    # BEFORE wasting 70+ seconds placing components in cloud JLCEDA!
+    block_ref_map = circuit.get("_block_ref_map") or {}
+    offline_pin_errors: List[str] = []
+    cached_pin_keys_by_lcsc: Dict[str, Optional[set]] = {}
+
+    def _check_endpoint(net_label: str, ref_name: str, pin_str: str) -> None:
+        p_info = part_by_ref.get(ref_name)
+        if not p_info:
+            ic_refs = [r for r in sorted(part_by_ref) if r.upper().startswith(("U", "J", "USB"))]
+            offline_pin_errors.append(
+                f"Unknown refdes '{ref_name}' on net '{net_label}' (pin '{pin_str}'). Existing ICs/connectors: {ic_refs}"
+            )
+            return
+        lcsc_id = p_info["lcsc"]
+        if lcsc_id not in cached_pin_keys_by_lcsc:
+            cpins = get_cached_pins(lcsc_id)
+            if cpins:
+                kset: set = set()
+                for cp in cpins:
+                    if cp.get("num"):
+                        kset.add(str(cp["num"]).strip().upper())
+                    if cp.get("name"):
+                        kset.add(str(cp["name"]).strip().upper())
+                cached_pin_keys_by_lcsc[lcsc_id] = kset
+            else:
+                cached_pin_keys_by_lcsc[lcsc_id] = None
+        valid_keys = cached_pin_keys_by_lcsc[lcsc_id]
+        if valid_keys is not None and str(pin_str).strip().upper() not in valid_keys:
+            sample = sorted(valid_keys)[:12]
+            offline_pin_errors.append(
+                f"Invalid pin {ref_name}.{pin_str} on net '{net_label}': {ref_name} is {lcsc_id} ({p_info['pkg']}; sample valid pins: {sample})"
+            )
+
+    for net_name_chk, pin_list_chk in (circuit.get("nets") or {}).items():
+        for pair in pin_list_chk or []:
+            if len(pair) >= 2:
+                _check_endpoint(str(net_name_chk), str(pair[0]).strip(), str(pair[1]).strip())
+    raw_nc_chk = circuit.get("nc_pins") or {}
+    if isinstance(raw_nc_chk, list):
+        for item in raw_nc_chk:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                _check_endpoint("NC", str(item[0]).strip(), str(item[1]).strip())
+    elif isinstance(raw_nc_chk, dict):
+        for r_nc, plist_nc in raw_nc_chk.items():
+            for pk_nc in plist_nc or []:
+                _check_endpoint("NC", str(r_nc).strip(), str(pk_nc).strip())
+    if offline_pin_errors:
+        msg = "Offline pinout check failed before EDA placement:\n  - " + "\n  - ".join(offline_pin_errors[:15])
+        if block_ref_map:
+            msg += f"\n  block_ref_map={json.dumps(block_ref_map, ensure_ascii=False)}"
+        raise ValueError(msg)
+
     # =========================================================================
     # 1. AUTO-SCHEMATIC LAYOUT (A3 1655x1170, 10-grid, clean solid blue zones)
     # =========================================================================
@@ -388,7 +441,7 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
 
     sch_blueprint: Dict[str, Any] = {
         "sheet_size": "A3",
-        "clear_existing_components": bool(circuit.get("clear_existing_components", False)),
+        "clear_existing_components": bool(circuit.get("clear_existing_components", True)),
         "title_block": {
             "Title": project_name,
             "Version": "V1.0",
@@ -683,7 +736,24 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd in ("compile", "build"):
         circuit = json.loads(Path(args.circuit).read_text(encoding="utf-8"))
-        sch_bp, pcb_bp = compile_circuit_to_blueprints(circuit)
+        expanded_preview = expand_circuit_blocks(circuit)
+        block_ref_map_out = expanded_preview.get("_block_ref_map") or {}
+        try:
+            sch_bp, pcb_bp = compile_circuit_to_blueprints(circuit)
+        except ValueError as exc:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "stage": "offline_pin_check",
+                        "error": str(exc),
+                        "block_ref_map": block_ref_map_out,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 1
         sch_errs = validate_sch_blueprint(sch_bp)
         pcb_errs = validate_pcb_blueprint(pcb_bp)
         proj = Path(args.project).resolve()
@@ -699,6 +769,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "pcb_blueprint": str(pcb_out),
             "component_count": len(sch_bp["components"]),
             "zone_count": len(sch_bp["zones"]),
+            "block_ref_map": block_ref_map_out,
             "sch_errors": sch_errs,
             "pcb_errors": pcb_errs,
         }
