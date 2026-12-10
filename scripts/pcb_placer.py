@@ -776,6 +776,24 @@ def auto_place_pcb(
                 cy += (vy / vn) * push
         _set_xy_mm(comps[r], cx, cy)
 
+    # Detect fine-pitch multi-pin ICs (>= 20 fine SMD pads, e.g. LQFP-48 W5500, QFN-32/48) so separation reserves
+    # a 2.2mm (~87mil) fanout corridor around all 4 sides (decoupling caps & connectors never suffocate 0.5mm pins!)
+    fine_pitch_ics: set = set()
+    if pads_data:
+        fp_counts: Dict[str, int] = defaultdict(int)
+        for p in (pads_data.get("pads") or []):
+            if p.get("layer", 1) == 1 and p.get("des"):
+                sz = p.get("size")
+                if isinstance(sz, list) and len(sz) >= 3:
+                    try:
+                        if min(float(sz[1]), float(sz[2])) <= 18.0:
+                            fp_counts[str(p["des"])] += 1
+                    except Exception:
+                        pass
+        for d_fp, cnt_fp in fp_counts.items():
+            if cnt_fp >= 20 and d_fp.upper().startswith("U"):
+                fine_pitch_ics.add(d_fp)
+
     def _run_separation() -> None:
         for _ in range(max_iters):
             any_moved = False
@@ -789,9 +807,10 @@ def auto_place_pcb(
                     b2 = _comp_box_mm(comps[r2], envs[r2])
                     gx = max(b2[0] - b1[2], b1[0] - b2[2])
                     gy = max(b2[1] - b1[3], b1[1] - b2[3])
-                    if gx < min_gap_mm and gy < min_gap_mm:
-                        need_x = (min_gap_mm - gx) + 0.1
-                        need_y = (min_gap_mm - gy) + 0.1
+                    req_gap = max(min_gap_mm, 2.2) if (r1 in fine_pitch_ics or r2 in fine_pitch_ics) else min_gap_mm
+                    if gx < req_gap and gy < req_gap:
+                        need_x = (req_gap - gx) + 0.1
+                        need_y = (req_gap - gy) + 0.1
                         p1_fixed = _is_edge_part(r1, comps[r1])
                         p2_fixed = _is_edge_part(r2, comps[r2])
                         p1_ic = r1.upper().startswith("U")

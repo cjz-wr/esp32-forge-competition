@@ -337,48 +337,63 @@ def auto_place_schematic(
                 c["y"] = _snap(max(zy0 + ext[1], min(zy1 - ext[3], float(c["y"]))))
 
     # 3. Deterministic force-free collision & crowding resolution with adaptive large-symbol corridors
-    for _ in range(max_iters):
-        any_push = False
-        for i in range(len(comps)):
-            c1 = comps[i]
-            r1 = str(c1.get("ref", ""))
-            e1 = extents.get(r1, (35.0, 30.0, 35.0, 30.0))
-            b1 = _comp_bbox(c1, e1)
-            for j in range(i + 1, len(comps)):
-                c2 = comps[j]
-                r2 = str(c2.get("ref", ""))
-                e2 = extents.get(r2, (35.0, 30.0, 35.0, 30.0))
-                b2 = _comp_bbox(c2, e2)
-                r1_heavy = r1.upper().startswith(("U", "J", "USB")) or (e1[0] + e1[2] > 100.0)
-                r2_heavy = r2.upper().startswith(("U", "J", "USB")) or (e2[0] + e2[2] > 100.0)
-                # Large IC/connector pairs get wider wiring corridors (>= 150x70 mil) automatically so W5500/MagJack labels never touch!
-                eff_gx = max(min_gap_x, 150.0) if (r1_heavy and r2_heavy) else (max(min_gap_x, 75.0) if (r1_heavy or r2_heavy) else min_gap_x)
-                eff_gy = max(min_gap_y, 70.0) if (r1_heavy and r2_heavy) else min_gap_y
-                gx, gy = _rects_gap(b1, b2)
-                if gx < eff_gx and gy < eff_gy:
-                    need_x = eff_gx - gx
-                    need_y = eff_gy - gy
-                    w1 = 0.25 if (r1_heavy and not r2_heavy) else (0.75 if (r2_heavy and not r1_heavy) else 0.5)
-                    w2 = 1.0 - w1
-                    if need_x <= need_y:
-                        sgn = -1.0 if float(c1["x"]) <= float(c2["x"]) else 1.0
-                        c1["x"] = _snap(float(c1["x"]) + sgn * max(GRID, math.ceil(need_x * w1 / GRID) * GRID))
-                        c2["x"] = _snap(float(c2["x"]) - sgn * max(GRID, math.ceil(need_x * w2 / GRID) * GRID))
-                    else:
-                        sgn = -1.0 if float(c1["y"]) <= float(c2["y"]) else 1.0
-                        c1["y"] = _snap(float(c1["y"]) + sgn * max(GRID, math.ceil(need_y * w1 / GRID) * GRID))
-                        c2["y"] = _snap(float(c2["y"]) - sgn * max(GRID, math.ceil(need_y * w2 / GRID) * GRID))
-                    _clamp_comp(c1, e1)
-                    _clamp_comp(c2, e2)
-                    b1 = _comp_bbox(c1, e1)
-                    any_push = True
-        if not any_push:
-            break
+    def _run_separation_pass(use_zone_bounds: bool) -> None:
+        for _ in range(max_iters):
+            any_push = False
+            for i in range(len(comps)):
+                c1 = comps[i]
+                r1 = str(c1.get("ref", ""))
+                e1 = extents.get(r1, (35.0, 30.0, 35.0, 30.0))
+                b1 = _comp_bbox(c1, e1)
+                for j in range(i + 1, len(comps)):
+                    c2 = comps[j]
+                    r2 = str(c2.get("ref", ""))
+                    e2 = extents.get(r2, (35.0, 30.0, 35.0, 30.0))
+                    b2 = _comp_bbox(c2, e2)
+                    r1_heavy = r1.upper().startswith(("U", "J", "USB")) or (e1[0] + e1[2] > 100.0)
+                    r2_heavy = r2.upper().startswith(("U", "J", "USB")) or (e2[0] + e2[2] > 100.0)
+                    # Large IC/connector pairs get wider wiring corridors (>= 150x70 mil) automatically so W5500/MagJack labels never touch!
+                    eff_gx = max(min_gap_x, 150.0) if (r1_heavy and r2_heavy) else (max(min_gap_x, 75.0) if (r1_heavy or r2_heavy) else min_gap_x)
+                    eff_gy = max(min_gap_y, 70.0) if (r1_heavy and r2_heavy) else min_gap_y
+                    gx, gy = _rects_gap(b1, b2)
+                    if gx < eff_gx and gy < eff_gy:
+                        need_x = eff_gx - gx
+                        need_y = eff_gy - gy
+                        w1 = 0.25 if (r1_heavy and not r2_heavy) else (0.75 if (r2_heavy and not r1_heavy) else 0.5)
+                        w2 = 1.0 - w1
+                        if need_x <= need_y:
+                            sgn = -1.0 if float(c1["x"]) <= float(c2["x"]) else 1.0
+                            c1["x"] = _snap(float(c1["x"]) + sgn * max(GRID, math.ceil(need_x * w1 / GRID) * GRID))
+                            c2["x"] = _snap(float(c2["x"]) - sgn * max(GRID, math.ceil(need_x * w2 / GRID) * GRID))
+                        else:
+                            sgn = -1.0 if float(c1["y"]) <= float(c2["y"]) else 1.0
+                            c1["y"] = _snap(float(c1["y"]) + sgn * max(GRID, math.ceil(need_y * w1 / GRID) * GRID))
+                            c2["y"] = _snap(float(c2["y"]) - sgn * max(GRID, math.ceil(need_y * w2 / GRID) * GRID))
+                        if use_zone_bounds:
+                            _clamp_comp(c1, e1)
+                            _clamp_comp(c2, e2)
+                        else:
+                            _clamp_to_sheet(c1, e1, sheet_size)
+                            _clamp_to_sheet(c2, e2, sheet_size)
+                        b1 = _comp_bbox(c1, e1)
+                        any_push = True
+            if not any_push:
+                break
 
-    # 4. Final sheet & title-block clamp
-    for c in comps:
-        r = str(c.get("ref", ""))
-        _clamp_comp(c, extents.get(r, (35.0, 30.0, 35.0, 30.0)))
+    _run_separation_pass(use_zone_bounds=True)
+
+    # 4. Final clamp; if tiny pre-drawn zone boxes trapped a large IC (e.g. ESP32-S3 overlapping R5/SW1),
+    # automatically relax zone-box clamping (draw-zones auto-fits boxes AFTER wiring anyway!) so ZERO overlaps remain!
+    mid_score = score_sch_placement(out, pins_data, min_gap_x=min_gap_x, min_gap_y=min_gap_y)
+    if mid_score["crowded_pair_count"] > 0 and comp_zone_bounds:
+        _run_separation_pass(use_zone_bounds=False)
+        for c in comps:
+            r = str(c.get("ref", ""))
+            _clamp_to_sheet(c, extents.get(r, (35.0, 30.0, 35.0, 30.0)), sheet_size)
+    else:
+        for c in comps:
+            r = str(c.get("ref", ""))
+            _clamp_comp(c, extents.get(r, (35.0, 30.0, 35.0, 30.0)))
 
     moved_refs = [
         str(c.get("ref", ""))
@@ -523,10 +538,14 @@ def split_schematic_pages(
         for ci, (ztitle, clist) in enumerate(bucket):
             row_i = ci // cols_per_row
             col_i = ci % cols_per_row
-            bx0 = _snap(70.0 + col_i * cell_w)
+            # If this is the last row and has only 1 solo cluster (e.g. 3 clusters -> 2 on row 0, 1 solo MCU on row 1),
+            # expand its width to full 1480 mil so large ICs like ESP32-S3 NEVER get squeezed into a half-width box!
+            items_in_this_row = min(cols_per_row, n_cl - row_i * cols_per_row)
+            eff_cell_w = 1480.0 / max(1, items_in_this_row)
+            bx0 = _snap(70.0 + col_i * eff_cell_w)
             by_top = _snap(1080.0 - row_i * cell_h)
-            sub_cols = max(2, min(6 if cols_per_row == 1 else 5, int(math.ceil(math.sqrt(len(clist) * 1.6)))))
-            step_x = max(145.0, _snap((cell_w - 130.0) / max(1, sub_cols)))
+            sub_cols = max(2, min(6 if items_in_this_row == 1 else 5, int(math.ceil(math.sqrt(len(clist) * 1.6)))))
+            step_x = max(145.0, _snap((eff_cell_w - 130.0) / max(1, sub_cols)))
             step_y = max(115.0, _snap((cell_h - 130.0) / max(1, math.ceil(len(clist) / sub_cols))))
             z_ref_list = []
             zxs, zys = [], []
@@ -543,7 +562,7 @@ def split_schematic_pages(
             # Also emit clean, disjoint initial x/y/w/h boxes inside this cell (compatible with both validate_sch_blueprint & draw-zones!)
             zx = _snap(bx0)
             zy = _snap(by_top)
-            zw = max(120.0, _snap(cell_w - 30.0))
+            zw = max(120.0, _snap(eff_cell_w - 30.0))
             zh = max(120.0, _snap(cell_h - 30.0))
             p_zones.append({"title": ztitle, "x": zx, "y": zy, "w": zw, "h": zh, "refs": z_ref_list})
 
