@@ -20,9 +20,9 @@
 
 > 完整实机示范产物见 [`examples/cybertank_antigravity/`](examples/cybertank_antigravity/)：含 [最终验收报告](examples/cybertank_antigravity/docs/final-report.md)、[分平台采购清单](examples/cybertank_antigravity/docs/procurement-list.md)、[嘉立创打样/SMT 指南](examples/cybertank_antigravity/docs/jlcpcb-order-guide.md)、[首测烧录手册](examples/cybertank_antigravity/docs/bringup-flashing-guide.md)、[产品使用说明书](examples/cybertank_antigravity/docs/user-manual.md) 与 [官方 ESP-IDF / PlatformIO 联动固件](examples/cybertank_antigravity/firmware/)。
 
-### 极限复杂板实机压力测试：全志 H618 全分立 6 层 BGA 卡片电脑（`H618-Full-Discrete-SBC` · v3.0 电源完整性加固版）
+### 极限复杂板实机压力测试：全志 H618 全分立 6 层 BGA 卡片电脑（`H618-Full-Discrete-SBC` · v4.0 投板前排雷验证版）
 
-为验证本 Skill 在复杂高速多页工程与无损增量改版（ECO）上的上限，我们在嘉立创 EDA 专业版全在线模式下完成了一块 **零核心板 / 零外挂模块（仅保留 `RTL8189ES-M` Wi-Fi 模组）的全分立裸片单板计算机**：全志 `H618`（`BGA-284`）+ 美光 2GB 32-bit `LPDDR4X`（`WFBGA-200`）+ `AXP313A`（QFN-20 PMIC）+ `YT8531C` 千兆 PHY + `HR911130A` RJ45 + `SL2.1A`（按数据手册修正 `XIN→GND`/`XOUT→NC`/`VDD18` 退耦）与 2× 双层堆叠 USB-A（共 4 口，带 `100uF` 防热插拔掉电电容）+ 双 Type-C + `W25Q128` + TF + SPI 屏 + `NS8002` 功放喇叭，并通过无损 ECO 原地补齐 **58 颗立创基础库高频去耦 / 储能 / RC 复位滤波无源件**。**4 张 A3 多页原理图原生全局 `ERC = 0`；`98×85mm` 6 层 BGA PCB（140 器件 / 970 焊盘 / 179 网络 / 4,322 条 45° 走线含 1,400+ 条 LPDDR4X 蛇形等长波 / 754 过孔 / 9 块实心覆铜含 Inner3 5 分区大电流电源平面 / 6 个原生等长规则组，全部 5 组 LPDDR4X 差分对偏斜 `≤ 0.23 mm`）原生严格 `DRC = 0`（`179/179` 全连通），已导出完整 6 层 `Gerber.zip` / 140 件 `BOM.csv` / `CPL.csv` 生产资料**：
+为验证本 Skill 在复杂高速多页工程、无损增量改版（ECO）与投板前工程审查上的上限，我们在嘉立创 EDA 专业版全在线模式下完成了一块 **零核心板 / 零外挂模块（仅保留 `RTL8189ES-M` Wi-Fi 模组）的全分立裸片单板计算机**：全志 `H618`（`BGA-284`）+ 美光 2GB 32-bit `LPDDR4X`（`WFBGA-200`，按主线 U-Boot `MAP_0` 精确位序映射 + `ODT_CA_A/B` 10kΩ 上拉 + `100Ω` CK 终端）+ `AXP313A`（QFN-20 PMIC + `PC9` 中断）+ `YT8531C` 千兆 PHY（补齐 `2.2uH` 片内 Buck 电感 `L_PHY` + `MDIO` 4.7kΩ 上拉 + 3.3V RGMII Strap）+ `HR911130A` RJ45 + `SL2.1A` 与 2× 双层堆叠 USB-A（共 4 口，带 `100uF` 热插拔储能）+ 双 Type-C + `W25Q128`（H618 Boot ROM 原生 `PC0~PC3`）+ TF + SPI 屏 + `NS8002` 功放喇叭。**4 张 A3 多页原理图原生全局 `ERC = 0` 且 71/71 项逐脚真值断言 100% 通过；`98×85mm` 6 层 `JLC06161H-3313` BGA 盘中孔 PCB（148 器件 / 986 焊盘 / 4,962 条走线 / 805 过孔 / 9 块实心覆铜 / `DDR_CK` 同层平行差分 Ch A 偏斜 `0.05 mm` / 全 7 组 USB 2.0 差分偏斜 `≤ 3.26 mm` / 148 件 `AlignMode(4)` 0 压焊盘丝印）原生严格 `DRC = 0`（0 飞线），已导出完整 6 层 `Gerber.zip` / 148 件 `BOM.csv` / `CPL.csv` 生产资料**：
 
 | 6 层 BGA PCB 2D 阻焊实物渲染（98×85mm，含 DDR 蛇形等长） | 6 层走线、9 块覆铜与 45° 蛇形等长视图（原生 `DRC = 0`） |
 | :---: | :---: |

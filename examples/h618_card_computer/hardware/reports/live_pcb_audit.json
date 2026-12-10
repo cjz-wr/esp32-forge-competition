@@ -1,12 +1,34 @@
 {
+  "version": "v4.0",
+  "timestamp": "2026-12-10T14:54:04",
+  "board_size_mm": "98.0 x 85.0",
+  "layers": 6,
+  "stackup": "JLC06161H-3313 (L1 Sig+GND / L2 GND / L3 Sig / L4 Split Power / L5 GND / L6 Sig+GND)",
   "drcPassed": true,
   "drcCount": 0,
-  "components": 140,
-  "pads": 970,
-  "tracks": 4322,
-  "vias": 754,
-  "pours": 9,
-  "nets": 179,
-  "layers": 6,
-  "board_mm": "98x85"
+  "ratlineCount": 0,
+  "componentCount": 148,
+  "padCount": 986,
+  "viaCount": 805,
+  "trackCount": 4962,
+  "pourCount": 9,
+  "layerTrackCounts": {
+    "1": 2099,
+    "2": 1046,
+    "15": 428,
+    "16": 671,
+    "17": 343,
+    "18": 375
+  },
+  "silkscreen": {
+    "placed": 148,
+    "alignMode": 4,
+    "pad_overlaps": 0,
+    "text_overlaps": 0
+  },
+  "manufacturing": {
+    "gerber_files": 19,
+    "bom_unique_lines": 38,
+    "cpl_total_components": 148
+  }
 }

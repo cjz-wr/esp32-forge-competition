@@ -1,24 +1,15 @@
 {
-  "version": "v3.0-power-integrity-eco",
+  "version": "v4.0",
+  "timestamp": "2026-12-10T14:53:52",
+  "pages": 4,
   "ercPassed": true,
   "ercCount": 0,
-  "totalComponents": 140,
-  "pages": [
-    {
-      "uuid": "8b4ae9b18eadee4c",
-      "name": "P2"
-    },
-    {
-      "uuid": "ca7408d677821a8c",
-      "name": "P3"
-    },
-    {
-      "uuid": "e3ae00898c7900f2",
-      "name": "P1_Power_PMIC_TypeC"
-    },
-    {
-      "uuid": "98d81fee158b8156",
-      "name": "P5"
-    }
+  "p0FixesVerified": [
+    "P0-1: RTL8189ES-M SDIO 7-pin shift & SD_CMD->GND short fixed",
+    "P0-2: SL2.1A 4x downstream USB-A DP/DM polarity fixed",
+    "P0-3: HR911130A RJ45 MDI1/MDI2 magnetics pair swap fixed",
+    "P0-4: YT8531C REG_O 2.2uH buck inductor L_PHY + MDIO 4.7k PU + 3.3V RGMII straps added",
+    "P0-5: Allwinner H618 Boot ROM SPI0 PC0..PC3 pinout + PC9 PMIC_IRQ fixed",
+    "P0-6: H618 LPDDR4 mainline U-Boot MAP_0 exact CA0..5/CS0..1/CKE0..1 mapping + ODT_CA_A/B 10k PU + 100R CK_t/CK_c termination added"
   ]
 }
