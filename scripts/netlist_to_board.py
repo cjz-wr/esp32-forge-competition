@@ -252,32 +252,30 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
     zone_bounds: Dict[str, Tuple[float, float, float, float]] = {}  # gid -> (x, top_y, w, h)
     corridor = 30.0
 
-    # Allocate Top Row across X = [80 .. 1600] (x>=80 ensures left power-flag escapes never trigger OBJECTOUTSIDESHEET!)
-    top_w_total = 1520.0 - corridor * max(0, len(top_groups) - 1)
-    top_weights = [max(2, len([p for p in parts if p["group"] == gid])) for gid in top_groups]
-    top_sum = sum(top_weights) or 1
-    cur_x = 80.0
-    for idx, gid in enumerate(top_groups):
-        w = _snap10(top_w_total * (top_weights[idx] / top_sum))
-        if idx == len(top_groups) - 1:
-            w = _snap10(1600.0 - cur_x)
-        w = max(260.0, w)
-        z = {"x": cur_x, "y": 1120.0, "w": w, "h": 480.0, "title": group_titles[gid]}
+    def _alloc_row_widths(gids: List[str], total_span: float, min_w: float = 240.0) -> List[float]:
+        weights = [max(1, len([p for p in parts if p["group"] == g])) for g in gids]
+        avail = total_span - corridor * max(0, len(gids) - 1)
+        # Guarantee min_w per zone, then distribute remaining width strictly proportional to part count!
+        base = [min_w for _ in gids]
+        extra = max(0.0, avail - sum(base))
+        w_sum = sum(weights) or 1
+        widths = [_snap10(base[i] + extra * (weights[i] / w_sum)) for i in range(len(gids))]
+        if widths:
+            widths[-1] = _snap10(max(min_w, avail - sum(widths[:-1])))
+        return widths
+
+    # Allocate Top Row across X = [90 .. 1600] (y=1120, h=490 -> bottom=630; generous top margin inside A3 border!)
+    cur_x = 90.0
+    for gid, w in zip(top_groups, _alloc_row_widths(top_groups, 1510.0, min_w=240.0)):
+        z = {"x": cur_x, "y": 1120.0, "w": w, "h": 490.0, "title": group_titles[gid]}
         zones.append(z)
         zone_bounds[gid] = (z["x"], z["y"], z["w"], z["h"])
         cur_x = _snap10(cur_x + w + corridor)
 
-    # Allocate Bottom Row across X = [80 .. 1580] when safe above title block (Y in [220..610], h=390 -> bottom Y=220 > title block Y=205!)
+    # Allocate Bottom Row across X = [90 .. 1580] (y=610, h=380 -> bottom=230, cleanly above notes_origin y=195 & title block y=185!)
     if bot_groups:
-        bot_w_total = 1500.0 - corridor * max(0, len(bot_groups) - 1)
-        bot_weights = [max(2, len([p for p in parts if p["group"] == gid])) for gid in bot_groups]
-        bot_sum = sum(bot_weights) or 1
-        cur_x = 80.0
-        for idx, gid in enumerate(bot_groups):
-            w = _snap10(bot_w_total * (bot_weights[idx] / bot_sum))
-            if idx == len(bot_groups) - 1:
-                w = _snap10(1580.0 - cur_x)
-            w = max(260.0, w)
+        cur_x = 90.0
+        for gid, w in zip(bot_groups, _alloc_row_widths(bot_groups, 1490.0, min_w=230.0)):
             z = {"x": cur_x, "y": 610.0, "w": w, "h": 380.0, "title": group_titles[gid]}
             zones.append(z)
             zone_bounds[gid] = (z["x"], z["y"], z["w"], z["h"])
@@ -287,23 +285,31 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
     for gid in group_order:
         gx, gy_top, gw, gh = zone_bounds[gid]
         members = [p for p in parts if p["group"] == gid]
-        # Place ICs / connectors first (centered/left), passives neatly in grid rows below/right
+        # Place ICs / connectors first, horizontal passives middle, and vertical-pin transistors (Q*) LAST so Q* bottom GND never hits a component below!
         ics = [p for p in members if p["ref"].upper().startswith(("U", "USB", "J", "BT"))]
-        passives = [p for p in members if p not in ics]
-        ordered = ics + passives
-        cols = max(1, min(len(ordered), int(max(1, (gw - 150.0) // 140.0))))
+        transistors = [p for p in members if p not in ics and p["ref"].upper().startswith("Q")]
+        passives = [p for p in members if p not in ics and p not in transistors]
+        ordered = ics + passives + transistors
+        # Top row has taller ICs (USB1/TP4056 + top VBUS flags -> top_pad=140 clears zone title cleanly!); bottom row uses top_pad=110
+        left_pad = 105.0
+        right_pad = 95.0
+        top_pad = 140.0 if gh >= 450.0 else 110.0
+        bot_pad = 50.0
+        usable_w = max(80.0, gw - left_pad - right_pad)
+        usable_h = max(80.0, gh - top_pad - bot_pad)
+        # Never squeeze horizontal spacing below 165 units (prevents right +30 stub meeting neighbor's left -70 stub!)
+        max_cols_by_w = max(1, int(usable_w // 165.0) + 1)
+        max_rows_fit = max(1, int(usable_h // 100.0) + 1)
+        min_cols_for_rows = max(1, math.ceil(len(ordered) / max_rows_fit))
+        cols = min(len(ordered), max_cols_by_w, max(min_cols_for_rows, int(max(1, usable_w // 180.0)) + 1))
         rows = max(1, math.ceil(len(ordered) / cols))
-        # Leave generous top clearance (+120) for zone titles & tall USB-C symbols,
-        # and extra right clearance (+100) so right-side net labels (e.g. OSC_DIS) never touch zone borders.
-        usable_w = max(80.0, gw - 190.0)
-        usable_h = max(80.0, gh - 180.0)
         dx = usable_w / max(1, cols - 1) if cols > 1 else 0.0
         dy = usable_h / max(1, rows - 1) if rows > 1 else 0.0
         for idx, p in enumerate(ordered):
             r_idx = idx // cols
             c_idx = idx % cols
-            cx = _snap10(gx + 90.0 + (c_idx * dx if cols > 1 else usable_w / 2.0))
-            cy = _snap10(gy_top - 120.0 - (r_idx * dy if rows > 1 else usable_h / 2.0))
+            cx = _snap10(gx + left_pad + (c_idx * dx if cols > 1 else usable_w / 2.0))
+            cy = _snap10(gy_top - top_pad - (r_idx * dy if rows > 1 else usable_h / 2.0))
             sch_components.append(
                 {
                     "ref": p["ref"],
@@ -355,6 +361,7 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
         "components": sch_components,
         "zones": zones,
         "notes": list(circuit.get("notes") or [f"1. {project_name} (Auto-generated by ESP32-Forge netlist_to_board.py)."]),
+        "notes_origin": [70, 195],
         "wires": wires,
         "power_rails": power_rails,
         "gnd_pins": gnd_pins,
@@ -529,9 +536,11 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             rbw, rbh = (bh, bw) if (rot % 180 == 90) else (bw, bh)
             slot_i = edge_slot_count[edge]
             edge_slot_count[edge] += 1
-            # Flush inset so physical plugs/switches align cleanly with board edge (never recessed 6mm inside!)
-            flush_x = max(135.0, min(rbw / 2.0, 175.0))
-            flush_y = max(125.0, min(rbh / 2.0, 165.0))
+            # Flush inset so physical plugs/switches align cleanly with board edge (never recessed 6mm inside,
+            # while PH2.0 SMD front anchor pads extending 182mil from origin stay safely >=20mil inside board outline!)
+            is_ph2_like = ("PH2" in pkg_u) or ru.startswith(("BT", "BAT"))
+            flush_x = 205.0 if is_ph2_like else max(135.0, min(rbw / 2.0, 175.0))
+            flush_y = 205.0 if is_ph2_like else max(125.0, min(rbh / 2.0, 165.0))
             spread = 0.30 if slot_i == 0 else (0.68 if slot_i == 1 else 0.50)
             if edge == "left":
                 tx, ty = flush_x, max(360.0, min(h_mil - 360.0, h_mil * (0.50 if slot_i == 0 else spread)))

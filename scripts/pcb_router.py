@@ -23,7 +23,7 @@ TOP = 0
 BOT = 1
 
 
-def pad_half_extents(size_spec: Any) -> Tuple[float, float]:
+def pad_half_extents(size_spec: Any, rot: float = 0.0) -> Tuple[float, float]:
     if isinstance(size_spec, list) and len(size_spec) >= 2:
         shape = str(size_spec[0]).upper()
         if shape == "POLYGON" and isinstance(size_spec[1], list):
@@ -49,7 +49,10 @@ def pad_half_extents(size_spec: Any) -> Tuple[float, float]:
                 return hw, hh
         if len(size_spec) >= 3:
             try:
-                return float(size_spec[1]) / 2.0, float(size_spec[2]) / 2.0
+                hw, hh = float(size_spec[1]) / 2.0, float(size_spec[2]) / 2.0
+                if int(round(abs(float(rot or 0.0)))) % 180 == 90:
+                    hw, hh = hh, hw
+                return hw, hh
             except Exception:
                 pass
     return 25.0, 25.0
@@ -384,7 +387,7 @@ def _route_pcb_single_pass(
     enriched = []
     nets: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for idx, p in enumerate(pads):
-        hw, hh = pad_half_extents(p.get("size"))
+        hw, hh = pad_half_extents(p.get("size"), p.get("rot", 0.0))
         layer_id = int(p.get("layer", 1))
         layers = {TOP, BOT} if layer_id == 12 else ({BOT} if layer_id == 2 else {TOP})
         raw_shape = str(p.get("size", [""])[0]).upper() if isinstance(p.get("size"), list) and p.get("size") else ""
@@ -615,6 +618,7 @@ def _route_pcb_single_pass(
             edge_y = max(p["y"] + p["hh"] for p in usb_top_pads) if y_dir > 0 else min(p["y"] - p["hh"] for p in usb_top_pads)
             base_ty = (math.ceil((edge_y + 55.0) / g_mil) if y_dir > 0 else math.floor((edge_y - 55.0) / g_mil)) * g_mil
             mid_idx = len(usb_top_pads) // 2
+            used_fanout_ys: List[Tuple[float, str]] = []
             for rank, up in enumerate(usb_top_pads):
                 if rank < mid_idx:
                     depth = rank
@@ -630,10 +634,48 @@ def _route_pcb_single_pass(
                 is_vbus = _is_power_rail(up["net"])
                 stem_w = 8.0 if is_vbus else 5.5
                 arm_w = power_width_mil if is_vbus else 6.0
+                # If nominal fanout tip lands inside a nearby component's pad halo (e.g. R1/R2 above USB1),
+                # nudge (tx, ty) to the closest clear grid cell that also stays >=18mil clear of other USB fanout lanes!
+                if not cell_allowed(TOP, gx, gy, up["net"], allow_keepout=True):
+                    found_clear = False
+                    for dy_try in (0.0, -y_dir * g_mil, y_dir * g_mil, -y_dir * 2 * g_mil, y_dir * 2 * g_mil, -y_dir * 3 * g_mil, -y_dir * 4 * g_mil):
+                        for dx_try in (0.0, g_mil, -g_mil, 2 * g_mil, -2 * g_mil, 3 * g_mil, -3 * g_mil):
+                            ctx = max(40.0, min(board_w - 40.0, tx + dx_try))
+                            cty = max(40.0, min(antenna_keepout_y - 40.0, ty + dy_try))
+                            if y_dir > 0 and cty < edge_y + 20.0:
+                                continue
+                            if y_dir < 0 and cty > edge_y - 20.0:
+                                continue
+                            cgx, cgy = int(round(ctx / g_mil)), int(round(cty / g_mil))
+                            if cell_allowed(TOP, cgx, cgy, up["net"], allow_keepout=True) and segment_clear_of_foreign_pads(up["x"], cty, ctx, cty, TOP, up["net"], arm_w):
+                                tx, ty, gx, gy = ctx, cty, cgx, cgy
+                                found_clear = True
+                                break
+                        if found_clear:
+                            break
+                used_fanout_ys.append((ty, up["net"]))
                 segs = [(up["x"], up["y"], up["x"], ty, TOP, stem_w)]
                 if abs(up["x"] - tx) > 0.1:
                     segs.append((up["x"], ty, tx, ty, TOP, arm_w))
                 usb_fanout_map[up["idx"]] = (gx, gy, segs)
+                # Mark immediately so subsequent USB pins never nudge onto this pin's arm!
+                for s in segs:
+                    steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
+                    pad_r = max(1, int(math.ceil(14.0 / g_mil)))
+                    for k in range(steps_s + 1):
+                        tt = k / steps_s
+                        px_s = s[0] + (s[2] - s[0]) * tt
+                        py_s = s[1] + (s[3] - s[1]) * tt
+                        sx = int(round(px_s / g_mil))
+                        sy = int(round(py_s / g_mil))
+                        if 0 <= sx < nx and 0 <= sy < ny:
+                            track_owner[TOP][sx][sy] = up["net"]
+                        for dgx in range(-pad_r, pad_r + 1):
+                            for dgy in range(-pad_r, pad_r + 1):
+                                nx_, ny_ = sx + dgx, sy + dgy
+                                if 0 <= nx_ < nx and 0 <= ny_ < ny and math.hypot(nx_ * g_mil - px_s, ny_ * g_mil - py_s) <= 15.0:
+                                    halo_owners[TOP][nx_][ny_].add(up["net"])
+                mark_track_cell(TOP, gx, gy, up["net"], wide=False)
         else:
             # Vertical pin column (left or right edge, e.g. rot=270 or rot=90)
             usb_col_pads = sorted(usb_smd_cands, key=lambda item: item["y"])
@@ -642,6 +684,7 @@ def _route_pcb_single_pass(
             edge_x = max(p["x"] + p["hw"] for p in usb_col_pads) if x_dir > 0 else min(p["x"] - p["hw"] for p in usb_col_pads)
             base_tx = (math.ceil((edge_x + 55.0) / g_mil) if x_dir > 0 else math.floor((edge_x - 55.0) / g_mil)) * g_mil
             mid_idx = len(usb_col_pads) // 2
+            used_fanout_xs: List[Tuple[float, str]] = []
             for rank, up in enumerate(usb_col_pads):
                 if rank < mid_idx:
                     depth = rank
@@ -657,10 +700,45 @@ def _route_pcb_single_pass(
                 is_vbus = _is_power_rail(up["net"])
                 stem_w = 8.0 if is_vbus else 5.5
                 arm_w = power_width_mil if is_vbus else 6.0
+                if not cell_allowed(TOP, gx, gy, up["net"], allow_keepout=True):
+                    found_clear = False
+                    for dx_try in (0.0, -x_dir * g_mil, x_dir * g_mil, -x_dir * 2 * g_mil, x_dir * 2 * g_mil, -x_dir * 3 * g_mil, -x_dir * 4 * g_mil):
+                        for dy_try in (0.0, g_mil, -g_mil, 2 * g_mil, -2 * g_mil, 3 * g_mil, -3 * g_mil):
+                            ctx = max(40.0, min(board_w - 40.0, tx + dx_try))
+                            cty = max(40.0, min(antenna_keepout_y - 40.0, ty + dy_try))
+                            if x_dir > 0 and ctx < edge_x + 20.0:
+                                continue
+                            if x_dir < 0 and ctx > edge_x - 20.0:
+                                continue
+                            cgx, cgy = int(round(ctx / g_mil)), int(round(cty / g_mil))
+                            if cell_allowed(TOP, cgx, cgy, up["net"], allow_keepout=True) and segment_clear_of_foreign_pads(ctx, up["y"], ctx, cty, TOP, up["net"], arm_w):
+                                tx, ty, gx, gy = ctx, cty, cgx, cgy
+                                found_clear = True
+                                break
+                        if found_clear:
+                            break
+                used_fanout_xs.append((tx, up["net"]))
                 segs = [(up["x"], up["y"], tx, up["y"], TOP, stem_w)]
                 if abs(up["y"] - ty) > 0.1:
                     segs.append((tx, up["y"], tx, ty, TOP, arm_w))
                 usb_fanout_map[up["idx"]] = (gx, gy, segs)
+                for s in segs:
+                    steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
+                    pad_r = max(1, int(math.ceil(14.0 / g_mil)))
+                    for k in range(steps_s + 1):
+                        tt = k / steps_s
+                        px_s = s[0] + (s[2] - s[0]) * tt
+                        py_s = s[1] + (s[3] - s[1]) * tt
+                        sx = int(round(px_s / g_mil))
+                        sy = int(round(py_s / g_mil))
+                        if 0 <= sx < nx and 0 <= sy < ny:
+                            track_owner[TOP][sx][sy] = up["net"]
+                        for dgx in range(-pad_r, pad_r + 1):
+                            for dgy in range(-pad_r, pad_r + 1):
+                                nx_, ny_ = sx + dgx, sy + dgy
+                                if 0 <= nx_ < nx and 0 <= ny_ < ny and math.hypot(nx_ * g_mil - px_s, ny_ * g_mil - py_s) <= 15.0:
+                                    halo_owners[TOP][nx_][ny_].add(up["net"])
+                mark_track_cell(TOP, gx, gy, up["net"], wide=False)
 
         # Mark exact stem cells (radius 0 on dense fine-pitch stems) and full halo at fanout tip (gx, gy)
         for uidx, (gx, gy, segs) in usb_fanout_map.items():
@@ -1026,6 +1104,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     raw = json.loads(Path(args.pads_json).read_text(encoding="utf-8"))
     payload = raw["parsed"]["value"] if "parsed" in raw and isinstance(raw["parsed"], dict) else raw
     pads = payload["pads"]
+    comp_rot_map = {str(c.get("des", "")): float(c.get("rot", 0.0) or 0.0) for c in (payload.get("components") or []) if isinstance(c, dict)}
+    for p in pads:
+        if "rot" not in p and p.get("des") in comp_rot_map:
+            p["rot"] = comp_rot_map[p["des"]]
     w_mil = float(args.width_mil if args.width_mil is not None else payload.get("board_w", 2362.0))
     h_mil = float(args.height_mil if args.height_mil is not None else payload.get("board_h", 1969.0))
     ant_y = float(args.antenna_keepout_y if args.antenna_keepout_y is not None else payload.get("antenna_keepout_y", max(400.0, h_mil - 420.0)))

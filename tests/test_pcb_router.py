@@ -178,6 +178,27 @@ class TestPcbRouter(unittest.TestCase):
                 d_slot = seg_dist_to_rect(t["x1"], t["y1"], t["x2"], t["y2"], s["x"], s["y"], shw, shh)
                 self.assertGreaterEqual(d_slot, t["width"] / 2.0 + 14.5, f"Track violated OVAL slot {s['num']}: {t}")
 
+    def test_rotated_90_deg_ph2_pads_swap_extents_and_route_cleanly(self):
+        from pcb_router import pad_half_extents
+
+        hw0, hh0 = pad_half_extents(["RECT", 39.4, 149.6, 0], rot=0)
+        hw90, hh90 = pad_half_extents(["RECT", 39.4, 149.6, 0], rot=90)
+        self.assertAlmostEqual(hw0, 19.7, places=1)
+        self.assertAlmostEqual(hh0, 74.8, places=1)
+        self.assertAlmostEqual(hw90, 74.8, places=1)
+        self.assertAlmostEqual(hh90, 19.7, places=1)
+
+        # PH2.0 rotated 90 deg on right edge: BT1.1 (VBAT) and BT1.2 (GND) 78.8mil apart in Y;
+        # without 90-deg extent swap, BT1.2's unrotated hh=74.8 sealed BT1.1 completely!
+        pads = [
+            {"des": "BT1", "num": "1", "net": "VBAT", "x": 1000.0, "y": 500.0, "rot": 90, "layer": 1, "size": ["RECT", 39.4, 149.6, 0]},
+            {"des": "BT1", "num": "2", "net": "GND", "x": 1000.0, "y": 578.8, "rot": 90, "layer": 1, "size": ["RECT", 39.4, 149.6, 0]},
+            {"des": "U1", "num": "5", "net": "VBAT", "x": 500.0, "y": 500.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+            {"des": "U1", "num": "3", "net": "GND", "x": 500.0, "y": 600.0, "layer": 1, "size": ["RECT", 30, 30, 0]},
+        ]
+        plan = route_pcb_from_pads(pads, board_w=1200, board_h=1000, antenna_keepout_y=950)
+        self.assertTrue(plan["passed"], plan["failed_connections"])
+
 
 if __name__ == "__main__":
     unittest.main()

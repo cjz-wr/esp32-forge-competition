@@ -153,6 +153,7 @@ for (const p of allPadsAfter) {{
   padGeo[String(p.getState_PrimitiveId())] = {{
     x: Math.round(p.getState_X() * 10) / 10,
     y: Math.round(p.getState_Y() * 10) / 10,
+    rot: Math.round((p.getState_Rotation ? p.getState_Rotation() : 0) || 0),
     layer: p.getState_Layer(),
     size: p.getState_Pad(),
     net: String(p.getState_Net() || ''),
@@ -175,8 +176,13 @@ for (const c of comps) {{
     if (!g) continue;
     g.used = true;
     const pnum = String(ref && ref.padNumber !== undefined ? ref.padNumber : g.num);
-    const hw = (Array.isArray(g.size) && g.size.length >= 3) ? (Number(g.size[1]) / 2 || 18) : 18;
-    const hh = (Array.isArray(g.size) && g.size.length >= 3) ? (Number(g.size[2]) / 2 || 18) : 18;
+    let rawW = (Array.isArray(g.size) && g.size.length >= 3) ? (Number(g.size[1]) || 36) : 36;
+    let rawH = (Array.isArray(g.size) && g.size.length >= 3) ? (Number(g.size[2]) || 36) : 36;
+    const effRot = Math.round((g.rot !== undefined ? g.rot : (c.getState_Rotation ? c.getState_Rotation() : 0)) || 0);
+    const isPoly = Array.isArray(g.size) && String(g.size[0]).toUpperCase() === 'POLYGON';
+    if (!isPoly && (Math.abs(effRot) % 180 === 90)) {{ const tmp = rawW; rawW = rawH; rawH = tmp; }}
+    const hw = rawW / 2;
+    const hh = rawH / 2;
     xMin = Math.min(xMin, g.x - hw);
     yMin = Math.min(yMin, g.y - hh);
     xMax = Math.max(xMax, g.x + hw);
@@ -188,6 +194,7 @@ for (const c of comps) {{
       net: g.net,
       x: g.x,
       y: g.y,
+      rot: effRot,
       layer: g.layer,
       size: g.size,
     }});

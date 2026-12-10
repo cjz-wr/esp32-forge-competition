@@ -363,6 +363,70 @@ class TestFastBuilders(unittest.TestCase):
             self.assertIn("waitForReady", cp_plan["stages"][2]["js_preview"])
             self.assertIn("getAllBoardsInfo", cp_plan["stages"][2]["js_preview"])
 
+    def test_v156_schematic_polish_left_labels_sw_power_fanout_and_tp4056_tight_bus(self) -> None:
+        # 1. Dynamic left-facing NetLabel stub (prevents 'NET_DISCH' text smashing resistor body!)
+        # 2. Adjacent vertical Power pins on SW1 (pin2=VBAT, pin3=VCC -> fan outward >=60 apart, zero 'VBVCC' overlap!)
+        # 3. TP4056 pin4(VCC) & pin8(CE) 30 units apart with NO foreign pin between -> stays tight at d=20 (NOT d=80!)
+        bp = {
+            "sheet_size": "A3",
+            "components": [
+                {"ref": "R7", "lcsc": "C25803", "x": 500, "y": 500},
+                {"ref": "SW1", "lcsc": "C431540", "x": 200, "y": 300},
+                {"ref": "U1", "lcsc": "C16581", "x": 500, "y": 900},
+            ],
+            "power_rails": [
+                {"net": "VBAT", "pins": [["SW1", "2"]]},
+                {"net": "VCC", "pins": [["SW1", "3"]]},
+                {"net": "VBUS_5V", "pins": [["U1", "4"], ["U1", "8"]]},
+            ],
+            "cross_labels": [
+                {"net": "NET_DISCH", "pins": [["R7", "1"]]},
+                {"net": "NET_THR", "pins": [["R7", "2"]]},
+            ],
+        }
+        pins = {
+            "pageUuid": "p1",
+            "components": [
+                {
+                    "ref": "R7",
+                    "pins": [
+                        {"num": "1", "x": 480, "y": 500, "rot": 180},
+                        {"num": "2", "x": 520, "y": 500, "rot": 0},
+                    ],
+                },
+                {
+                    "ref": "SW1",
+                    "pins": [
+                        {"num": "2", "x": 200, "y": 320, "rot": 90},
+                        {"num": "3", "x": 210, "y": 320, "rot": 90},
+                    ],
+                },
+                {
+                    "ref": "U1",
+                    "pins": [
+                        {"num": "4", "x": 460, "y": 960, "rot": 180},
+                        {"num": "8", "x": 460, "y": 930, "rot": 180},
+                        {"num": "7", "x": 460, "y": 900, "rot": 180},
+                    ],
+                },
+            ],
+        }
+        plan = compile_wire_plan(bp, pins)
+        self.assertEqual(plan["unresolved"], [])
+        self.assertEqual(plan["collisions"], [])
+        lbls = {l["net"]: l for l in plan["labels"]}
+        # Left-facing 'NET_DISCH' (len=9) extends left by >=70 units (x <= 410), never overlapping R7 at x=480..520!
+        self.assertLessEqual(lbls["NET_DISCH"]["x"], 410.0, lbls["NET_DISCH"])
+        # Right-facing 'NET_THR' stays compact at +30 (x = 550)
+        self.assertEqual(lbls["NET_THR"]["x"], 550.0, lbls["NET_THR"])
+        # SW1 VBAT & VCC flags fanned cleanly outward >= 60 units apart (zero 'VBVCC' collision!)
+        f_vbat = next(f for f in plan["flags"] if f["net"] == "VBAT")
+        f_vcc = next(f for f in plan["flags"] if f["net"] == "VCC")
+        self.assertGreaterEqual(abs(f_vcc["x"] - f_vbat["x"]), 60.0, (f_vbat, f_vcc))
+        # TP4056 VBUS_5V stays tight at d=20 (x=440) because zero foreign pins sit between pin4 (y=960) and pin8 (y=930)!
+        f_vbus = next(f for f in plan["flags"] if f["net"] == "VBUS_5V")
+        self.assertEqual(f_vbus["x"], 440.0, f_vbus)
+
 
 if __name__ == "__main__":
     unittest.main()

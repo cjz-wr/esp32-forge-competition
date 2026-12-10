@@ -192,14 +192,14 @@ def autofit_blueprint(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Tuple[Di
 
     buckets = _assign_components_to_zones(bboxes, zones)
 
-    # 1. Expand each zone box to comfortably wrap every member component (+80 top for title & VBUS flags, +80 right / +65 left for net labels, +40 bottom)
+    # 1. Expand each zone box to comfortably wrap every member component (+80 top for title & VBUS flags, +95 left for dynamic left-labels & outer power rails, +80 right for net labels, +45 bottom)
     for zidx, refs in buckets.items():
         if not refs:
             continue
         z = zones[zidx]
         old_r = _zone_rect(z)
-        min_x = min(bboxes[r][0] for r in refs) - 65.0
-        min_y = min(bboxes[r][1] for r in refs) - 40.0
+        min_x = min(bboxes[r][0] for r in refs) - 95.0
+        min_y = min(bboxes[r][1] for r in refs) - 35.0
         max_x = max(bboxes[r][2] for r in refs) + 80.0
         max_y = max(bboxes[r][3] for r in refs) + 80.0
 

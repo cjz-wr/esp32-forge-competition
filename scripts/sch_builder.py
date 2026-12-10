@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -352,8 +353,10 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             if dx != 0:
                 side_pwr_y.setdefault((str(ref), dx), []).append(float(p["y"]))
 
-    # 2. Power rails: horizontal side pins escape outward & group onto clean collector rails; vertical pins go +20 UP
+    # 2. Power rails: horizontal side pins escape outward & group onto clean collector rails;
+    #    vertical pins group by (ref, dy) so adjacent pins (e.g. SW1 pin2=VBAT & pin3=VCC) fan out cleanly without text collision!
     pwr_side_groups: Dict[Tuple[str, str, int], List[Tuple[float, float]]] = {}
+    pwr_vert_groups: Dict[Tuple[str, int], List[Tuple[str, float, float]]] = {}
     pwr_vert_by_net: Dict[str, List[Tuple[float, float]]] = {}
     for net, ref, p in resolved_pwr_entries:
         px, py = round(float(p["x"]), 1), round(float(p["y"]), 1)
@@ -361,16 +364,52 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
         if dx != 0:
             pwr_side_groups.setdefault((net, ref, dx), []).append((px, py))
         elif dy >= 0:
-            fy = round(py + 20.0, 1)
-            wires_out.append({"net": net, "seg": [px, py, px, fy]})
-            flags_out.append({"kind": "Power", "net": net, "x": px, "y": fy, "rot": 0})
-            pwr_vert_by_net.setdefault(net, []).append((px, fy))
+            pwr_vert_groups.setdefault((ref, 1), []).append((net, px, py))
         else:
             # Bottom-facing pin assigned to Power: escape down 10, jog right 20, turn up 20 so flag points UP cleanly
             wires_out.append({"net": net, "seg": [px, py, px, py - 10.0]})
             wires_out.append({"net": net, "seg": [px, py - 10.0, px + 20.0, py - 10.0]})
             wires_out.append({"net": net, "seg": [px + 20.0, py - 10.0, px + 20.0, py + 10.0]})
             flags_out.append({"kind": "Power", "net": net, "x": px + 20.0, "y": py + 10.0, "rot": 0})
+
+    for (_, _dy), v_items in pwr_vert_groups.items():
+        v_sorted = sorted(v_items, key=lambda it: it[1])
+        is_crowded_pwr = len(v_sorted) >= 2 and any(
+            abs(v_sorted[i + 1][1] - v_sorted[i][1]) < 60.0 and v_sorted[i + 1][0] != v_sorted[i][0]
+            for i in range(len(v_sorted) - 1)
+        )
+        if not is_crowded_pwr:
+            for net, px, py in v_sorted:
+                fy = round(py + 20.0, 1)
+                wires_out.append({"net": net, "seg": [px, py, px, fy]})
+                flags_out.append({"kind": "Power", "net": net, "x": px, "y": fy, "rot": 0})
+                pwr_vert_by_net.setdefault(net, []).append((px, fy))
+        else:
+            # Fan adjacent vertical Power pins outward (left half bends left -30, right half bends right +30) with zero crossings!
+            mid = len(v_sorted) // 2
+            left_p = v_sorted[:mid]
+            right_p = list(reversed(v_sorted[mid:]))
+            min_vx, max_vx = v_sorted[0][1], v_sorted[-1][1]
+            for lvl, (net, px, py) in enumerate(left_p):
+                rise = 20.0 + lvl * 20.0
+                ey = round(py + rise, 1)
+                ex = round(min_vx - 30.0 - lvl * 10.0, 1)
+                fy = round(ey + 10.0, 1)
+                wires_out.append({"net": net, "seg": [px, py, px, ey]})
+                wires_out.append({"net": net, "seg": [px, ey, ex, ey]})
+                wires_out.append({"net": net, "seg": [ex, ey, ex, fy]})
+                flags_out.append({"kind": "Power", "net": net, "x": ex, "y": fy, "rot": 0})
+                pwr_vert_by_net.setdefault(net, []).append((ex, fy))
+            for lvl, (net, px, py) in enumerate(right_p):
+                rise = 20.0 + lvl * 20.0
+                ey = round(py + rise, 1)
+                ex = round(max_vx + 30.0 + lvl * 10.0, 1)
+                fy = round(ey + 10.0, 1)
+                wires_out.append({"net": net, "seg": [px, py, px, ey]})
+                wires_out.append({"net": net, "seg": [px, ey, ex, ey]})
+                wires_out.append({"net": net, "seg": [ex, ey, ex, fy]})
+                flags_out.append({"kind": "Power", "net": net, "x": ex, "y": fy, "rot": 0})
+                pwr_vert_by_net.setdefault(net, []).append((ex, fy))
 
     # 3. Ground pins: process horizontal side GND groups BEFORE outer Power rails so outer Power rails
     #    always route strictly outside any GND upper-escape flag X/Y coordinates (ZERO GND/Power short!).
@@ -416,7 +455,7 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             # Route top GND strictly inside d <= 40 and UP above max_side_y so outer Power never crosses it
             ex_rise = round(top_gnds[0][0] + dx * 20.0, 1)
             ex_flag = round(top_gnds[0][0] + dx * 40.0, 1)
-            top_y = round(max_side_y + 20.0, 1)
+            top_y = round(max_side_y + 40.0, 1)
             for px, py in top_gnds:
                 wires_out.append({"net": "GND", "seg": [px, py, ex_rise, py]})
             wires_out.append({"net": "GND", "seg": [ex_rise, top_gnds[0][1], ex_rise, top_y]})
@@ -453,7 +492,7 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
                     flag_d = rise_d + 20.0
                     ex_rise = round(cl[0][0] + dx * rise_d, 1)
                     ex_flag = round(cl[0][0] + dx * flag_d, 1)
-                    top_y = round(max_side_y + 20.0 + top_extra_slot * 10.0, 1)
+                    top_y = round(max_side_y + 40.0 + top_extra_slot * 10.0, 1)
                     top_extra_slot += 1
                     for px, py in cl:
                         wires_out.append({"net": "GND", "seg": [px, py, ex_rise, py]})
@@ -470,10 +509,20 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
         pts_sorted = sorted(pts, key=lambda pt: pt[1])
         _, max_side_y = side_y_bounds.get((ref, dx), (pts_sorted[0][1], pts_sorted[-1][1]))
         has_other_above = max_side_y > pts_sorted[-1][1] + 1.0
-        spans_other = len(pts_sorted) >= 2 and (pts_sorted[-1][1] - pts_sorted[0][1]) > (len(pts_sorted) - 1) * 10.5 + 1.0
+        # Check REAL pins on the same side (never assume 10-unit pitch — TP4056 pin4 & pin8 are 30 units apart with 0 pins between!)
+        pwr_ys_set = {round(pt[1], 1) for pt in pts_sorted}
+        spans_other = False
+        if len(pts_sorted) >= 2:
+            y_lo, y_hi = pts_sorted[0][1] + 0.5, pts_sorted[-1][1] - 0.5
+            for op in pins_by_ref.get(ref, []):
+                odx, _ = _pin_dir(op.get("rot", 0))
+                opy = round(float(op["y"]), 1)
+                if odx == dx and y_lo < opy < y_hi and opy not in pwr_ys_set:
+                    spans_other = True
+                    break
         slot = rail_slot_on_side.get((ref, dx), 0)
         rail_slot_on_side[(ref, dx)] = slot + 1
-        # Planar nesting rule: if Power is at the top (nothing above it & single/contiguous), keep it INNER at d=20;
+        # Planar nesting rule: if Power is at the top (nothing above it & no foreign pin in between), keep it INNER at d=20;
         # otherwise stay strictly outside 30-unit labels AND outside every GND upper-escape flag lane!
         if not (has_other_above or spans_other or slot > 0):
             escape_d = 20.0
@@ -515,7 +564,28 @@ def compile_wire_plan(bp: Dict[str, Any], pins_data: Dict[str, Any]) -> Dict[str
             px, py = round(float(p["x"]), 1), round(float(p["y"]), 1)
             dx, dy = _pin_dir(p.get("rot", 0))
             if dx != 0:
-                ex, ey = round(px + dx * stub_len, 1), round(py + dy * stub_len, 1)
+                # JLCEDA createNetLabel renders text LEFT-ALIGNED (extending rightward ~6.5 units/char).
+                # For LEFT-facing pins (dx < 0), dynamically extend stub so label text stops cleanly BEFORE the pin & component body,
+                # while clamping strictly short of any neighbor pin on the same horizontal row (ZERO collinear OVERLAP-SHORT!).
+                if dx < 0:
+                    eff_stub = min(90.0, max(stub_len, math.ceil((len(net) * 6.5 + 18.0) / 10.0) * 10.0))
+                    # Find closest foreign pin strictly to the left on the same horizontal line
+                    nearest_left_x = None
+                    for oref, oplist in pins_by_ref.items():
+                        if oref == str(ref):
+                            continue
+                        for op in oplist:
+                            opy = round(float(op["y"]), 1)
+                            opx = round(float(op["x"]), 1)
+                            if abs(opy - py) < 5.0 and opx < px - 1.0:
+                                if nearest_left_x is None or opx > nearest_left_x:
+                                    nearest_left_x = opx
+                    if nearest_left_x is not None:
+                        max_safe = math.floor((px - nearest_left_x - 50.0) / 10.0) * 10.0
+                        eff_stub = max(20.0, min(eff_stub, max_safe))
+                else:
+                    eff_stub = stub_len
+                ex, ey = round(px + dx * eff_stub, 1), round(py + dy * eff_stub, 1)
                 wires_out.append({"net": net, "seg": [px, py, ex, ey]})
                 labels_out.append({"net": net, "x": ex, "y": ey})
             else:
@@ -779,11 +849,18 @@ if (plan.title_block) {{
 
 await eda.sch_Document.save();
 await eda.sch_Netlist.getNetlist().catch(() => '');
-await new Promise(r => setTimeout(r, 800));
-const ercPassed = await eda.sch_Drc.check(true, false, false);
-const ercDetails = await eda.sch_Drc.check(true, false, true);
+await new Promise(r => setTimeout(r, 1000));
+let ercPassed = await eda.sch_Drc.check(true, false, false);
+let ercDetails = await eda.sch_Drc.check(true, false, true);
+if (!ercPassed || (ercDetails && ercDetails.length > 0)) {{
+  // After modifySchematicPageTitleBlock, JLCEDA may still be re-indexing sheet netlist asynchronously; retry once after settle
+  await new Promise(r => setTimeout(r, 1500));
+  await eda.sch_Netlist.getNetlist().catch(() => '');
+  ercPassed = await eda.sch_Drc.check(true, false, false);
+  ercDetails = await eda.sch_Drc.check(true, false, true);
+}}
 const overlaps = await eda.sch_Document.checkComponentOverlaps().catch(() => []);
-return {{ wireOk, flagOk, labelOk, ncOk, ercPassed, ercCount: (ercDetails || []).length, overlaps }};
+return {{ wireOk, flagOk, labelOk, ncOk, ercPassed, ercCount: (ercDetails || []).length, ercSample: (ercDetails || []).slice(0, 5), overlaps }};
 """.strip()
 
 
