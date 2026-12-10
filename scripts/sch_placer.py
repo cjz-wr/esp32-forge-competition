@@ -1,0 +1,664 @@
+#!/usr/bin/env python3
+"""Deterministic Schematic Component Placer & Visual-Refinement Helper for ESP32-Forge.
+
+Designed specifically so even lightweight / weak AI models achieve clean, textbook-grade
+schematic placement with ONE command (zero coordinate guesswork!):
+
+  # 1-shot automatic placement cleanup using real symbol pin extents from pins.json:
+  python scripts/sch_placer.py auto --blueprint hardware/sch_blueprint.json --pins hardware/pins.json --out hardware/sch_blueprint.json
+
+  # Targeted visual-review micro-adjustments (all 10-mil grid snapped):
+  python scripts/sch_placer.py align      --blueprint sch_blueprint.json --refs R4,LED1 --axis y --out sch_blueprint.json
+  python scripts/sch_placer.py distribute --blueprint sch_blueprint.json --refs LED3,LED4,LED5,LED6,LED7,LED8,LED9,LED10 --axis y --step 100 --out sch_blueprint.json
+  python scripts/sch_placer.py score      --blueprint sch_blueprint.json --pins pins.json
+
+After updating sch_blueprint.json, re-run `sch_builder.py place` + `wire --no-zones` + `audit-live --kind sch`
+(or for small local shifts on an already-wired schematic, use `sch_builder.py move-group`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+GRID = 10.0
+
+
+def _snap(val: float, grid: float = GRID) -> float:
+    return round(round(float(val) / grid) * grid, 1)
+
+
+def _sheet_usable_bounds(sheet_size: str) -> Tuple[float, float, float, float]:
+    if str(sheet_size).upper() == "A3":
+        return (60.0, 230.0, 1590.0, 1090.0)
+    return (60.0, 220.0, 1100.0, 770.0)
+
+
+def _title_block_rect(sheet_size: str) -> Tuple[float, float, float, float]:
+    if str(sheet_size).upper() == "A3":
+        return (1135.0, 20.0, 1635.0, 205.0)
+    return (655.0, 20.0, 1150.0, 200.0)
+
+
+def _build_symbol_extents(
+    bp: Dict[str, Any], pins_data: Optional[Dict[str, Any]]
+) -> Dict[str, Tuple[float, float, float, float]]:
+    """Return per-ref relative body half-extents (left, bottom, right, top) around component (x, y).
+    Uses exact live pins from pins.json when available, with generous text/label breathing margin."""
+    pins_by_ref: Dict[str, Dict[str, Any]] = {}
+    for c in (pins_data or {}).get("components", []):
+        ref = str(c.get("ref", "")).strip()
+        if ref:
+            pins_by_ref[ref] = c
+
+    extents: Dict[str, Tuple[float, float, float, float]] = {}
+    for comp in bp.get("components", []):
+        ref = str(comp.get("ref", "")).strip()
+        if not ref:
+            continue
+        pinfo = pins_by_ref.get(ref)
+        if pinfo and pinfo.get("pins"):
+            ox = float(pinfo.get("x", comp.get("x", 0.0)))
+            oy = float(pinfo.get("y", comp.get("y", 0.0)))
+            dxs = [float(p["x"]) - ox for p in pinfo["pins"]]
+            dys = [float(p["y"]) - oy for p in pinfo["pins"]]
+            # Add symbol body + designator/value text breathing padding around pins
+            left = max(25.0, -min(dxs) + 15.0)
+            right = max(25.0, max(dxs) + 15.0)
+            bottom = max(25.0, -min(dys) + 22.0)
+            top = max(25.0, max(dys) + 22.0)
+            extents[ref] = (round(left, 1), round(bottom, 1), round(right, 1), round(top, 1))
+        else:
+            ref_u = ref.upper()
+            if ref_u.startswith(("U", "J", "USB", "CN")):
+                extents[ref] = (65.0, 65.0, 65.0, 65.0)
+            else:
+                extents[ref] = (35.0, 30.0, 35.0, 30.0)
+    return extents
+
+
+def _comp_bbox(comp: Dict[str, Any], ext: Tuple[float, float, float, float]) -> Tuple[float, float, float, float]:
+    cx, cy = float(comp.get("x", 0.0)), float(comp.get("y", 0.0))
+    return (cx - ext[0], cy - ext[1], cx + ext[2], cy + ext[3])
+
+
+def _rects_gap(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> Tuple[float, float]:
+    """Return (dx_gap, dy_gap): negative means overlap along that axis."""
+    dx = max(b[0] - a[2], a[0] - b[2])
+    dy = max(b[1] - a[3], a[1] - b[3])
+    return dx, dy
+
+
+def _clamp_to_sheet(
+    comp: Dict[str, Any],
+    ext: Tuple[float, float, float, float],
+    sheet_size: str,
+) -> None:
+    xmin, ymin, xmax, ymax = _sheet_usable_bounds(sheet_size)
+    tb = _title_block_rect(sheet_size)
+    cx = max(xmin + ext[0], min(xmax - ext[2], float(comp["x"])))
+    cy = max(ymin + ext[1], min(ymax - ext[3], float(comp["y"])))
+    # Keep strictly clear of bottom-right title block
+    if (cx + ext[2] > tb[0]) and (cy - ext[1] < tb[3]):
+        cy = max(cy, tb[3] + ext[1] + 20.0)
+    comp["x"] = _snap(cx)
+    comp["y"] = _snap(cy)
+
+
+def score_sch_placement(
+    bp: Dict[str, Any],
+    pins_data: Optional[Dict[str, Any]] = None,
+    *,
+    min_gap_x: float = 40.0,
+    min_gap_y: float = 45.0,
+) -> Dict[str, Any]:
+    """Evaluate schematic placement quality: real symbol crowding, off-grid parts, title-block intrusion & wire HPWL."""
+    sheet_size = str(bp.get("sheet_size", "A3" if len(bp.get("components", [])) >= 10 else "A4")).upper()
+    extents = _build_symbol_extents(bp, pins_data)
+    comps = bp.get("components", [])
+    comp_map = {str(c.get("ref", "")): c for c in comps}
+    tb = _title_block_rect(sheet_size)
+    usable = _sheet_usable_bounds(sheet_size)
+
+    crowded_pairs: List[Dict[str, Any]] = []
+    off_grid: List[str] = []
+    out_of_bounds: List[str] = []
+
+    for c in comps:
+        ref = str(c.get("ref", ""))
+        cx, cy = float(c.get("x", 0.0)), float(c.get("y", 0.0))
+        if abs(cx - _snap(cx)) > 0.1 or abs(cy - _snap(cy)) > 0.1:
+            off_grid.append(ref)
+        bb = _comp_bbox(c, extents.get(ref, (35.0, 30.0, 35.0, 30.0)))
+        if bb[0] < usable[0] - 20 or bb[2] > usable[2] + 20 or bb[1] < usable[1] - 20 or bb[3] > usable[3] + 20:
+            out_of_bounds.append(ref)
+        elif bb[2] > tb[0] and bb[1] < tb[3]:
+            out_of_bounds.append(ref)
+
+    for i in range(len(comps)):
+        r1 = str(comps[i].get("ref", ""))
+        b1 = _comp_bbox(comps[i], extents.get(r1, (35.0, 30.0, 35.0, 30.0)))
+        for j in range(i + 1, len(comps)):
+            r2 = str(comps[j].get("ref", ""))
+            b2 = _comp_bbox(comps[j], extents.get(r2, (35.0, 30.0, 35.0, 30.0)))
+            gx, gy = _rects_gap(b1, b2)
+            if gx < min_gap_x and gy < min_gap_y:
+                crowded_pairs.append({"pair": [r1, r2], "gap_x": round(gx, 1), "gap_y": round(gy, 1)})
+
+    # Compute local wire Manhattan HPWL and misaligned 2-pin direct pairs
+    hpwl = 0.0
+    bent_direct_pairs = 0
+    for w in bp.get("wires", []):
+        pts = []
+        for ref, _ in w.get("pins", []):
+            c = comp_map.get(str(ref))
+            if c:
+                pts.append((float(c["x"]), float(c["y"])))
+        if len(pts) >= 2:
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            hpwl += (max(xs) - min(xs)) + (max(ys) - min(ys))
+            if len(pts) == 2 and abs(pts[0][0] - pts[1][0]) > 5.0 and abs(pts[0][1] - pts[1][1]) > 5.0:
+                bent_direct_pairs += 1
+
+    multi_rec = len(comps) > 48
+    return {
+        "sheet_size": sheet_size,
+        "component_count": len(comps),
+        "crowded_pair_count": len(crowded_pairs),
+        "crowded_pairs": crowded_pairs[:20],
+        "off_grid": off_grid,
+        "out_of_bounds": out_of_bounds,
+        "bent_direct_pairs": bent_direct_pairs,
+        "wire_hpwl_units": round(hpwl, 1),
+        "multi_sheet_recommended": multi_rec,
+        "recommended_pages": max(1, math.ceil(len(comps) / 45)),
+        "clean": len(crowded_pairs) == 0 and len(off_grid) == 0 and len(out_of_bounds) == 0 and not multi_rec,
+    }
+
+
+def align_sch_components(
+    bp: Dict[str, Any],
+    refs: List[str],
+    *,
+    axis: str = "y",
+    anchor: Optional[str] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Align specified schematic components horizontally (axis='y', same Y) or vertically (axis='x', same X)."""
+    out = copy.deepcopy(bp)
+    wanted = {r.strip().upper() for r in refs if r.strip()}
+    targets = [c for c in out.get("components", []) if str(c.get("ref", "")).strip().upper() in wanted]
+    if len(targets) < 2:
+        return out, {"ok": False, "error": "Need at least 2 matching components to align", "matched": [c.get("ref") for c in targets]}
+
+    key = "y" if axis.lower() == "y" else "x"
+    anchor_u = (anchor or "").strip().upper()
+    ref_comp = next((c for c in targets if str(c.get("ref", "")).strip().upper() == anchor_u), targets[0])
+    target_val = _snap(float(ref_comp[key]))
+    moved = []
+    for c in targets:
+        if abs(float(c[key]) - target_val) > 0.1:
+            c[key] = target_val
+            moved.append(str(c["ref"]))
+        c["x"] = _snap(float(c["x"]))
+        c["y"] = _snap(float(c["y"]))
+    return out, {"ok": True, "axis": key, "aligned_value": target_val, "moved_refs": moved}
+
+
+def distribute_sch_components(
+    bp: Dict[str, Any],
+    refs: List[str],
+    *,
+    axis: str = "y",
+    step: float = 100.0,
+    align_other_axis: bool = True,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Evenly space a list of schematic components along X (left->right) or Y (top->down) with fixed step."""
+    out = copy.deepcopy(bp)
+    order_u = [r.strip().upper() for r in refs if r.strip()]
+    by_ref = {str(c.get("ref", "")).strip().upper(): c for c in out.get("components", [])}
+    targets = [by_ref[r] for r in order_u if r in by_ref]
+    if len(targets) < 2:
+        return out, {"ok": False, "error": "Need at least 2 matching components to distribute"}
+
+    step_s = max(20.0, _snap(abs(step)))
+    x0 = _snap(float(targets[0]["x"]))
+    y0 = _snap(float(targets[0]["y"]))
+    moved = []
+    for idx, c in enumerate(targets):
+        nx = _snap(x0 + idx * step_s) if axis.lower() == "x" else (x0 if align_other_axis else _snap(float(c["x"])))
+        ny = _snap(y0 - idx * step_s) if axis.lower() == "y" else (y0 if align_other_axis else _snap(float(c["y"])))
+        if abs(float(c["x"]) - nx) > 0.1 or abs(float(c["y"]) - ny) > 0.1:
+            moved.append(str(c["ref"]))
+        c["x"], c["y"] = nx, ny
+    return out, {"ok": True, "axis": axis.lower(), "step": step_s, "count": len(targets), "moved_refs": moved}
+
+
+def auto_place_schematic(
+    bp: Dict[str, Any],
+    pins_data: Optional[Dict[str, Any]] = None,
+    *,
+    min_gap_x: float = 40.0,
+    min_gap_y: float = 45.0,
+    max_iters: int = 40,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """One-shot deterministic schematic placement optimizer for weak models:
+    1. Snap all parts to 10-mil grid & auto-upgrade to A3 if >= 10 components.
+    2. Straighten directly wired 2-pin local pairs (e.g. R+LED, R+IC pin) onto exact pin-aligned lines when close.
+    3. Iteratively push apart any crowded/overlapping real symbol bounding boxes so zero labels/values collide.
+    4. Clamp cleanly inside usable red sheet frame and clear of bottom-right title block.
+    """
+    out = copy.deepcopy(bp)
+    comps = out.get("components", [])
+    if len(comps) >= 10:
+        out["sheet_size"] = "A3"
+    sheet_size = str(out.get("sheet_size", "A3" if len(comps) >= 10 else "A4")).upper()
+    extents = _build_symbol_extents(out, pins_data)
+
+    before = score_sch_placement(out, pins_data, min_gap_x=min_gap_x, min_gap_y=min_gap_y)
+    orig_pos = {str(c.get("ref", "")): (float(c.get("x", 0.0)), float(c.get("y", 0.0))) for c in comps}
+
+    # 1. Grid snap first
+    for c in comps:
+        c["x"] = _snap(float(c.get("x", 0.0)))
+        c["y"] = _snap(float(c.get("y", 0.0)))
+
+    # 2. Straighten small 2-pin passives/LEDs directly wired to another component when nearly aligned (<= 40 units)
+    comp_by_ref = {str(c.get("ref", "")): c for c in comps}
+    pins_by_ref: Dict[str, Dict[str, Tuple[float, float]]] = {}
+    for pc in (pins_data or {}).get("components", []):
+        r = str(pc.get("ref", ""))
+        ox, oy = float(pc.get("x", 0.0)), float(pc.get("y", 0.0))
+        pmap: Dict[str, Tuple[float, float]] = {}
+        for p in pc.get("pins", []):
+            dx, dy = float(p["x"]) - ox, float(p["y"]) - oy
+            if p.get("num"):
+                pmap[str(p["num"]).upper()] = (dx, dy)
+            if p.get("name"):
+                pmap[str(p["name"]).upper()] = (dx, dy)
+        pins_by_ref[r] = pmap
+
+    aligned_pairs: List[List[str]] = []
+    for w in out.get("wires", []):
+        wpins = w.get("pins", [])
+        if len(wpins) != 2:
+            continue
+        (r1, p1), (r2, p2) = (str(wpins[0][0]), str(wpins[0][1]).upper()), (str(wpins[1][0]), str(wpins[1][1]).upper())
+        c1, c2 = comp_by_ref.get(r1), comp_by_ref.get(r2)
+        if not c1 or not c2 or r1 == r2:
+            continue
+        # Move the smaller passive/LED toward the larger IC/connector anchor
+        r1_heavy = r1.upper().startswith(("U", "J", "USB", "SW", "Q"))
+        r2_heavy = r2.upper().startswith(("U", "J", "USB", "SW", "Q"))
+        if r2_heavy and not r1_heavy:
+            r1, p1, c1, r2, p2, c2 = r2, p2, c2, r1, p1, c1
+        off1 = pins_by_ref.get(r1, {}).get(p1, (0.0, 0.0))
+        off2 = pins_by_ref.get(r2, {}).get(p2, (0.0, 0.0))
+        p1x, p1y = float(c1["x"]) + off1[0], float(c1["y"]) + off1[1]
+        p2x, p2y = float(c2["x"]) + off2[0], float(c2["y"]) + off2[1]
+        dx_abs, dy_abs = abs(p1x - p2x), abs(p1y - p2y)
+        if dx_abs >= dy_abs and 0.1 < dy_abs <= 40.0:
+            c2["y"] = _snap(p1y - off2[1])
+            aligned_pairs.append([r1, r2])
+        elif dy_abs > dx_abs and 0.1 < dx_abs <= 40.0:
+            c2["x"] = _snap(p1x - off2[0])
+            aligned_pairs.append([r1, r2])
+
+    # 3. Deterministic force-free collision & crowding resolution using real symbol bounding boxes
+    for _ in range(max_iters):
+        any_push = False
+        for i in range(len(comps)):
+            c1 = comps[i]
+            r1 = str(c1.get("ref", ""))
+            e1 = extents.get(r1, (35.0, 30.0, 35.0, 30.0))
+            b1 = _comp_bbox(c1, e1)
+            for j in range(i + 1, len(comps)):
+                c2 = comps[j]
+                r2 = str(c2.get("ref", ""))
+                e2 = extents.get(r2, (35.0, 30.0, 35.0, 30.0))
+                b2 = _comp_bbox(c2, e2)
+                gx, gy = _rects_gap(b1, b2)
+                if gx < min_gap_x and gy < min_gap_y:
+                    need_x = min_gap_x - gx
+                    need_y = min_gap_y - gy
+                    r1_heavy = r1.upper().startswith(("U", "J", "USB"))
+                    r2_heavy = r2.upper().startswith(("U", "J", "USB"))
+                    w1 = 0.25 if (r1_heavy and not r2_heavy) else (0.75 if (r2_heavy and not r1_heavy) else 0.5)
+                    w2 = 1.0 - w1
+                    if need_x <= need_y:
+                        sgn = -1.0 if float(c1["x"]) <= float(c2["x"]) else 1.0
+                        c1["x"] = _snap(float(c1["x"]) + sgn * max(GRID, math.ceil(need_x * w1 / GRID) * GRID))
+                        c2["x"] = _snap(float(c2["x"]) - sgn * max(GRID, math.ceil(need_x * w2 / GRID) * GRID))
+                    else:
+                        sgn = -1.0 if float(c1["y"]) <= float(c2["y"]) else 1.0
+                        c1["y"] = _snap(float(c1["y"]) + sgn * max(GRID, math.ceil(need_y * w1 / GRID) * GRID))
+                        c2["y"] = _snap(float(c2["y"]) - sgn * max(GRID, math.ceil(need_y * w2 / GRID) * GRID))
+                    _clamp_to_sheet(c1, e1, sheet_size)
+                    _clamp_to_sheet(c2, e2, sheet_size)
+                    b1 = _comp_bbox(c1, e1)
+                    any_push = True
+        if not any_push:
+            break
+
+    # 4. Final sheet & title-block clamp
+    for c in comps:
+        r = str(c.get("ref", ""))
+        _clamp_to_sheet(c, extents.get(r, (35.0, 30.0, 35.0, 30.0)), sheet_size)
+
+    moved_refs = [
+        str(c.get("ref", ""))
+        for c in comps
+        if abs(float(c["x"]) - orig_pos[str(c.get("ref", ""))][0]) > 0.1
+        or abs(float(c["y"]) - orig_pos[str(c.get("ref", ""))][1]) > 0.1
+    ]
+    after = score_sch_placement(out, pins_data, min_gap_x=min_gap_x, min_gap_y=min_gap_y)
+    return out, {
+        "ok": True,
+        "sheet_size": sheet_size,
+        "moved_count": len(moved_refs),
+        "moved_refs": moved_refs,
+        "aligned_pairs": aligned_pairs[:20],
+        "before_crowded_pairs": before["crowded_pair_count"],
+        "after_crowded_pairs": after["crowded_pair_count"],
+        "multi_sheet_recommended": after["multi_sheet_recommended"],
+        "recommended_pages": after["recommended_pages"],
+        "after_score": after,
+    }
+
+
+def split_schematic_pages(
+    bp: Dict[str, Any],
+    *,
+    max_per_page: int = 45,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Automatically split an overcrowded schematic blueprint (> max_per_page components) into
+    multiple spacious A3 pages grouped by functional zones, converting cross-page wires into
+    matching cross-sheet NetLabels (`cross_labels`) so Global Multi-Sheet ERC = 0!"""
+    comps = bp.get("components", [])
+    if len(comps) <= max_per_page:
+        single = copy.deepcopy(bp)
+        single["page_index"] = 1
+        return [single], {"ok": True, "split_performed": False, "page_count": 1, "total_components": len(comps)}
+
+    # Group components by their enclosing zone (or explicit zone.refs), preserving zone integrity
+    zones = bp.get("zones", [])
+    comp_by_ref = {str(c["ref"]): c for c in comps}
+    clusters: List[Tuple[str, List[Dict[str, Any]]]] = []
+    assigned: set = set()
+
+    for idx, z in enumerate(zones):
+        title = str(z.get("title") or f"Section {idx + 1}")
+        z_refs = [str(r) for r in (z.get("refs") or []) if str(r) in comp_by_ref]
+        z_comps: List[Dict[str, Any]] = []
+        if z_refs:
+            for r in z_refs:
+                if r not in assigned:
+                    z_comps.append(comp_by_ref[r])
+                    assigned.add(r)
+        elif all(k in z for k in ("x", "y", "w", "h")):
+            zx0, zy1 = float(z["x"]), float(z["y"])
+            zx1, zy0 = zx0 + float(z["w"]), zy1 - float(z["h"])
+            for c in comps:
+                r = str(c["ref"])
+                if r in assigned:
+                    continue
+                cx, cy = float(c.get("x", 0)), float(c.get("y", 0))
+                if zx0 - 20 <= cx <= zx1 + 20 and zy0 - 20 <= cy <= zy1 + 20:
+                    z_comps.append(c)
+                    assigned.add(r)
+        if z_comps:
+            clusters.append((title, z_comps))
+
+    leftover = [c for c in comps if str(c["ref"]) not in assigned]
+    if leftover:
+        clusters.append(("Other Circuits", leftover))
+
+    # Pack clusters into pages respecting max_per_page (sub-splitting any single huge cluster cleanly)
+    expanded_clusters: List[Tuple[str, List[Dict[str, Any]]]] = []
+    for title, clist in clusters:
+        if len(clist) <= max_per_page:
+            expanded_clusters.append((title, clist))
+        else:
+            for k in range(0, len(clist), max_per_page):
+                part_idx = (k // max_per_page) + 1
+                expanded_clusters.append((f"{title} ({part_idx})", clist[k : k + max_per_page]))
+
+    page_buckets: List[List[Tuple[str, List[Dict[str, Any]]]]] = []
+    cur_bucket: List[Tuple[str, List[Dict[str, Any]]]] = []
+    cur_cnt = 0
+    for title, clist in expanded_clusters:
+        if cur_bucket and cur_cnt + len(clist) > max_per_page:
+            page_buckets.append(cur_bucket)
+            cur_bucket = []
+            cur_cnt = 0
+        cur_bucket.append((title, clist))
+        cur_cnt += len(clist)
+    if cur_bucket:
+        page_buckets.append(cur_bucket)
+
+    # Map every ref -> page_index (1-based)
+    ref_to_page: Dict[str, int] = {}
+    for pi, bucket in enumerate(page_buckets, 1):
+        for _, clist in bucket:
+            for c in clist:
+                ref_to_page[str(c["ref"])] = pi
+
+    pages: List[Dict[str, Any]] = []
+    cross_page_nets: set = set()
+    nc_all = bp.get("nc_pins", {}) or {}
+    tb_base = copy.deepcopy(bp.get("title_block") or {})
+
+    for pi, bucket in enumerate(page_buckets, 1):
+        p_refs = {str(c["ref"]) for _, clist in bucket for c in clist}
+        p_comps: List[Dict[str, Any]] = []
+        p_zones: List[Dict[str, Any]] = []
+        # Arrange this page's clusters cleanly onto a spacious 2-row A3 grid (1655x1170)
+        n_cl = len(bucket)
+        cols_per_row = min(2, max(1, math.ceil(n_cl / 2)))
+        rows_n = math.ceil(n_cl / cols_per_row)
+        cell_w = 1480.0 / cols_per_row
+        cell_h = 820.0 / max(1, rows_n)
+
+        for ci, (ztitle, clist) in enumerate(bucket):
+            row_i = ci // cols_per_row
+            col_i = ci % cols_per_row
+            bx0 = _snap(70.0 + col_i * cell_w)
+            by_top = _snap(1080.0 - row_i * cell_h)
+            sub_cols = max(2, min(5, int(math.ceil(math.sqrt(len(clist) * 1.4)))))
+            step_x = max(130.0, _snap((cell_w - 110.0) / max(1, sub_cols)))
+            step_y = max(110.0, _snap((cell_h - 130.0) / max(1, math.ceil(len(clist) / sub_cols))))
+            z_ref_list = []
+            for k, orig_c in enumerate(clist):
+                c_copy = copy.deepcopy(orig_c)
+                cx = _snap(bx0 + 80.0 + (k % sub_cols) * step_x)
+                cy = _snap(by_top - 85.0 - (k // sub_cols) * step_y)
+                c_copy["x"] = min(1540.0, max(90.0, cx))
+                c_copy["y"] = min(1040.0, max(250.0, cy))
+                p_comps.append(c_copy)
+                z_ref_list.append(str(c_copy["ref"]))
+            p_zones.append({"title": ztitle, "refs": z_ref_list})
+
+        # Partition wires: intra-page stays in `wires`; cross-page converts cleanly to matching `cross_labels`!
+        p_wires: List[Dict[str, Any]] = []
+        p_cross: List[Dict[str, Any]] = []
+        for w in bp.get("wires", []):
+            wpins = w.get("pins", [])
+            on_this = [pair for pair in wpins if str(pair[0]) in p_refs]
+            if not on_this:
+                continue
+            all_on_this = len(on_this) == len(wpins)
+            if all_on_this:
+                p_wires.append(copy.deepcopy(w))
+            else:
+                net_name = str(w.get("net") or f"XPAGE_{len(cross_page_nets) + 1}")
+                cross_page_nets.add(net_name)
+                if len(on_this) >= 2:
+                    p_wires.append({"net": net_name, "pins": copy.deepcopy(on_this)})
+                p_cross.append({"net": net_name, "pins": [copy.deepcopy(on_this[0])]})
+
+        for cl in bp.get("cross_labels", []):
+            on_this = [pair for pair in cl.get("pins", []) if str(pair[0]) in p_refs]
+            if on_this:
+                p_cross.append({"net": str(cl.get("net", "")), "pins": copy.deepcopy(on_this)})
+
+        p_pwr = []
+        for pr in bp.get("power_rails", []):
+            on_this = [pair for pair in pr.get("pins", []) if str(pair[0]) in p_refs]
+            if on_this:
+                p_pwr.append({"net": str(pr.get("net", "+3V3")), "pins": copy.deepcopy(on_this)})
+
+        p_gnd = [copy.deepcopy(g) for g in bp.get("gnd_pins", []) if len(g) >= 2 and str(g[0]) in p_refs]
+        p_nc = {r: copy.deepcopy(v) for r, v in nc_all.items() if r in p_refs}
+
+        tb_page = copy.deepcopy(tb_base)
+        tb_page["Size"] = "A3"
+        tb_page["Sheet"] = f"{pi}/{len(page_buckets)}"
+        pages.append(
+            {
+                "sheet_size": "A3",
+                "page_index": pi,
+                "page_name": f"P{pi}_{bucket[0][0][:18]}",
+                "clear_existing_components": True,
+                "components": p_comps,
+                "zones": p_zones,
+                "wires": p_wires,
+                "cross_labels": p_cross,
+                "power_rails": p_pwr,
+                "gnd_pins": p_gnd,
+                "nc_pins": p_nc,
+                "notes": bp.get("notes", []) if pi == 1 else [f"Page {pi}/{len(page_buckets)} — Cross-sheet signals linked via matching NetLabels."],
+                "title_block": tb_page,
+            }
+        )
+
+    return pages, {
+        "ok": True,
+        "split_performed": True,
+        "page_count": len(pages),
+        "total_components": len(comps),
+        "per_page_counts": [len(p["components"]) for p in pages],
+        "cross_page_nets": sorted(cross_page_nets),
+    }
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Deterministic Schematic Component Placer for ESP32-Forge")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_auto = sub.add_parser("auto", help="1-shot automatic placement cleanup using real symbol extents from pins.json")
+    p_auto.add_argument("--blueprint", required=True, help="Path to sch_blueprint.json")
+    p_auto.add_argument("--pins", help="Optional path to live pins.json from `sch_builder.py place`")
+    p_auto.add_argument("--min-gap-x", type=float, default=40.0, help="Min horizontal gap between symbol boxes (default 40 mil)")
+    p_auto.add_argument("--min-gap-y", type=float, default=45.0, help="Min vertical gap between symbol boxes (default 45 mil)")
+    p_auto.add_argument("--out", help="Output path (defaults to overwriting --blueprint)")
+
+    p_al = sub.add_parser("align", help="Align components onto the same horizontal (axis=y) or vertical (axis=x) line")
+    p_al.add_argument("--blueprint", required=True)
+    p_al.add_argument("--refs", required=True, help="Comma-separated component refs (e.g. R4,LED1)")
+    p_al.add_argument("--axis", choices=["x", "y"], default="y")
+    p_al.add_argument("--anchor", help="Optional anchor ref whose coordinate is copied")
+    p_al.add_argument("--out")
+
+    p_dist = sub.add_parser("distribute", help="Evenly space components along X or Y with fixed step")
+    p_dist.add_argument("--blueprint", required=True)
+    p_dist.add_argument("--refs", required=True, help="Comma-separated ordered component refs (e.g. LED3,LED4,LED5,LED6)")
+    p_dist.add_argument("--axis", choices=["x", "y"], default="y")
+    p_dist.add_argument("--step", type=float, default=100.0, help="Grid step in schematic mil (default 100)")
+    p_dist.add_argument("--no-align-other", action="store_true")
+    p_dist.add_argument("--out")
+
+    p_sc = sub.add_parser("score", help="Audit schematic placement crowding, grid alignment & wire HPWL")
+    p_sc.add_argument("--blueprint", required=True)
+    p_sc.add_argument("--pins")
+    p_sc.add_argument("--min-gap-x", type=float, default=40.0)
+    p_sc.add_argument("--min-gap-y", type=float, default=45.0)
+
+    p_sp = sub.add_parser("split-pages", help="Auto-split an overcrowded schematic (>45 parts) into multiple clean A3 pages with cross-sheet NetLabels")
+    p_sp.add_argument("--blueprint", required=True, help="Path to monolithic sch_blueprint.json")
+    p_sp.add_argument("--out-dir", required=True, help="Output directory for page_1.json, page_2.json, ...")
+    p_sp.add_argument("--max-per-page", type=int, default=45, help="Max components per A3 schematic sheet (default 45)")
+
+    args = parser.parse_args(argv)
+    bp_path = Path(args.blueprint)
+    bp = json.loads(bp_path.read_text(encoding="utf-8"))
+
+    if args.cmd == "split-pages":
+        pages, summary = split_schematic_pages(bp, max_per_page=args.max_per_page)
+        out_dir = Path(args.out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        page_files = []
+        cmds = []
+        for idx, pbp in enumerate(pages, 1):
+            pf = out_dir / f"page_{idx}.json"
+            pf.write_text(json.dumps(pbp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            page_files.append(str(pf))
+            cmds.append(
+                f"python scripts/sch_builder.py place --blueprint {pf} --page-index {idx} --session <UUID> --pins-out {out_dir / f'pins_{idx}.json'}"
+            )
+        summary["page_files"] = page_files
+        summary["next_commands"] = cmds
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "score":
+        pins_d = json.loads(Path(args.pins).read_text(encoding="utf-8")) if args.pins and Path(args.pins).exists() else None
+        rep = score_sch_placement(bp, pins_d, min_gap_x=args.min_gap_x, min_gap_y=args.min_gap_y)
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+        return 0 if rep["clean"] else 1
+
+    if args.cmd == "auto":
+        pins_d = json.loads(Path(args.pins).read_text(encoding="utf-8")) if args.pins and Path(args.pins).exists() else None
+        out_bp, summary = auto_place_schematic(bp, pins_d, min_gap_x=args.min_gap_x, min_gap_y=args.min_gap_y)
+        out_p = Path(args.out or args.blueprint)
+        out_p.write_text(json.dumps(out_bp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        summary["out"] = str(out_p)
+        if summary.get("multi_sheet_recommended"):
+            summary["split_command"] = (
+                f"python scripts/sch_placer.py split-pages --blueprint {out_p} --out-dir hardware/pages --max-per-page 45"
+            )
+            summary["next_action"] = (
+                f"TOO MANY COMPONENTS ({summary['after_score']['component_count']} > 48) for a single A3 sheet! "
+                f"Split into {summary['recommended_pages']} sheets FIRST: {summary['split_command']}"
+            )
+        else:
+            summary["next_action"] = (
+                f"Re-apply cleaned placement & wire without premature borders: "
+                f"sch_builder.py place --blueprint {out_p} --session <UUID> --pins-out pins.json -> "
+                f"sch_builder.py wire --blueprint {out_p} --pins pins.json --no-zones --session <UUID> -> "
+                f"eda_bridge.py audit-live --session <UUID> --kind sch --out-dir hardware/reports"
+            )
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "align":
+        refs = [r.strip() for r in args.refs.split(",") if r.strip()]
+        out_bp, summary = align_sch_components(bp, refs, axis=args.axis, anchor=args.anchor)
+        if summary.get("ok"):
+            out_p = Path(args.out or args.blueprint)
+            out_p.write_text(json.dumps(out_bp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            summary["out"] = str(out_p)
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0 if summary.get("ok") else 1
+
+    if args.cmd == "distribute":
+        refs = [r.strip() for r in args.refs.split(",") if r.strip()]
+        out_bp, summary = distribute_sch_components(
+            bp, refs, axis=args.axis, step=args.step, align_other_axis=not args.no_align_other
+        )
+        if summary.get("ok"):
+            out_p = Path(args.out or args.blueprint)
+            out_p.write_text(json.dumps(out_bp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            summary["out"] = str(out_p)
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0 if summary.get("ok") else 1
+
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

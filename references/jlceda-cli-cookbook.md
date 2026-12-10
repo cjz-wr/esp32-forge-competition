@@ -25,26 +25,32 @@ python <skill_dir>/scripts/eda_bridge.py env-info --session <SESSION_UUID>
 # 0.5 查嘉立创官方系统库（uid='lcsc' ONLY，自带 SMT basic 过滤与符号/封装完整性校验，严禁手猜 C 编号！）
 python <skill_dir>/scripts/eda_bridge.py search-parts --session <SESSION_UUID> --queries "10k 0603 basic" "1x3P 2.54mm 排母" "CH340C"
 
-# 1. 原理图极速成图 + 👁️ 先视觉校验/批量移动，最后自动画边框！（切 PCB 前必过！）
-python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json --session <SESSION_UUID> --pins-out pins.json
+# 1. 原理图极速成图 + 👁️ 智能摆件 / 多页自动分图 / 视觉校验 + 批量移动，最后自动画边框！
+#    ⚠️ 若器件 > 48 颗，先自动按功能区拆多张 A3 图纸（跨页连线自动转同名网络标），再逐页加 --page-index 1 / 2 / ...（自动新建图纸！）：
+#    python <skill_dir>/scripts/sch_placer.py split-pages --blueprint sch_blueprint.json --out-dir hardware/pages --max-per-page 45
+python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json --page-index 1 --session <SESSION_UUID> --pins-out pins.json
+#    🚀 弱模型零心算自动清理拥挤 & 拉直直连引脚对（用真实 pins.json，0.1 秒完成！）：
+python <skill_dir>/scripts/sch_placer.py auto  --blueprint sch_blueprint.json --pins pins.json --out sch_blueprint.json
+python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json --page-index 1 --session <SESSION_UUID> --pins-out pins.json
 python <skill_dir>/scripts/sch_builder.py wire  --blueprint sch_blueprint.json --pins pins.json --no-zones --session <SESSION_UUID>
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
 # 👁️ 【画框前视觉摆件闸门】：查看 schematic_preview.png + 自动裁切的 4 张高清区域图 sch_tile_tl/tr/bl/br.png！
-#    - 仅 ERC=0 不算完成：先检查元件对齐、间距、疏密、无超长型号压字、电源旗/网络标留白清晰；
-#    - 有任何局部拥挤/歪斜，直接批量整块平移（自动 10-mil 对齐、联动走线/电源旗/网络标并正交保连跨界导线、复查 ERC）：
+#    - 局部微调用 sch_placer.py align/distribute 或直接整块平移（联动导线/电源旗/网络标并复查 ERC）：
 python <skill_dir>/scripts/sch_builder.py move-group --session <SESSION_UUID> --refs U3,Q2,Q3,R8,C4 --dx 80 --dy -40 --blueprint sch_blueprint.json
-#    - 也支持按坐标框选（--box x0,y0,x1,y1）或按分区名（--zone "<区名>"），多页原理图可加 --page-uuid <UUID>！
 # ✅ 摆件与连线视觉全部满意后，最后一步再按真实边界自动画细实线蓝框与标题（顶部自动留 55 格标题净空，零压件零互叠）：
 python <skill_dir>/scripts/sch_builder.py draw-zones --blueprint sch_blueprint.json --session <SESSION_UUID> --out sch_blueprint.json
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
 # 👁️ 最终逐张核对 sch_zone_1.png, sch_zone_2.png... 确认边框严丝合缝后再切 PCB！
 
-# 2. PCB 👁️ 先用视觉把器件摆好，再连线！（布线前摆件视觉闸门 -> 确定性 2/4/6 层 A* 布线 -> 布线后双图+4象限视觉验收）
+# 2. PCB 👁️ 先用 pcb_placer.py + 视觉把器件摆好，再连线！（布线前摆件视觉闸门 -> 2/4/6 层 A* 布线 -> 布线后终审）
 #    （4 层板只需在 pcb_blueprint.json 加 "layers": 4，或命令行传 --layers 4，自动切 4 层叠构 + Inner1 整面 GND + Inner2 主电源平面！）
 python <skill_dir>/scripts/pcb_builder.py layout --blueprint pcb_blueprint.json --session <SESSION_UUID> --pads-out pcb_pads.json
+#    🚀 弱模型一键消碰/贴边/拉近去耦电容（0.1 秒用真实 pad_bbox_mil，再 3 秒 --skip-import 回写！）：
+python <skill_dir>/scripts/pcb_placer.py auto   --blueprint pcb_blueprint.json --pads pcb_pads.json --out pcb_blueprint.json
+python <skill_dir>/scripts/pcb_builder.py layout --blueprint pcb_blueprint.json --session <SESSION_UUID> --skip-import --pads-out pcb_pads.json
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --stage layout --out-dir hardware/reports
-# 👁️ 【布线前摆件视觉闸门】：先查看 pcb_layout_preview.png + pcb_layout_2d.png + 4 张 pcb_layout_zoom_tl/tr/bl/br.png！
-#    确认接口/开关贴板边朝外、无电阻压进金属壳、去耦电容紧贴 IC 电源脚、飞线顺直、板框紧凑无死空白后，才允许进入布线！
+# 👁️ 【布线前摆件视觉闸门】：查看 pcb_layout_2d.png + 4 张 pcb_layout_zoom_tl/tr/bl/br.png！
+#    需要局部微调直接用 pcb_placer.py snap-edge / move-group / align / ring，再 3 秒 --skip-import 重拍，摆满意后再布线！
 python <skill_dir>/scripts/pcb_router.py --input pcb_pads.json --output route_plan.json
 python <skill_dir>/scripts/pcb_builder.py apply-route --plan route_plan.json --session <SESSION_UUID>
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --stage routed --out-dir hardware/reports

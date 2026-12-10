@@ -1456,10 +1456,10 @@ def main() -> int:
             elif stage == "layout":
                 out_obj["visual_checklist"] = [
                     "1. PRE-ROUTE VISUAL GATE: inspect pcb_layout_preview.png, pcb_layout_2d.png & all 4 pcb_layout_zoom_*.png BEFORE running pcb_router.py!",
-                    "2. Verify connectors/switches (USB-C, PH2.0, slide switch) sit on board edges facing outward with ZERO parts inside shells.",
-                    "3. Verify decoupling caps sit immediately next to IC power pins, crystals next to MCU, and ratlines flow cleanly without long crossovers.",
-                    "4. Verify board outline is compact with clean M2.5 mounting-hole & antenna keepout margins.",
-                    "5. Fix any placement defect in pcb_blueprint.json and re-run `pcb_builder.py layout` BEFORE routing!",
+                    "2. Verify connectors/switches (USB-C, PH2.0, slide switch) sit on board edges facing outward with ZERO parts inside shells (fix via `pcb_placer.py snap-edge`).",
+                    "3. Verify decoupling caps sit immediately next to IC power pins, crystals next to MCU, and ratlines flow cleanly without long crossovers (auto-clean via `pcb_placer.py auto`).",
+                    "4. Verify board outline is compact, arrays/rings align cleanly (`pcb_placer.py align` / `ring` / `move-group`), with clean M2.5 mounting-hole & antenna keepout margins.",
+                    "5. Re-apply any placement tweak in ~3s via `pcb_builder.py layout --skip-import` and re-check visually BEFORE routing!",
                 ]
             else:
                 out_obj["visual_checklist"] = [

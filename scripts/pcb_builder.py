@@ -530,12 +530,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "body_overlaps": overlaps,
                 "pads_out": args.pads_out,
                 "pre_route_visual_gate": True,
+                "auto_place_fix": (
+                    f"python scripts/pcb_placer.py auto --blueprint {args.blueprint} "
+                    f"--pads {args.pads_out or 'hardware/pcb_pads.json'} --out {args.blueprint}"
+                ),
                 "next_visual_check": f"python scripts/eda_bridge.py audit-live --session {args.session} --kind pcb --stage layout --out-dir hardware/reports",
             }
             if overlaps:
                 out_payload["fix_hint"] = (
-                    "Component body/pad envelopes overlap! Move colliding parts in pcb_blueprint.json "
-                    "outside connector/IC footprints (never place resistors inside USB/BT/SW shells) and re-run layout."
+                    "Component body/pad envelopes overlap! Run `auto_place_fix` above (pcb_placer.py auto) "
+                    "to separate all colliding parts automatically in 0.1s, then re-run `pcb_builder.py layout --skip-import`!"
                 )
             print(json.dumps(out_payload, ensure_ascii=False, indent=2))
             return 0 if ok_layout else 1

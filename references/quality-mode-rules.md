@@ -21,7 +21,7 @@
 
 ## 2. 原理图正规化硬规范（`SCH-L01 ~ SCH-L10`，0 Error / 0 Warning）
 
-- **标准红框图纸与标题栏避让（`SCH-L05`）**：MUST 使用嘉立创标准红色图框与右下角标题栏（单页 ≥10 颗器件或 3+ 功能区升级标准 A3 `Drawing-Symbol_A3` `1655×1170`，严禁只改标题栏文字假装 A3），`modifySchematicPageTitleBlock` 设 `showValue: false` 避重影；整体左→右信号流（左：USB/供电 → 中：主控与复位/烧录 → 右：显示/传感器/外设），避开右下角标题栏区（A4 `X∈[460,1155], Y∈[15,195]`；A3 `X∈[940,1635], Y∈[15,205]`）。
+- **标准红框图纸、多页自动分图与标题栏避让（`SCH-L05`）**：MUST 使用嘉立创标准红色图框与右下角标题栏（单页 ≥10 颗器件升级标准 A3 `Drawing-Symbol_A3` `1655×1170`；**当器件总计 > 48 颗时严禁硬塞单页，MUST 先运行 `scripts/sch_placer.py split-pages --max-per-page 45` 自动按功能区切多页并生成跨页同名网络标，再用 `sch_builder.py place --page-index 1 / 2 / ...` 自动新建多张 A3 图纸**），`modifySchematicPageTitleBlock` 设 `showValue: false` 避重影；整体左→右信号流，避开右下角标题栏区。
 - **模块化细实线分框严禁虚线与互叠（`SCH-L03`）**：≥4 颗器件时用 `SCH_PrimitiveRectangle`（细实线 `lineType=0`、`lineWidth=1`、透明填充 `'none'`，**严禁虚线框**）与标题文本分区，所有分框与左下角说明框严格互不重叠（留 ≥20~30 格走廊间隙）；关键接口旁标电压/线序警示。
 - **反碎片化直连与电源/地符号铁律（`SCH-L04 / L09 / L10`）**：
   - 同组局部电路（LDO+电容、EN RC+按键、R+LED、排母+上拉、自动烧录三极管+基极电阻、USB+CC/ESD）MUST 用正交实线直接连通，严禁拆成满屏孤立短线头只靠网标隔空连接；跨区总线标签短引线固定 `20~30` 格；

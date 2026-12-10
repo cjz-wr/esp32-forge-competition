@@ -120,10 +120,12 @@ def shorten_sch_display_name(raw_name: str, ref: str = "", explicit_value: str =
     return cleaned[:14].rstrip(" -_/")
 
 
-def build_place_js(bp: Dict[str, Any]) -> str:
+def build_place_js(bp: Dict[str, Any], *, page_index: int = 1, page_name: str = "") -> str:
     comps = bp.get("components", [])
     sheet_size = str(bp.get("sheet_size", "A3" if len(comps) >= 10 else "A4")).upper()
     clear_existing = bool(bp.get("clear_existing_components", False))
+    eff_page_idx = max(1, int(page_index or bp.get("page_index", 1)))
+    eff_page_name = str(page_name or bp.get("page_name", "")).strip()
     spec_json = json.dumps(
         [
             {
@@ -150,7 +152,22 @@ if (boards.length === 0) {{
   boards = (await eda.dmt_Board.getAllBoardsInfo()) || [];
 }}
 const board = (info && info.data ? info.data.find(d => d.itemType === 'Board') : null) || boards[0];
-const pageUuid = board.schematic.page[0].uuid;
+const targetPageIdx = {eff_page_idx};
+const targetPageName = {json.dumps(eff_page_name, ensure_ascii=False)};
+let schPages = (board && board.schematic && Array.isArray(board.schematic.page)) ? board.schematic.page : [];
+// Auto-create new schematic sheets when placing onto Page 2, 3, ... (multi-sheet schematics!)
+while (schPages.length < targetPageIdx) {{
+  const schUuid = (board && board.schematic && board.schematic.uuid) ? board.schematic.uuid : undefined;
+  await eda.dmt_Schematic.createSchematicPage(schUuid);
+  const refreshed = await eda.dmt_Board.getAllBoardsInfo().catch(() => []);
+  const b2 = (refreshed && refreshed[0]) || board;
+  schPages = (b2 && b2.schematic && Array.isArray(b2.schematic.page)) ? b2.schematic.page : schPages;
+  if (!schPages.length) break;
+}}
+const pageUuid = schPages[Math.min(targetPageIdx - 1, Math.max(0, schPages.length - 1))].uuid;
+if (targetPageName && eda.dmt_Schematic && typeof eda.dmt_Schematic.modifySchematicPageName === 'function') {{
+  await eda.dmt_Schematic.modifySchematicPageName(pageUuid, targetPageName).catch(() => {{}});
+}}
 const tabSch = await eda.dmt_EditorControl.openDocument(pageUuid);
 await Promise.race([
   eda.dmt_EditorControl.waitForDocumentReady(tabSch).catch(() => {{}}),
@@ -1671,8 +1688,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Zero-JS Fast Schematic Builder for JLCEDA Pro")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_pl = sub.add_parser("place", help="Batch-place all schematic components & dump exact live pin coordinates")
+    p_pl = sub.add_parser("place", help="Batch-place all schematic components & dump exact live pin coordinates (auto-creates new page when --page-index >= 2)")
     p_pl.add_argument("--blueprint", required=True, help="Path to sch_blueprint.json")
+    p_pl.add_argument("--page-index", type=int, default=1, help="1-based schematic page index (auto-creates missing schematic sheets when >= 2)")
+    p_pl.add_argument("--page-name", default="", help="Optional schematic page name when creating/placing multi-sheet schematics")
     p_pl.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
     p_pl.add_argument("--pins-out", help="Path to save live dumped pin coordinates JSON")
     p_pl.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
@@ -1791,10 +1810,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     if args.cmd == "place":
-        js = build_place_js(bp)
+        js = build_place_js(bp, page_index=args.page_index, page_name=args.page_name)
         if args.dry_run:
             Path(args.dry_run).write_text(js + "\n", encoding="utf-8")
-            print(json.dumps({"ok": True, "dry_run": args.dry_run, "component_count": len(bp.get("components", []))}, ensure_ascii=False, indent=2))
+            print(json.dumps({"ok": True, "dry_run": args.dry_run, "page_index": args.page_index, "component_count": len(bp.get("components", []))}, ensure_ascii=False, indent=2))
             return 0
         if not args.session:
             print(json.dumps({"ok": False, "error": "--session is required unless --dry-run is set"}))
@@ -1806,7 +1825,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out_p = Path(args.pins_out)
                 out_p.parent.mkdir(parents=True, exist_ok=True)
                 out_p.write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print(json.dumps({"ok": True, "placed_count": val.get("placed_count", 0), "errors": val.get("errors", []), "pins_out": args.pins_out}, ensure_ascii=False, indent=2))
+            out_msg: Dict[str, Any] = {
+                "ok": True,
+                "page_index": args.page_index,
+                "pageUuid": val.get("pageUuid"),
+                "placed_count": val.get("placed_count", 0),
+                "errors": val.get("errors", []),
+                "pins_out": args.pins_out,
+                "next_place_cleanup": (
+                    f"python scripts/sch_placer.py auto --blueprint {args.blueprint} "
+                    f"--pins {args.pins_out or 'pins.json'} --out {args.blueprint}"
+                ),
+            }
+            if len(bp.get("components", [])) > 48:
+                out_msg["multi_sheet_hint"] = (
+                    f"Component count ({len(bp.get('components', []))}) > 48! "
+                    f"Run `python scripts/sch_placer.py split-pages --blueprint {args.blueprint} --out-dir hardware/pages --max-per-page 45` "
+                    "to split cleanly across multiple A3 sheets!"
+                )
+            print(json.dumps(out_msg, ensure_ascii=False, indent=2))
             return 0 if not val.get("errors") else 1
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1
