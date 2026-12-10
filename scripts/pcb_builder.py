@@ -374,30 +374,44 @@ if (plan.auto_silkscreen !== false) {{
       const cb = compBoxById[pid];
       if (!cb) continue;
       const val = String(a.getState_Value ? a.getState_Value() : 'U1');
-      const tw = Math.max(48, val.length * 28);
-      const th = 42;
+      // Tiered font size: connectors 36mil, ICs/inductors/crystals 30mil, dense passives 24mil (always upright 0/90 + Center-Center AlignMode=4!)
+      const isConn = /^(USB|J|P|CON|ANT|BT|SW|H)/i.test(val);
+      const isIC = /^(U|IC|L|Y|X|Q|D)/i.test(val);
+      const fs = isConn ? 36 : (isIC ? 30 : 24);
+      const lw = isConn ? 5.5 : (isIC ? 5.0 : 4.5);
       const midX = (cb[0] + cb[2]) / 2;
       const midY = (cb[1] + cb[3]) / 2;
-      const cands = [
-        [midX, cb[3] + th / 2 + 16, 0],
-        [midX, cb[1] - th / 2 - 16, 0],
-        [cb[0] - tw / 2 - 16, midY, 0],
-        [cb[2] + tw / 2 + 16, midY, 0],
-        [midX, cb[3] + th / 2 + 44, 0],
-        [midX, cb[1] - th / 2 - 44, 0],
-        [cb[0] - tw / 2 - 42, midY, 0],
-        [cb[2] + tw / 2 + 42, midY, 0],
-      ];
-      for (const [tx, ty, rot] of cands) {{
-        if (textClear(tx, ty, tw, th, pid)) {{
-          if (a.setState_X) a.setState_X(Math.round(tx));
-          if (a.setState_Y) a.setState_Y(Math.round(ty));
-          if (a.setState_Rotation) a.setState_Rotation(rot);
-          if (a.done) await a.done();
-          placedTextBoxes.push([tx - tw / 2 - 4, ty - th / 2 - 4, tx + tw / 2 + 4, ty + th / 2 + 4]);
-          silkMoved++;
-          break;
+      let placed = false;
+      for (const rot of [0, 90]) {{
+        const w0 = Math.max(36, val.length * fs * 0.92 + 10);
+        const h0 = fs * 1.22 + 8;
+        const tw = rot === 90 ? h0 : w0;
+        const th = rot === 90 ? w0 : h0;
+        const cands = [];
+        for (const gap of [14, 28, 44, 64, 90]) {{
+          for (const d of [0, -28, 28]) {{
+            cands.push([midX + d, cb[3] + th / 2 + gap]);
+            cands.push([midX + d, cb[1] - th / 2 - gap]);
+            cands.push([cb[0] - tw / 2 - gap, midY + d]);
+            cands.push([cb[2] + tw / 2 + gap, midY + d]);
+          }}
         }}
+        for (const [tx, ty] of cands) {{
+          if (textClear(tx, ty, tw, th, pid)) {{
+            if (a.setState_X) a.setState_X(Math.round(tx));
+            if (a.setState_Y) a.setState_Y(Math.round(ty));
+            if (a.setState_Rotation) a.setState_Rotation(rot);
+            if (a.setState_FontSize) a.setState_FontSize(fs);
+            if (a.setState_LineWidth) a.setState_LineWidth(lw);
+            if (a.setState_AlignMode) a.setState_AlignMode(4);
+            if (a.done) await a.done();
+            placedTextBoxes.push([tx - tw / 2 - 4, ty - th / 2 - 4, tx + tw / 2 + 4, ty + th / 2 + 4]);
+            silkMoved++;
+            placed = true;
+            break;
+          }}
+        }}
+        if (placed) break;
       }}
     }}
   }} catch (e) {{}}
