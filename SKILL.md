@@ -96,7 +96,7 @@ metadata:
 ### 3.1 弱模型 / 实机 CLI 避坑速查（详见 [`references/jlceda-cli-cookbook.md`](references/jlceda-cli-cookbook.md)）
 - **1 秒起盘 / 1 秒体检**：ESP32 绿地项目可用 `scripts/quick_scaffold.py` 1 秒生成合规骨架；任何时刻迷路跑 `scripts/quick_inspect.py --project <dir>` 看红绿灯与精确下一步命令；
 - **全在线 / 半离线先探测**：多项目并行先用 `eda_bridge.py session-bind --match <项目名>` 防串台，再用 `eda_bridge.py env-info` 查模式（全在线模式交付前须导出 `.eprj3` 备份）；
-- **安全 API 铁律**：`openProject()` 必须独立一次 `invoke`（直接用 `eda_bridge.py create-project` 自动处理重载）；标 `NC` 只能用 `pinObj.setState_NoConnected(true); await pinObj.done()`；自动烧录三极管必选 NPN `C2149`（SS8050），严禁误选 PNP `C2150`。
+- **安全 API 铁律**：`openProject()` 必须独立一次 `invoke`（直接用 `eda_bridge.py create-project` 自动处理重载）；标 `NC` 只能用 `pinObj.setState_NoConnected(true); await pinObj.done()`；自动烧录三极管必选 NPN `C2149`（SS8050），严禁误选 PNP `C2150`；**原理图局部挪位避让/ECO 腾空间直接用 `sch_builder.py move-group --zone/--box/--refs --dx/--dy`**，无需推倒重画全页（严禁调失效的 `sch_PrimitiveWire.setState_Line().done()`）。
 
 ---
 
@@ -107,7 +107,7 @@ metadata:
 | `scripts/eda_bridge.py` | CLI 探测、`session-bind` 防串台、**一键建工程+等重载+建 Board1 `create-project`**、**官方库批量搜料 `search-parts`（`uid:'lcsc'`）**、`env-info`/`snapshot-sch`/`snapshot-pcb`/`audit-live`（含 2D 渲染图与 `siPiAudit`） |
 | `scripts/netlist_to_board.py` | **零坐标网表一键编译器（2~4 分钟直出引擎）**：内置 70+ 立创实测基础件字典（`catalog`），将 ~40 行无坐标 `circuit.json` 0.1 秒编译成标准 A3 `sch_blueprint.json` + 防撞 `pcb_blueprint.json`（`compile`）并可一条命令联动 `turbo/speed` 全跑到底（`build`） |
 | `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
-| `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place` 批量预取立创库 + 单颗 15s 超时防卡死 + A3 红框；`wire` 正交实线/电源地/短标/NC/细实线分框 + 原生 ERC） |
+| `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place` 批量预取立创库 + 单颗 15s 超时防卡死 + A3 红框；`wire` 正交实线/电源地/短标/NC/细实线分框 + 原生 ERC；**`move-group` 框选/按分区/按位号整块平移器件+连线+电源旗+网络标+分区框并自动正交保护跨边界导线，可选同步 `sch_blueprint.json`**） |
 | `scripts/sch_autofix.py` | 0.2 秒原理图离线体检与自动修复（`--auto-fit` 自动把器件吸附 10 格、撑大蓝框防越界、自动升 A3） |
 | `scripts/pcb_builder.py` | 零手写 JS PCB 编译器（`layout` 同步网表/板框/定位孔 `MH1~MH4`/摆件/模块角标；`apply-route` 写入走线/过孔/双面避天线覆铜 + **`auto_silkscreen` 自动避焊盘位号** + 原生 DRC） |
 | `scripts/pcb_router.py` | 确定性双层 45° A* 路由器（去耦短回路优先、`20mil` 主电源、晶振顶层 0 过孔、拆线重布 + `12mil` 自动降级、Type-C 细间距扇出、天线边界 GND 缝合孔） |

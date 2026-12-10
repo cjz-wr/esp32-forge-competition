@@ -14,10 +14,14 @@ from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as p
 from scripts.sch_autofix import autofit_blueprint
 from scripts.sch_builder import (
     A3_SHEET_UUID,
+    apply_blueprint_group_move,
+    build_move_group_js,
     build_place_js,
     build_wire_js,
     compile_wire_plan,
     main as sch_main,
+    parse_box_arg,
+    snap_sch_delta,
     validate_sch_blueprint,
 )
 
@@ -426,6 +430,75 @@ class TestFastBuilders(unittest.TestCase):
         # TP4056 VBUS_5V stays tight at d=20 (x=440) because zero foreign pins sit between pin4 (y=960) and pin8 (y=930)!
         f_vbus = next(f for f in plan["flags"] if f["net"] == "VBUS_5V")
         self.assertEqual(f_vbus["x"], 440.0, f_vbus)
+
+    def test_move_group_helpers_and_blueprint_sync(self) -> None:
+        self.assertEqual(snap_sch_delta(14, -17), (10.0, -20.0))
+        self.assertEqual(snap_sch_delta(14, -17, snap=False), (14.0, -17.0))
+        self.assertEqual(parse_box_arg("500,600,100,200"), (100.0, 200.0, 500.0, 600.0))
+        with self.assertRaises(ValueError):
+            parse_box_arg("100,200,300")
+
+        bp = _sample_sch_bp()
+        # 1) --zone moves zone box + enclosed components (USB1, U2, Q1), leaving U1/J1 untouched
+        bp_z, sum_z = apply_blueprint_group_move(bp, 80.0, -40.0, zone="USB-C")
+        self.assertEqual(sorted(sum_z["moved_refs"]), ["Q1", "U2", "USB1"])
+        self.assertEqual(len(sum_z["moved_zones"]), 1)
+        comps_z = {c["ref"]: (c["x"], c["y"]) for c in bp_z["components"]}
+        self.assertEqual(comps_z["USB1"], (260.0, 900.0))
+        self.assertEqual(comps_z["U1"], (820, 880))
+        self.assertEqual(bp_z["zones"][0]["x"], 140.0)
+        self.assertEqual(bp_z["zones"][0]["y"], 1080.0)
+        self.assertEqual(bp_z["zones"][1]["x"], 560)
+
+        # 2) --refs moves only named components and leaves zone boxes untouched
+        bp_r, sum_r = apply_blueprint_group_move(bp, 50.0, 30.0, refs=["U1", "J1"])
+        self.assertEqual(sum_r["moved_refs"], ["U1", "J1"])
+        self.assertEqual(sum_r["moved_zones"], [])
+        comps_r = {c["ref"]: (c["x"], c["y"]) for c in bp_r["components"]}
+        self.assertEqual(comps_r["U1"], (870.0, 910.0))
+        self.assertEqual(comps_r["J1"], (1450.0, 910.0))
+        self.assertEqual(comps_r["USB1"], (180, 940))
+
+        # 3) --box moves components inside the box and any fully enclosed zone
+        bp_b, sum_b = apply_blueprint_group_move(bp, -20.0, 10.0, box=(550.0, 200.0, 1100.0, 1150.0))
+        self.assertEqual(sum_b["moved_refs"], ["U1"])
+        self.assertEqual(len(sum_b["moved_zones"]), 1)
+        self.assertEqual(bp_b["zones"][1]["x"], 540.0)
+
+    def test_move_group_js_and_cli_dry_run(self) -> None:
+        js = build_move_group_js(40.0, 20.0, zone="3.3V SPI", page_uuid="page-4")
+        self.assertIn("sch_PrimitiveWire.delete", js)
+        self.assertIn("sch_PrimitiveWire.create", js)
+        self.assertIn("createNetLabel", js)
+        self.assertIn("stretchedCrossWires", js)
+        # Never call broken JLCEDA Pro sch_PrimitiveWire.setState_Line().done()
+        self.assertNotIn("setState_Line", js)
+
+        with tempfile.TemporaryDirectory() as td:
+            bp_in = Path(td) / "sch_bp.json"
+            bp_out = Path(td) / "sch_bp_moved.json"
+            js_out = Path(td) / "move_group.js"
+            bp_in.write_text(json.dumps(_sample_sch_bp(), ensure_ascii=False), encoding="utf-8")
+
+            # Missing selector returns exit code 2
+            self.assertEqual(sch_main(["move-group", "--dx", "40", "--dy", "0", "--dry-run", str(js_out)]), 2)
+
+            # Valid dry-run with blueprint sync snaps dx=44->40, dy=-18->-20 and writes both files
+            rc = sch_main([
+                "move-group",
+                "--zone", "USB-C",
+                "--dx", "44",
+                "--dy", "-18",
+                "--blueprint", str(bp_in),
+                "--out", str(bp_out),
+                "--dry-run", str(js_out),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue(js_out.exists())
+            self.assertTrue(bp_out.exists())
+            moved_bp = json.loads(bp_out.read_text(encoding="utf-8"))
+            usb1 = next(c for c in moved_bp["components"] if c["ref"] == "USB1")
+            self.assertEqual((usb1["x"], usb1["y"]), (220.0, 920.0))
 
 
 if __name__ == "__main__":

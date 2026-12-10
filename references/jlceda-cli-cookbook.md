@@ -30,7 +30,10 @@ python <skill_dir>/scripts/sch_builder.py place --blueprint sch_blueprint.json -
 python <skill_dir>/scripts/sch_autofix.py --blueprint sch_blueprint.json --pins pins.json --auto-fit
 python <skill_dir>/scripts/sch_builder.py wire  --blueprint sch_blueprint.json --pins pins.json --session <SESSION_UUID>
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
-# 👁️ 必须用视觉工具查看 hardware/reports/schematic_preview.png；有遮挡/越界就调蓝图并重跑 place/wire/audit-live（2~5 轮直至整洁）！
+# 👁️ 必须用视觉工具查看 hardware/reports/schematic_preview.png；
+#    - 若某个功能分区/局部子电路拥挤或需给新增电路腾空间，无需推倒重画全页，直接整块平移（自动 10-mil 对齐、联动走线/电源旗/网络标/分区框并正交保连跨区导线、复查 ERC）：
+python <skill_dir>/scripts/sch_builder.py move-group --session <SESSION_UUID> --zone "<区名>" --dx 120 --dy 0 --blueprint sch_blueprint.json
+#    - 同样支持按坐标框选（--box x0,y0,x1,y1）或按位号多选（--refs U3,Q2,Q3,R8,C4），多页原理图可加 --page-uuid <UUID>！
 
 # 2. PCB 极速成板 + 布线前后视觉多轮验收（同步网表+板框+定位孔+摆件 -> 可选先看布局图 -> A* 45°布线 -> 写过孔/走线/铺铜+原生DRC -> 导出PNG看图修2~5轮）
 python <skill_dir>/scripts/pcb_builder.py layout --blueprint pcb_blueprint.json --session <SESSION_UUID> --pads-out pcb_pads.json
@@ -226,6 +229,7 @@ const pnpFile    = await eda.pcb_ManufactureData.getPickAndPlaceFile('PickAndPla
 > **⚠️ V4.1.126 API 避坑（已内建于 `eda_bridge.py` 与 `sch_builder.py`）**：
 > - JLCEDA Pro **不存在** `eda.sch_PrimitiveNetLabel` 类！查询或清理网络标签必须用 `eda.sch_PrimitiveAttribute.getAll()` 过滤独立 `NetLabel` 属性，创建网络标签用 `eda.sch_PrimitiveAttribute.createNetLabel(x, y, net)`；
 > - 调用 `eda.sch_PrimitiveWire.create([seg])` 时 **MUST 省略第 2 参数 `net`**（让导线自动从所连 `NetFlag`/`NetLabel` 继承网络），否则每段导线都会叠出可见网络字导致 `GNDGND`/`+3V3+3V3` 重影并触发几十条 ERC 命名警告！
+> - **整块平移原理图导线避坑**：`sch_PrimitiveWire.setState_Line(...).done()` 在 JLCEDA Pro V4.1.x 中固定抛 `"Error: modify failed!"`；正确做法是先在移动器件前快照导线线段与附着 `NetLabel` → `sch_PrimitiveWire.delete()` 删旧线 → 平移器件/电源旗/矩形框/标题文字 → `sch_PrimitiveWire.create([seg])` 重建平移或正交 L 折跨界导线并 `createNetLabel` 恢复网络标（已封装进 `scripts/sch_builder.py move-group`，直接调用即可）。
 ```js
 // 如需自定义提取，务必使用 eda.sch_PrimitiveAttribute.getAll()（切勿调用不存在的 sch_PrimitiveNetLabel）：
 const rawAttrs = await eda.sch_PrimitiveAttribute.getAll().catch(() => []);

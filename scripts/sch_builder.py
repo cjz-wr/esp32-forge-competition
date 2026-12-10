@@ -864,6 +864,456 @@ return {{ wireOk, flagOk, labelOk, ncOk, ercPassed, ercCount: (ercDetails || [])
 """.strip()
 
 
+def snap_sch_delta(dx: float, dy: float, grid: float = 10.0, snap: bool = True) -> Tuple[float, float]:
+    """Snap schematic translation delta (dx, dy) to the standard 10-mil schematic grid."""
+    if not snap or grid <= 0:
+        return round(float(dx), 2), round(float(dy), 2)
+    return round(round(float(dx) / grid) * grid, 2), round(round(float(dy) / grid) * grid, 2)
+
+
+def parse_box_arg(box_str: str) -> Tuple[float, float, float, float]:
+    """Parse 'x0,y0,x1,y1' into a normalized (xmin, ymin, xmax, ymax) tuple."""
+    parts = [p.strip() for p in str(box_str).split(",") if p.strip()]
+    if len(parts) != 4:
+        raise ValueError(f"--box must have 4 comma-separated numbers 'x0,y0,x1,y1', got: {box_str!r}")
+    x0, y0, x1, y1 = (float(p) for p in parts)
+    return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
+
+def apply_blueprint_group_move(
+    bp: Dict[str, Any],
+    dx: float,
+    dy: float,
+    *,
+    box: Optional[Tuple[float, float, float, float]] = None,
+    refs: Optional[List[str]] = None,
+    zone: Optional[str] = None,
+    include_zone_box: bool = True,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Translate a selected block (by --zone, --box, or --refs) inside a sch_blueprint.json dict."""
+    import copy
+
+    out = copy.deepcopy(bp)
+    ref_set = {r.strip().upper() for r in (refs or []) if r.strip()}
+    eff_box: Optional[Tuple[float, float, float, float]] = None
+    matched_zones: List[str] = []
+
+    if box is not None:
+        eff_box = (min(box[0], box[2]), min(box[1], box[3]), max(box[0], box[2]), max(box[1], box[3]))
+
+    zone_q = (zone or "").strip().lower()
+    if zone_q:
+        for z in out.get("zones", []):
+            title = str(z.get("title", ""))
+            if zone_q in title.lower():
+                zx = float(z.get("x", 0))
+                zy = float(z.get("y", 0))
+                zw = float(z.get("w", 0))
+                zh = float(z.get("h", 0))
+                zbox = (zx, zy - zh, zx + zw, zy)
+                if eff_box is None:
+                    eff_box = zbox
+                else:
+                    eff_box = (
+                        min(eff_box[0], zbox[0]),
+                        min(eff_box[1], zbox[1]),
+                        max(eff_box[2], zbox[2]),
+                        max(eff_box[3], zbox[3]),
+                    )
+                matched_zones.append(title)
+                if include_zone_box:
+                    z["x"] = round(zx + dx, 2)
+                    z["y"] = round(zy + dy, 2)
+                    if "tx" in z and z["tx"] is not None:
+                        z["tx"] = round(float(z["tx"]) + dx, 2)
+                    if "ty" in z and z["ty"] is not None:
+                        z["ty"] = round(float(z["ty"]) + dy, 2)
+
+    if include_zone_box and not zone_q and eff_box is not None:
+        for z in out.get("zones", []):
+            zx = float(z.get("x", 0))
+            zy = float(z.get("y", 0))
+            zw = float(z.get("w", 0))
+            zh = float(z.get("h", 0))
+            if eff_box[0] - 1 <= zx and zx + zw <= eff_box[2] + 1 and eff_box[1] - 1 <= (zy - zh) and zy <= eff_box[3] + 1:
+                z["x"] = round(zx + dx, 2)
+                z["y"] = round(zy + dy, 2)
+                if "tx" in z and z["tx"] is not None:
+                    z["tx"] = round(float(z["tx"]) + dx, 2)
+                if "ty" in z and z["ty"] is not None:
+                    z["ty"] = round(float(z["ty"]) + dy, 2)
+                matched_zones.append(str(z.get("title", "")))
+
+    moved_refs: List[str] = []
+    for c in out.get("components", []):
+        cref = str(c.get("ref", "")).strip()
+        cx = float(c.get("x", 0))
+        cy = float(c.get("y", 0))
+        in_refs = cref.upper() in ref_set if ref_set else False
+        in_box = (eff_box is not None and eff_box[0] <= cx <= eff_box[2] and eff_box[1] <= cy <= eff_box[3])
+        if in_refs or in_box:
+            c["x"] = round(cx + dx, 2)
+            c["y"] = round(cy + dy, 2)
+            moved_refs.append(cref)
+
+    return out, {
+        "dx": dx,
+        "dy": dy,
+        "moved_refs": moved_refs,
+        "moved_zones": matched_zones,
+        "effective_box": list(eff_box) if eff_box is not None else None,
+    }
+
+
+def build_move_group_js(
+    dx: float,
+    dy: float,
+    *,
+    box: Optional[Tuple[float, float, float, float]] = None,
+    refs: Optional[List[str]] = None,
+    zone: Optional[str] = None,
+    page_uuid: str = "",
+    margin: float = 25.0,
+    include_zone_box: bool = True,
+) -> str:
+    """Build JLCEDA Pro JS to atomically move a selected schematic group (components, flags, wires,
+    net labels, zone rectangles, and titles) by (dx, dy) while preserving cross-boundary wires."""
+    cfg = {
+        "dx": round(float(dx), 2),
+        "dy": round(float(dy), 2),
+        "box": [round(float(v), 2) for v in box] if box is not None else None,
+        "refs": [r.strip().upper() for r in (refs or []) if r.strip()],
+        "zone": (zone or "").strip(),
+        "pageUuid": str(page_uuid or "").strip(),
+        "margin": round(float(margin), 2),
+        "includeZoneBox": bool(include_zone_box),
+    }
+    cfg_json = json.dumps(cfg, ensure_ascii=False)
+    return f"""
+// Auto-generated by ESP32-Forge scripts/sch_builder.py (move-group)
+const cfg = {cfg_json};
+if (cfg.pageUuid) {{
+  const tab = await eda.dmt_EditorControl.openDocument(cfg.pageUuid);
+  await eda.dmt_EditorControl.waitForDocumentReady(tab).catch(() => {{}});
+}}
+
+const dx = cfg.dx, dy = cfg.dy;
+const allComps = await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => []);
+const allWires = await eda.sch_PrimitiveWire.getAll().catch(() => []);
+const allRects = await eda.sch_PrimitiveRectangle.getAll().catch(() => []);
+const allTexts = await eda.sch_PrimitiveText.getAll().catch(() => []);
+const allAttrs = await eda.sch_PrimitiveAttribute.getAll().catch(() => []);
+
+function inRect(x, y, b, tol = 1.0) {{
+  return b && x >= b[0] - tol && x <= b[2] + tol && y >= b[1] - tol && y <= b[3] + tol;
+}}
+function rectBounds(r) {{
+  const x0 = Number(r.getState_TopLeftX());
+  const yTop = Number(r.getState_TopLeftY());
+  const w = Number(r.getState_Width());
+  const h = Number(r.getState_Height());
+  return [Math.min(x0, x0 + w), Math.min(yTop, yTop - h), Math.max(x0, x0 + w), Math.max(yTop, yTop - h)];
+}}
+function unionBox(a, b) {{
+  if (!a) return b ? [...b] : null;
+  if (!b) return [...a];
+  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+}}
+
+// 1. Resolve selection region (--zone, --box, and/or --refs)
+let selBox = cfg.box ? [Math.min(cfg.box[0], cfg.box[2]), Math.min(cfg.box[1], cfg.box[3]), Math.max(cfg.box[0], cfg.box[2]), Math.max(cfg.box[1], cfg.box[3])] : null;
+const selectedRectIds = new Set();
+const selectedTextIds = new Set();
+
+if (cfg.zone) {{
+  const zq = cfg.zone.toLowerCase();
+  const matchedTexts = allTexts.filter(t => String(t.getState_Content ? t.getState_Content() : '').toLowerCase().includes(zq));
+  for (const t of matchedTexts) {{
+    const tx = Number(t.getState_X()), ty = Number(t.getState_Y());
+    if (cfg.includeZoneBox) selectedTextIds.add(String(t.getState_PrimitiveId()));
+    let bestRect = null, bestArea = Infinity;
+    for (const r of allRects) {{
+      const rb = rectBounds(r);
+      if (inRect(tx, ty, rb, 35.0)) {{
+        const area = (rb[2] - rb[0]) * (rb[3] - rb[1]);
+        if (area < bestArea) {{ bestArea = area; bestRect = {{ r, rb }}; }}
+      }}
+    }}
+    if (bestRect) {{
+      selBox = unionBox(selBox, bestRect.rb);
+      if (cfg.includeZoneBox) selectedRectIds.add(String(bestRect.r.getState_PrimitiveId()));
+    }}
+  }}
+  if (!selBox) {{
+    return {{ ok: false, error: 'zone_not_found', zone: cfg.zone, availableTexts: allTexts.map(t => String(t.getState_Content ? t.getState_Content() : '')) }};
+  }}
+}}
+
+const refSet = new Set(cfg.refs || []);
+const selectedCompIds = new Set();
+const selectedCompTypes = {{}};
+const selectedPinPts = [];
+
+for (const c of allComps) {{
+  const cid = String(c.getState_PrimitiveId());
+  const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+  const des = String(c.getState_Designator ? c.getState_Designator() : '').trim().toUpperCase();
+  if (ct === 'sheet') continue;
+  const cx = Number(c.getState_X()), cy = Number(c.getState_Y());
+  const byRef = refSet.size > 0 && refSet.has(des);
+  const byBox = selBox && inRect(cx, cy, selBox, 2.0);
+  if (byRef || byBox) {{
+    selectedCompIds.add(cid);
+    selectedCompTypes[cid] = ct;
+    const pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(cid).catch(() => []);
+    for (const p of (Array.isArray(pins) ? pins : [])) {{
+      const px = Number(p.getState_X()), py = Number(p.getState_Y());
+      selectedPinPts.push([px, py]);
+      if (byRef && !selBox) {{
+        selBox = unionBox(selBox, [px - cfg.margin, py - cfg.margin, px + cfg.margin, py + cfg.margin]);
+      }}
+    }}
+    if (byRef && !selBox) {{
+      selBox = unionBox(selBox, [cx - cfg.margin, cy - cfg.margin, cx + cfg.margin, cy + cfg.margin]);
+    }}
+  }}
+}}
+
+// Expand selection box tightly when --refs was used alone so attached local stubs/flags move together
+if (refSet.size > 0 && !cfg.box && !cfg.zone && selectedPinPts.length) {{
+  for (const [px, py] of selectedPinPts) {{
+    selBox = unionBox(selBox, [px - cfg.margin, py - cfg.margin, px + cfg.margin, py + cfg.margin]);
+  }}
+}}
+
+if (!selBox && selectedCompIds.size === 0) {{
+  return {{ ok: false, error: 'empty_selection', cfg }};
+}}
+
+// Helper: parse wire line into list of 4-element segments [x1,y1,x2,y2] + remember whether original was flat or nested
+function extractWireSegs(raw) {{
+  if (!Array.isArray(raw) || raw.length === 0) return {{ nested: false, segs: [] }};
+  if (Array.isArray(raw[0])) {{
+    const segs = [];
+    for (const sub of raw) {{
+      if (Array.isArray(sub) && sub.length >= 4) {{
+        for (let i = 0; i + 3 < sub.length; i += 4) segs.push([Number(sub[i]), Number(sub[i+1]), Number(sub[i+2]), Number(sub[i+3])]);
+      }}
+    }}
+    return {{ nested: true, segs }};
+  }}
+  const segs = [];
+  for (let i = 0; i + 3 < raw.length; i += 4) {{
+    segs.push([Number(raw[i]), Number(raw[i+1]), Number(raw[i+2]), Number(raw[i+3])]);
+  }}
+  return {{ nested: false, segs }};
+}}
+
+// Check if a point belongs to the moving selection (inside selBox OR directly touching a selected pin)
+function ptSelected(x, y) {{
+  if (inRect(x, y, selBox, 1.5)) return true;
+  for (const [px, py] of selectedPinPts) {{
+    if (Math.hypot(x - px, y - py) < 2.0) return true;
+  }}
+  return false;
+}}
+
+// In --refs mode without explicit --box/--zone, pull in any NetFlag/NetPort directly connected via a short stub to selected pins!
+const wireMovedIds = new Set();
+const wireTouchPts = [];
+for (const w of allWires) {{
+  const {{ segs }} = extractWireSegs(w.getState_Line());
+  if (segs.some(s => ptSelected(s[0], s[1]) && ptSelected(s[2], s[3]))) {{
+    for (const s of segs) {{ wireTouchPts.push([s[0], s[1]], [s[2], s[3]]); }}
+  }}
+}}
+for (const c of allComps) {{
+  const cid = String(c.getState_PrimitiveId());
+  if (selectedCompIds.has(cid)) continue;
+  const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+  if (ct !== 'netflag' && ct !== 'netport') continue;
+  const cx = Number(c.getState_X()), cy = Number(c.getState_Y());
+  if (inRect(cx, cy, selBox, 2.0) || wireTouchPts.some(p => Math.hypot(p[0] - cx, p[1] - cy) < 2.5)) {{
+    selectedCompIds.add(cid);
+    selectedCompTypes[cid] = ct;
+  }}
+}}
+
+// Also include fully enclosed rectangles & texts when --box is used with includeZoneBox
+if (cfg.includeZoneBox && selBox) {{
+  for (const r of allRects) {{
+    const rid = String(r.getState_PrimitiveId());
+    if (selectedRectIds.has(rid)) continue;
+    const rb = rectBounds(r);
+    if (inRect(rb[0], rb[1], selBox, 2.0) && inRect(rb[2], rb[3], selBox, 2.0)) selectedRectIds.add(rid);
+  }}
+  for (const t of allTexts) {{
+    const tid = String(t.getState_PrimitiveId());
+    if (selectedTextIds.has(tid)) continue;
+    if (inRect(Number(t.getState_X()), Number(t.getState_Y()), selBox, 2.0)) selectedTextIds.add(tid);
+  }}
+}}
+
+// Record pre-move snapshots of ALL wires & named NetLabels BEFORE moving any component
+// (prevents JLCEDA rubber-banding or stale handles during component movement!)
+const allCompIdSet = new Set(allComps.map(c => String(c.getState_PrimitiveId())));
+const labelsByWire = {{}};
+const standaloneLabels = [];
+for (const a of allAttrs) {{
+  const pid = String(a.getState_ParentPrimitiveId ? a.getState_ParentPrimitiveId() : '');
+  const key = String(a.getState_Key ? a.getState_Key() : '');
+  const val = String(a.getState_Value ? a.getState_Value() : '').trim();
+  if (key !== 'Name' || !val || allCompIdSet.has(pid)) continue;
+  const item = {{ a, pid, x0: Number(a.getState_X()), y0: Number(a.getState_Y()), val }};
+  if (pid) {{
+    if (!labelsByWire[pid]) labelsByWire[pid] = [];
+    labelsByWire[pid].push(item);
+  }} else {{
+    standaloneLabels.push(item);
+  }}
+}}
+
+let movedWires = 0, stretchedCrossWires = 0, movedNetLabels = 0;
+const wiresToDelete = [];
+const segsToCreate = [];
+const labelsToRecreate = [];
+for (const w of allWires) {{
+  const wid = String(w.getState_PrimitiveId());
+  const {{ segs }} = extractWireSegs(w.getState_Line());
+  if (!segs.length) continue;
+  let changed = false, stretched = false;
+  const newSegs = [];
+  for (const [x1, y1, x2, y2] of segs) {{
+    const s1 = ptSelected(x1, y1);
+    const s2 = ptSelected(x2, y2);
+    if (s1 && s2) {{
+      newSegs.push([x1 + dx, y1 + dy, x2 + dx, y2 + dy]);
+      changed = true;
+    }} else if (s1 && !s2) {{
+      const nx1 = x1 + dx, ny1 = y1 + dy;
+      if (Math.abs(nx1 - x2) < 0.2 || Math.abs(ny1 - y2) < 0.2) {{
+        newSegs.push([nx1, ny1, x2, y2]);
+      }} else {{
+        newSegs.push([nx1, ny1, nx1, y2]);
+        newSegs.push([nx1, y2, x2, y2]);
+      }}
+      changed = true; stretched = true;
+    }} else if (!s1 && s2) {{
+      const nx2 = x2 + dx, ny2 = y2 + dy;
+      if (Math.abs(x1 - nx2) < 0.2 || Math.abs(y1 - ny2) < 0.2) {{
+        newSegs.push([x1, y1, nx2, ny2]);
+      }} else {{
+        newSegs.push([x1, y1, nx2, y1]);
+        newSegs.push([nx2, y1, nx2, ny2]);
+      }}
+      changed = true; stretched = true;
+    }} else {{
+      newSegs.push([x1, y1, x2, y2]);
+    }}
+  }}
+  if (changed) {{
+    wiresToDelete.push(wid);
+    for (const s of newSegs) segsToCreate.push(s);
+    for (const lbl of (labelsByWire[wid] || [])) {{
+      const shiftLbl = ptSelected(lbl.x0, lbl.y0) || !stretched;
+      labelsToRecreate.push({{
+        net: lbl.val,
+        x: Math.round((lbl.x0 + (shiftLbl ? dx : 0)) * 100) / 100,
+        y: Math.round((lbl.y0 + (shiftLbl ? dy : 0)) * 100) / 100,
+      }});
+    }}
+    wireMovedIds.add(wid);
+    if (stretched) stretchedCrossWires++;
+    else movedWires++;
+  }}
+}}
+
+// 2. Delete selected old wires FIRST so component moves never rubber-band them
+if (wiresToDelete.length) {{
+  await eda.sch_PrimitiveWire.delete(wiresToDelete);
+}}
+
+// 3. Move selected components & NetFlags/NetPorts (JLCEDA natively moves their Designator/Value/Pin children!)
+let movedComponents = 0, movedFlags = 0;
+const movedDesignators = [];
+for (const c of allComps) {{
+  const cid = String(c.getState_PrimitiveId());
+  if (!selectedCompIds.has(cid)) continue;
+  const nx = Math.round((Number(c.getState_X()) + dx) * 100) / 100;
+  const ny = Math.round((Number(c.getState_Y()) + dy) * 100) / 100;
+  c.setState_X(nx);
+  c.setState_Y(ny);
+  await c.done();
+  const ct = selectedCompTypes[cid] || '';
+  if (ct === 'netflag' || ct === 'netport') movedFlags++;
+  else {{
+    movedComponents++;
+    const d = String(c.getState_Designator ? c.getState_Designator() : '');
+    if (d) movedDesignators.push(d);
+  }}
+}}
+
+// 4. Recreate moved/stretched wires & their attached NetLabels cleanly at new coordinates
+for (const s of segsToCreate) {{
+  if (Math.abs(s[0] - s[2]) < 0.2 && Math.abs(s[1] - s[3]) < 0.2) continue;
+  await eda.sch_PrimitiveWire.create([s]);
+}}
+for (const l of labelsToRecreate) {{
+  await eda.sch_PrimitiveAttribute.createNetLabel(l.x, l.y, l.net);
+  movedNetLabels++;
+}}
+
+// 5. Move selected zone rectangles, texts, and standalone NetLabels
+let movedRects = 0, movedTexts = 0;
+for (const r of allRects) {{
+  if (!selectedRectIds.has(String(r.getState_PrimitiveId()))) continue;
+  r.setState_TopLeftX(Math.round((Number(r.getState_TopLeftX()) + dx) * 100) / 100);
+  r.setState_TopLeftY(Math.round((Number(r.getState_TopLeftY()) + dy) * 100) / 100);
+  await r.done();
+  movedRects++;
+}}
+for (const t of allTexts) {{
+  if (!selectedTextIds.has(String(t.getState_PrimitiveId()))) continue;
+  t.setState_X(Math.round((Number(t.getState_X()) + dx) * 100) / 100);
+  t.setState_Y(Math.round((Number(t.getState_Y()) + dy) * 100) / 100);
+  await t.done();
+  movedTexts++;
+}}
+for (const item of standaloneLabels) {{
+  if (!inRect(item.x0, item.y0, selBox, 2.0)) continue;
+  try {{
+    item.a.setState_X(Math.round((item.x0 + dx) * 100) / 100);
+    item.a.setState_Y(Math.round((item.y0 + dy) * 100) / 100);
+    await item.a.done();
+    movedNetLabels++;
+  }} catch (e) {{}}
+}}
+
+await eda.sch_Document.save();
+await eda.sch_Netlist.getNetlist().catch(() => '');
+await new Promise(r => setTimeout(r, 800));
+const ercPassed = await eda.sch_Drc.check(true, false, false);
+const ercDetails = ercPassed ? [] : await eda.sch_Drc.check(true, false, true);
+const overlaps = await eda.sch_Document.checkComponentOverlaps().catch(() => []);
+return {{
+  ok: true,
+  dx, dy,
+  selBox,
+  movedComponents,
+  movedDesignators,
+  movedFlags,
+  movedWires,
+  stretchedCrossWires,
+  movedRects,
+  movedTexts,
+  movedNetLabels,
+  ercPassed,
+  ercCount: (ercDetails || []).reduce((acc, g) => acc + (g.count || 1), 0),
+  overlaps
+}};
+""".strip()
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Zero-JS Fast Schematic Builder for JLCEDA Pro")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -880,7 +1330,65 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_wr.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
     p_wr.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
 
+    p_mg = sub.add_parser("move-group", help="Select a schematic block (--zone / --box / --refs) and move components, wires, flags, labels & zone frame atomically")
+    p_mg.add_argument("--dx", type=float, required=True, help="X offset in schematic mil (auto-snapped to 10-mil grid unless --no-snap)")
+    p_mg.add_argument("--dy", type=float, required=True, help="Y offset in schematic mil (auto-snapped to 10-mil grid unless --no-snap)")
+    p_mg.add_argument("--zone", help="Substring of functional zone title to select & move as a whole")
+    p_mg.add_argument("--box", help="Selection rectangle 'x0,y0,x1,y1' in schematic coordinates")
+    p_mg.add_argument("--refs", help="Comma-separated component designators to move together (e.g. 'U3,Q2,Q3,R8,C4')")
+    p_mg.add_argument("--page-uuid", default="", help="Optional schematic page UUID (omit to use currently active page)")
+    p_mg.add_argument("--margin", type=float, default=25.0, help="Auto bounding-box margin around --refs pins (default 25 mil)")
+    p_mg.add_argument("--exclude-zone-box", action="store_true", help="Do not move enclosing zone rectangles/title texts")
+    p_mg.add_argument("--no-snap", action="store_true", help="Disable automatic 10-mil schematic grid snapping on dx/dy")
+    p_mg.add_argument("--blueprint", help="Optional sch_blueprint.json to keep in sync with the group move")
+    p_mg.add_argument("--out", help="Output path for updated sch_blueprint.json (defaults to overwriting --blueprint)")
+    p_mg.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run or blueprint-only mode)")
+    p_mg.add_argument("--dry-run", help="Write generated JS to this path without invoking EDA")
+
     args = parser.parse_args(argv)
+
+    if args.cmd == "move-group":
+        if not (args.zone or args.box or args.refs):
+            print(json.dumps({"ok": False, "error": "Provide at least one selector: --zone, --box, or --refs"}, ensure_ascii=False))
+            return 2
+        dx, dy = snap_sch_delta(args.dx, args.dy, grid=10.0, snap=not args.no_snap)
+        box_t = parse_box_arg(args.box) if args.box else None
+        refs_l = [r.strip() for r in args.refs.split(",") if r.strip()] if args.refs else None
+        include_zb = not args.exclude_zone_box
+
+        bp_summary = None
+        if args.blueprint:
+            bp_in = json.loads(Path(args.blueprint).read_text(encoding="utf-8"))
+            bp_out, bp_summary = apply_blueprint_group_move(
+                bp_in, dx, dy, box=box_t, refs=refs_l, zone=args.zone, include_zone_box=include_zb
+            )
+            out_path = Path(args.out or args.blueprint)
+            out_path.write_text(json.dumps(bp_out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        js = build_move_group_js(
+            dx, dy, box=box_t, refs=refs_l, zone=args.zone,
+            page_uuid=args.page_uuid, margin=args.margin, include_zone_box=include_zb,
+        )
+        if args.dry_run:
+            Path(args.dry_run).write_text(js + "\n", encoding="utf-8")
+            print(json.dumps({"ok": True, "dry_run": args.dry_run, "dx": dx, "dy": dy, "blueprint_sync": bp_summary}, ensure_ascii=False, indent=2))
+            return 0
+        if not args.session:
+            if bp_summary is not None:
+                print(json.dumps({"ok": True, "mode": "blueprint_only", "blueprint_sync": bp_summary}, ensure_ascii=False, indent=2))
+                return 0
+            print(json.dumps({"ok": False, "error": "--session is required unless --dry-run or --blueprint is set"}))
+            return 2
+        res = invoke_js_body(args.session, js, timeout_ms=120000)
+        val = (res.get("parsed") or {}).get("value") if isinstance(res.get("parsed"), dict) else None
+        if res.get("ok") and isinstance(val, dict):
+            if bp_summary is not None:
+                val["blueprint_sync"] = bp_summary
+            print(json.dumps(val, ensure_ascii=False, indent=2))
+            return 0 if val.get("ok") and val.get("ercPassed") else 1
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
+
     bp = json.loads(Path(args.blueprint).read_text(encoding="utf-8"))
     pre_errs = validate_sch_blueprint(bp)
     if pre_errs:
