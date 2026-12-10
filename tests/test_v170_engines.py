@@ -36,6 +36,7 @@ import pcb_placer  # noqa: E402
 import pcb_silkscreen  # noqa: E402
 import sch_builder  # noqa: E402
 import subcircuits  # noqa: E402
+import troubleshoot_tree  # noqa: E402
 
 
 class TestV170PartsCacheAndIntrospection(unittest.TestCase):
@@ -370,6 +371,33 @@ class TestV171FieldBugFixes(unittest.TestCase):
         self.assertIn("13", plan["nc_pins"].get("U1", []))
         self.assertNotIn("1", plan["nc_pins"].get("U1", []))
         self.assertNotIn("2", plan["nc_pins"].get("U1", []))
+
+    def test_v172_troubleshoot_tree_query_and_diagnose(self) -> None:
+        tree_txt = troubleshoot_tree.render_tree_text()
+        self.assertIn("[SCH-ERC]", tree_txt)
+        self.assertIn("[PCB-DRC]", tree_txt)
+        self.assertIn("[HW-SIGN]", tree_txt)
+
+        hits = troubleshoot_tree.query_tree(["SHOWDANDLING", "FLAGTONET", "W5500"])
+        ids = {h["id"] for h in hits}
+        self.assertIn("SCH-ERC-01", ids)
+        self.assertIn("SCH-ERC-02", ids)
+        self.assertIn("HW-SIGN-03", ids)
+
+        mock_audit = {
+            "kind": "sch",
+            "ercCount": 3,
+            "ercDetails": [
+                {"type": "warn", "rule": "SHOWDANDLING"},
+                {"type": "warn", "rule": "FLAGTONET"},
+                {"type": "warn", "rule": "ATTRMATCHCODE"},
+            ],
+        }
+        diag = troubleshoot_tree.diagnose_audit_report(mock_audit)
+        self.assertTrue(diag["ok"])
+        self.assertEqual(diag["total_rules_detected"], 3)
+        diag_ids = {d["node_id"] for d in diag["diagnoses"]}
+        self.assertEqual(diag_ids, {"SCH-ERC-01", "SCH-ERC-02", "SCH-ERC-06"})
 
 
 if __name__ == "__main__":

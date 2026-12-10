@@ -1568,6 +1568,16 @@ def main() -> int:
                 out_obj["zone_crops"] = zone_crops
             if pcb_zoom_crops:
                 out_obj["pcb_zoom_crops"] = pcb_zoom_crops
+            # Auto-attach decision-tree diagnosis whenever native ERC/DRC reports any issue (0.01s, eliminates blind debugging!)
+            if (args.kind == "sch" and int(val.get("ercCount") or 0) > 0) or (
+                args.kind == "pcb" and int(val.get("drcCount") or 0) > 0
+            ):
+                try:
+                    from troubleshoot_tree import diagnose_audit_report as _diag_report  # noqa: E402
+
+                    out_obj["auto_diagnosis"] = _diag_report(val)
+                except Exception:
+                    pass
             if args.kind == "sch":
                 if stage == "place":
                     out_obj["pre_wire_visual_gate"] = True

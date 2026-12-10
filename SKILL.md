@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.7.1"
+version: "1.7.2"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -137,6 +137,9 @@ python <S>/scripts/eda_bridge.py audit-live --session <UUID> --kind pcb --stage 
 python <S>/scripts/pcb_router.py --pads hardware/pcb_pads.json --out hardware/route_plan.json --layers 4
 python <S>/scripts/pcb_builder.py apply-route --plan hardware/route_plan.json --session <UUID>
 python <S>/scripts/eda_bridge.py export-mfg --session <UUID> --out-dir hardware/manufacturing --name "<板名>"
+# 5. 遇到任何 ERC / DRC 报错 0.01 秒按树型手册查精确病因与修复命令（严禁手写 5~6 个试探脚本盲查！）
+python <S>/scripts/troubleshoot_tree.py diagnose --report hardware/reports/live_sch_audit.json
+python <S>/scripts/troubleshoot_tree.py query --code SHOWDANDLING FLAGTONET
 ```
 
 ---
@@ -145,6 +148,7 @@ python <S>/scripts/eda_bridge.py export-mfg --session <UUID> --out-dir hardware/
 
 | 脚本 | 职责 |
 | :--- | :--- |
+| `scripts/troubleshoot_tree.py` | **🌳 树型故障诊断与硬件避坑速查引擎（配套 [`references/troubleshooting-tree.md`](references/troubleshooting-tree.md)）**：`tree`/`query`/`diagnose` 0.01s 把嘉立创 ERC/DRC 代码（`SHOWDANDLING`/`FLAGTONET`/`GLOBALNETSHORTED`/`Clearance`/`SilkToPad` 等）映射成精确根因与 1 条修复命令（已自动内嵌于 `audit-live` 报错输出） |
 | `scripts/parts_cache.py` | **跨平台共享 SQLite 零件缓存（130+ 2/4 层种子 + 越用越快）& 三级符号自省引擎**：`search`（0.01s 本地参数搜）、`inspect`（并发抽真实 `(pinNumber, pinName)` + `footprint_mm` + `needs_datasheet` 智能门控） |
 | `scripts/subcircuits.py` | **10 个已实测参数化积木块引擎**：`esp32s3_core / esp32c3_core / typec_5v_cc / tp4056_dw01_lipo / buck_24v_5v / ldo_5v_3v3 / w5500_magjack / rs485_iso / rs485_noniso / spi_display_hdr`，支持 `circuit.json` `"uses"` 一行展开并自带 PCB 语义角色 |
 | `scripts/parallel_prep.py` | **全平台多线程 Phase 1 并发预热**：1 条命令同时跑通独立无头建工程 + 积木块校验 + `inspect-parts` 符号自省（单代理平台如 DSH 同样享并发提速） |
