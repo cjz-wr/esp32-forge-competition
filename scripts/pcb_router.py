@@ -293,6 +293,49 @@ def _chamfer_right_angles(
     return final_tracks, chamfer_count
 
 
+def _attach_stackup_meta(
+    plan: Dict[str, Any],
+    pads: List[Dict[str, Any]],
+    board_w: float,
+    board_h: float,
+    layers: int = 2,
+    inner_power_net: str = "auto",
+) -> Dict[str, Any]:
+    eff_layers = int(layers) if int(layers) in (2, 4, 6) else 2
+    plan["layers"] = eff_layers
+    plan["board_w"] = board_w
+    plan["board_h"] = board_h
+    if eff_layers >= 4:
+        pwr_net = str(inner_power_net or "auto").strip()
+        if pwr_net.lower() == "auto":
+            rail_counts: Dict[str, int] = defaultdict(int)
+            for p in pads:
+                n = str(p.get("net") or "").strip()
+                nu = n.upper()
+                if n and nu not in ("GND", "AGND", "DGND", "PGND") and _is_power_rail(n):
+                    rail_counts[n] += 1
+            preferred = [k for k in rail_counts if any(tok in k.upper() for tok in ("3V3", "3.3V", "VDD_3V3", "VCC_3V3"))]
+            if preferred:
+                pwr_net = max(preferred, key=lambda k: rail_counts[k])
+            elif rail_counts:
+                top_rail, top_cnt = max(rail_counts.items(), key=lambda kv: kv[1])
+                pwr_net = top_rail if top_cnt >= 4 else "GND"
+            else:
+                pwr_net = "GND"
+        inner_planes: List[Dict[str, Any]] = [
+            {"layer": 15, "net": "GND"},
+            {"layer": 16, "net": pwr_net},
+        ]
+        if eff_layers == 6:
+            inner_planes.extend([
+                {"layer": 17, "net": pwr_net},
+                {"layer": 18, "net": "GND"},
+            ])
+        plan["inner_power_net"] = pwr_net
+        plan["inner_planes"] = inner_planes
+    return plan
+
+
 def route_pcb_from_pads(
     pads: List[Dict[str, Any]],
     board_w: float = 2362.0,
@@ -301,6 +344,8 @@ def route_pcb_from_pads(
     max_retries: int = 8,
     grid_mil: float = GRID_MIL,
     power_width_mil: float = 20.0,
+    layers: int = 2,
+    inner_power_net: str = "auto",
 ) -> Dict[str, Any]:
     best_plan: Optional[Dict[str, Any]] = None
     best_args: Optional[Tuple[float, List[str]]] = None
@@ -324,15 +369,22 @@ def route_pcb_from_pads(
                 best_plan = plan
                 best_args = (g_step, list(promoted))
             if plan["passed"]:
-                return _route_pcb_single_pass(
+                return _attach_stackup_meta(
+                    _route_pcb_single_pass(
+                        pads,
+                        board_w=board_w,
+                        board_h=board_h,
+                        antenna_keepout_y=antenna_keepout_y,
+                        promoted_nets=promoted,
+                        grid_mil=g_step,
+                        power_width_mil=power_width_mil,
+                        finalize_polish=True,
+                    ),
                     pads,
-                    board_w=board_w,
-                    board_h=board_h,
-                    antenna_keepout_y=antenna_keepout_y,
-                    promoted_nets=promoted,
-                    grid_mil=g_step,
-                    power_width_mil=power_width_mil,
-                    finalize_polish=True,
+                    board_w,
+                    board_h,
+                    layers=layers,
+                    inner_power_net=inner_power_net,
                 )
             # Rip-up-and-reroute: promote nets with failed connections to route earlier
             new_promoted = []
@@ -347,15 +399,22 @@ def route_pcb_from_pads(
                 break
             promoted = new_promoted
     assert best_args is not None
-    return _route_pcb_single_pass(
+    return _attach_stackup_meta(
+        _route_pcb_single_pass(
+            pads,
+            board_w=board_w,
+            board_h=board_h,
+            antenna_keepout_y=antenna_keepout_y,
+            promoted_nets=best_args[1],
+            grid_mil=best_args[0],
+            power_width_mil=power_width_mil,
+            finalize_polish=True,
+        ),
         pads,
-        board_w=board_w,
-        board_h=board_h,
-        antenna_keepout_y=antenna_keepout_y,
-        promoted_nets=best_args[1],
-        grid_mil=best_args[0],
-        power_width_mil=power_width_mil,
-        finalize_polish=True,
+        board_w,
+        board_h,
+        layers=layers,
+        inner_power_net=inner_power_net,
     )
 
 
@@ -1105,12 +1164,14 @@ def _route_pcb_single_pass(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="2-Layer A* Manhattan PCB Router")
+    parser = argparse.ArgumentParser(description="Deterministic 2/4/6-Layer 45-deg A* PCB Router")
     parser.add_argument("--pads-json", "--input", "-i", dest="pads_json", required=True, help="JSON file containing pad geometries")
     parser.add_argument("--out", "--output", "-o", dest="out", required=True, help="Output route plan JSON")
     parser.add_argument("--width-mil", type=float, default=None, help="Board width in mil (auto-read from JSON if omitted)")
     parser.add_argument("--height-mil", type=float, default=None, help="Board height in mil (auto-read from JSON if omitted)")
     parser.add_argument("--antenna-keepout-y", type=float, default=None, help="Antenna keepout Y in mil (auto-read from JSON if omitted)")
+    parser.add_argument("--layers", type=int, choices=[2, 4, 6], default=None, help="Copper layer count (2, 4, or 6; auto-reads pads JSON `layers`)")
+    parser.add_argument("--inner-power-net", default=None, help="Inner2 (Layer 16) power plane net for 4/6L boards (default: auto-detect +3V3 or GND)")
     args = parser.parse_args(argv)
 
     raw = json.loads(Path(args.pads_json).read_text(encoding="utf-8"))
@@ -1123,9 +1184,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     w_mil = float(args.width_mil if args.width_mil is not None else payload.get("board_w", 2362.0))
     h_mil = float(args.height_mil if args.height_mil is not None else payload.get("board_h", 1969.0))
     ant_y = float(args.antenna_keepout_y if args.antenna_keepout_y is not None else payload.get("antenna_keepout_y", max(400.0, h_mil - 420.0)))
-    plan = route_pcb_from_pads(pads, w_mil, h_mil, ant_y)
+    layers = int(args.layers if args.layers is not None else payload.get("layers", 2))
+    inner_pwr = str(args.inner_power_net if args.inner_power_net is not None else payload.get("inner_power_net", "auto"))
+    plan = route_pcb_from_pads(pads, w_mil, h_mil, ant_y, layers=layers, inner_power_net=inner_pwr)
     Path(args.out).write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-    summary = {k: plan[k] for k in ("passed", "routed_nets", "track_count", "chamfered_corners", "via_count", "gnd_stitch_vias", "failed_connections")}
+    summary = {k: plan[k] for k in ("passed", "layers", "routed_nets", "track_count", "chamfered_corners", "via_count", "gnd_stitch_vias", "failed_connections") if k in plan}
+    if plan.get("inner_planes"):
+        summary["inner_planes"] = plan["inner_planes"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if plan["passed"] else 1
 

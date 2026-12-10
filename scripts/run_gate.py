@@ -94,6 +94,7 @@ def run_stage_gate(
     sch_json: Optional[Path] = None,
     pcb_json: Optional[Path] = None,
     silk_json: Optional[Path] = None,
+    with_firmware: bool = False,
 ) -> Dict[str, Any]:
     errors: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
@@ -169,7 +170,7 @@ def run_stage_gate(
             details["native_drc"] = {"passed": drc_ok}
             if not drc_ok:
                 errors.append({"code": "GATE-DRC", "message": "Native JLCEDA PCB DRC failed.", "fix_hint": "Inspect DRC errors, re-route conflicting traces with scripts/pcb_router.py, and re-run `eda_bridge.py audit-live --kind pcb`."})
-        next_ok = "Visually inspect pcb_preview.png (6-point check), export Gerber/BOM/PickAndPlace, generate firmware via scripts/firmware_gen.py, then run `--stage pre-delivery`."
+        next_ok = "Visually inspect pcb_preview.png + pcb_2d_preview.png + 4 quadrant crops, export Gerber/BOM/PickAndPlace via `eda_bridge.py export-mfg`, then run `--stage pre-delivery` (only generate firmware if the user opted in)."
 
     elif stage == "pre-delivery":
         docs_dir = project_dir / "docs"
@@ -180,8 +181,10 @@ def run_stage_gate(
                 "message": f"Missing required user delivery document: docs/{d}",
                 "fix_hint": f"Generate docs/{d} in the user's conversation language before marking task DONE.",
             })
+        board_cfg = _load_json(project_dir / "spec" / "board_config.json") or {}
+        fw_requested = bool(with_firmware or board_cfg.get("include_firmware", False))
         pin_h = project_dir / "firmware" / "include" / "board_pins.h"
-        if not pin_h.exists():
+        if fw_requested and not pin_h.exists():
             errors.append({
                 "code": "GATE-FW",
                 "message": "Missing pinmap-synced firmware header: firmware/include/board_pins.h",
@@ -193,15 +196,16 @@ def run_stage_gate(
             errors.append({
                 "code": "GATE-MFG",
                 "message": f"Incomplete manufacturing package in hardware/manufacturing/ (found {len(mfg_files)} files; need Gerber zip + BOM csv + PickAndPlace csv).",
-                "fix_hint": "Export Gerber, BOM, and PickAndPlace files via JLCEDA CLI Recipe I.",
+                "fix_hint": "Run `python scripts/eda_bridge.py export-mfg --session <UUID> --out-dir hardware/manufacturing --name <ProjectName>`.",
             })
         details["delivery_check"] = {
             "docs_present": len(REQUIRED_DELIVERY_DOCS) - len(missing_docs),
             "docs_required": len(REQUIRED_DELIVERY_DOCS),
+            "firmware_requested": fw_requested,
             "board_pins_h_exists": pin_h.exists(),
             "manufacturing_file_count": len(mfg_files),
         }
-        next_ok = "All 5 delivery docs, firmware pinmap, and manufacturing files verified! Run knowledge_index.py incremental-sync, commit, and present the final Delivery Report."
+        next_ok = "Hardware delivery bundle (docs + manufacturing Gerber/BOM/CPL) verified! Run knowledge_index.py incremental-sync, commit, and present the final Delivery Report (and offer optional firmware generation if not yet requested)."
 
     else:
         raise ValueError(f"Unsupported stage: {stage}")
@@ -229,6 +233,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--sch-json", help="Optional path to schematic geometry snapshot JSON")
     parser.add_argument("--pcb-json", help="Optional path to PCB geometry snapshot JSON")
     parser.add_argument("--silk-json", help="Optional path to silkscreen snapshot JSON")
+    parser.add_argument("--with-firmware", action="store_true", help="Require firmware/include/board_pins.h in pre-delivery (hardware-first default: firmware is opt-in)")
     args = parser.parse_args(argv)
 
     rep = run_stage_gate(
@@ -237,6 +242,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         sch_json=Path(args.sch_json) if args.sch_json else None,
         pcb_json=Path(args.pcb_json) if args.pcb_json else None,
         silk_json=Path(args.silk_json) if args.silk_json else None,
+        with_firmware=args.with_firmware,
     )
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     return 0 if rep["passed"] else 1

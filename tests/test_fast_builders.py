@@ -19,6 +19,7 @@ from scripts.eda_bridge import (
     crop_schematic_zones,
 )
 from scripts.pcb_router import route_pcb_from_pads
+from scripts.run_gate import run_stage_gate
 from scripts.fast_pipeline import POST_SPEED_UPGRADE_PROMPT, POST_TURBO_UPGRADE_PROMPT, main as fast_pipeline_main, run_pipeline
 from scripts.pcb_builder import build_apply_route_js, build_layout_js, main as pcb_main, validate_pcb_blueprint
 from scripts.sch_autofix import autofit_blueprint
@@ -661,6 +662,52 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("waitReadyBounded", rt_js)
         self.assertIn("waitReadyBounded", BUILTIN_AUDIT_PCB_JS)
         self.assertIn("longNames", BUILTIN_AUDIT_SCH_JS)
+
+    def test_four_layer_pcb_stackup_and_hardware_first_delivery_gate(self) -> None:
+        # 1) 4-layer layout + router + apply-route auto-stackup (Inner1 L15=GND, Inner2 L16=+3V3, zero Inner1 carving!)
+        lay4 = build_layout_js(
+            {"width_mm": 75, "height_mm": 55, "layers": 4, "components": {"U1": {"x_mm": 35, "y_mm": 25, "rot": 0}}}
+        )
+        self.assertIn("setTheNumberOfCopperLayers(4)", lay4)
+        self.assertIn("layers: 4", lay4)
+
+        pads4 = [
+            {"des": "U1", "num": "1", "net": "+3V3", "x": 800.0, "y": 800.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C1", "num": "1", "net": "+3V3", "x": 960.0, "y": 800.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U2", "num": "1", "net": "+3V3", "x": 1400.0, "y": 800.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C2", "num": "1", "net": "+3V3", "x": 1560.0, "y": 800.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U1", "num": "2", "net": "GND", "x": 800.0, "y": 680.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C1", "num": "2", "net": "GND", "x": 960.0, "y": 680.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U1", "num": "3", "net": "SPI_CLK", "x": 800.0, "y": 920.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U2", "num": "3", "net": "SPI_CLK", "x": 1400.0, "y": 920.0, "layer": 1, "size": ["RECT", 36, 36]},
+        ]
+        plan4 = route_pcb_from_pads(pads4, board_w=2952.8, board_h=2165.4, antenna_keepout_y=1800.0, layers=4)
+        self.assertTrue(plan4["passed"], plan4)
+        self.assertEqual(plan4["layers"], 4)
+        self.assertEqual(plan4["inner_planes"], [{"layer": 15, "net": "GND"}, {"layer": 16, "net": "+3V3"}])
+        # Zero signal traces on Inner1 (15) or Inner2 (16) -> PCB-Q11 guaranteed 0!
+        self.assertTrue(all(t["layer"] in (1, 2) for t in plan4["tracks"]))
+        apply4 = build_apply_route_js(plan4)
+        self.assertIn("setTheNumberOfCopperLayers", apply4)
+        self.assertIn("inner_planes", apply4)
+
+        # 2) Hardware-first pre-delivery gate: passes WITHOUT firmware by default; enforces GATE-FW only when opted in
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "hw_only_4l"
+            (proj / "docs").mkdir(parents=True)
+            for doc in ("final-report.md", "procurement-list.md", "jlcpcb-order-guide.md", "bringup-flashing-guide.md", "user-manual.md"):
+                (proj / "docs" / doc).write_text("# ok\n", encoding="utf-8")
+            (proj / "hardware" / "manufacturing").mkdir(parents=True)
+            for mf in ("Gerber.zip", "BOM_LCSC.csv", "PickAndPlace.csv"):
+                (proj / "hardware" / "manufacturing" / mf).write_text("ok", encoding="utf-8")
+
+            rep_hw = run_stage_gate("pre-delivery", proj)
+            self.assertTrue(rep_hw["passed"], rep_hw)
+            self.assertFalse(rep_hw["details"]["delivery_check"]["firmware_requested"])
+
+            rep_fw = run_stage_gate("pre-delivery", proj, with_firmware=True)
+            self.assertFalse(rep_fw["passed"])
+            self.assertEqual([e["code"] for e in rep_fw["blocking_fixes"]], ["GATE-FW"])
 
 
 if __name__ == "__main__":

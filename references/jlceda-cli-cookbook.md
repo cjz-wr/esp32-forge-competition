@@ -39,7 +39,8 @@ python <skill_dir>/scripts/sch_builder.py draw-zones --blueprint sch_blueprint.j
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind sch --out-dir hardware/reports
 # 👁️ 最终逐张核对 sch_zone_1.png, sch_zone_2.png... 确认边框严丝合缝后再切 PCB！
 
-# 2. PCB 👁️ 先用视觉把器件摆好，再连线！（布线前摆件视觉闸门 -> 确定性 A* 布线 -> 布线后双图+4象限视觉验收）
+# 2. PCB 👁️ 先用视觉把器件摆好，再连线！（布线前摆件视觉闸门 -> 确定性 2/4/6 层 A* 布线 -> 布线后双图+4象限视觉验收）
+#    （4 层板只需在 pcb_blueprint.json 加 "layers": 4，或命令行传 --layers 4，自动切 4 层叠构 + Inner1 整面 GND + Inner2 主电源平面！）
 python <skill_dir>/scripts/pcb_builder.py layout --blueprint pcb_blueprint.json --session <SESSION_UUID> --pads-out pcb_pads.json
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --stage layout --out-dir hardware/reports
 # 👁️ 【布线前摆件视觉闸门】：先查看 pcb_layout_preview.png + pcb_layout_2d.png + 4 张 pcb_layout_zoom_tl/tr/bl/br.png！
@@ -48,6 +49,8 @@ python <skill_dir>/scripts/pcb_router.py --input pcb_pads.json --output route_pl
 python <skill_dir>/scripts/pcb_builder.py apply-route --plan route_plan.json --session <SESSION_UUID>
 python <skill_dir>/scripts/eda_bridge.py audit-live --session <SESSION_UUID> --kind pcb --stage routed --out-dir hardware/reports
 # 👁️ 【布线后视觉闸门】：查看 pcb_preview.png + pcb_2d_preview.png + 4 张 pcb_2d_zoom_tl/tr/bl/br.png（确认丝印零压焊盘、45° 走线整洁、极性/铺铜无误）！
+# 📦 一键导出 Gerber / BOM / 坐标 / .epro2 备份（零手写 JS）：
+python <skill_dir>/scripts/eda_bridge.py export-mfg --session <SESSION_UUID> --out-dir hardware/manufacturing --name <ProjectName>
 
 # 3. 1 秒全项目体检与进度导航
 python <skill_dir>/scripts/quick_inspect.py --project <project_dir>

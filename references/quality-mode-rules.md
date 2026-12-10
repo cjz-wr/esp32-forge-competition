@@ -81,14 +81,16 @@
 
 ---
 
-## 5. 文档严格分离、ESP-IDF 固件与 5 件套用户交付包
+## 5. 文档严格分离、按需固件代码与 5 件套硬件交付包
 
 - **工作流文档仅放 `.workflow/`**：`readme/`、`plan/`、`AGENTS.md`、`tree.md`、`decision.md`；Bootstrap 初始化运行 `scripts/workflow_init.py` + `scripts/knowledge_index.py full-index`，每逻辑单元提交前运行 `incremental-sync` 并做 Conventional Commit。
-- **固件联动编译（官方 ESP-IDF 首选）**：运行 `scripts/firmware_gen.py` 从 `spec/pinmap.json` 生成 `board_pins.h`、Bring-up 自检与业务工程（官方 `ESP-IDF` 首选，`Arduino IDE` / `PlatformIO` 可选），并执行真实编译检查。
+- **💻 固件代码按需询问（Hardware-First · 默认不自动生成！）**：
+  - 本 Skill 以**高质量硬件画板**为核心，**严禁在用户未要求代码时擅自写固件或伪造 `firmware/include/board_pins.h`**；
+  - 仅当用户在开场或硬件交付后明确表示需要代码时，才运行 `scripts/firmware_gen.py` 从 `spec/pinmap.json` 生成 `board_pins.h`、Bring-up 自检与业务工程（官方 `ESP-IDF` 首选，`Arduino IDE` / `PlatformIO` 可选），并在 `run_gate.py --stage pre-delivery` 时加 `--with-firmware` 校验。
 - **面向用户的 5 件套交付文档仅放 `docs/`（跟随用户语言）**：
   1. `docs/final-report.md` — 最终决策对比、Mermaid 架构与供电树、三轨验收凭证与引脚总表；
   2. `docs/procurement-list.md` — 分平台采购清单（立创商城 `Cxxxxxx` 板上件 + 淘宝/京东/拼多多成品模块/辅材 + 总预算）；
-  3. `docs/jlcpcb-order-guide.md` — 嘉立创 10×10cm 免费打样与 SMT 基础库下单抄作业指南；
-  4. `docs/bringup-flashing-guide.md` — 首测分段通电验板与 ESP-IDF 烧录排错手册；
+  3. `docs/jlcpcb-order-guide.md` — 嘉立创 10×10cm 免费打样（2 层 / 4 层）与 SMT 基础库下单抄作业指南；
+  4. `docs/bringup-flashing-guide.md` — 首测分段通电验板（及如选配固件时的烧录排错）手册；
   5. `docs/user-manual.md` — 产品使用说明书（丝印对照、装配指南、开机操作、安全注意事项与规格总表）。
-- **制造包导出**：`Gerber.zip`、`BOM_LCSC.csv`、`PickAndPlace.csv`（全在线模式交付前额外导出 `.eprj3` 备份）。
+- **制造包一键导出**：运行 `python scripts/eda_bridge.py export-mfg --session <UUID> --out-dir hardware/manufacturing --name <ProjectName>` 一步导出 `Gerber.zip`、`BOM_LCSC.csv`、`PickAndPlace.csv` 与 `.epro2` 工程备份。

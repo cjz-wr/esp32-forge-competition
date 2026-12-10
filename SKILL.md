@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.5.9"
+version: "1.6.0"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -25,7 +25,7 @@ metadata:
 
 # ESP32-Forge Agent Skill
 
-> 基于嘉立创 EDA 专业版内置 CLI（`lceda-pro` / `easyeda-pro`）与 `.eprj3` 工程文件的 **ESP32 全链路自动化硬件开发与改版 Skill**，支持 **三档渐进交付（`quality / speed / turbo` 原地无损升级）** 与 **绿地新建 / 增量改版 ECO** 双工作流。
+> 基于嘉立创 EDA 专业版内置 CLI（`lceda-pro` / `easyeda-pro`）与 `.eprj3` 工程文件的 **硬件优先全链路自动化画板与改版 Skill**（原生支持 **2 层 / 4 层 / 6 层板**，适用 ESP32 / STM32 / RP2350 / 模拟电源 / USB HUB / 555 等全品类电路），支持 **三档渐进交付（`quality / speed / turbo` 原地无损升级）**、**摆件视觉优先闭环** 与 **绿地新建 / 增量改版 ECO** 双工作流。**以硬件设计为核心，固件代码默认不自动生成，须先询问用户是否需要。**
 
 ---
 
@@ -55,12 +55,14 @@ metadata:
 
 | 档位 | 目标耗时 | 适用场景与交付物 | 规则加载策略 |
 | :--- | :---: | :--- | :--- |
-| **🏆 `quality`（质量优先 · 默认强烈推荐）** | 12~20 分钟 | 正式打板 / SMT 贴片：45 条全量规则（`R001~R017` + `SCH-L01~L10` + `PCB-Q01~Q13` + `S001~S005`）+ 2~5 轮视觉精修 + 官方 `ESP-IDF` 编译 + `docs/` 5 件套小白文档 | **MUST 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md)** |
+| **🏆 `quality`（质量优先 · 默认强烈推荐）** | 12~20 分钟 | 正式打板 / SMT 贴片（支持 2/4/6 层）：45 条全量规则 + 三阶段摆件视觉精修 + `Gerber/BOM/CPL` 制造包 + `docs/` 5 件套小白文档（**固件代码仅在用户确认需要时才生成**） | **MUST 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md)** |
 | **⚡ `speed`（均衡提速）** | 8~12 分钟 | 快速出整洁样板：保留 `R001~R017` + `ERC=0 / DRC=0` + 1 轮 2D 视觉复核 + Gerber；跳过 `.workflow/` 15 份文档、固件编译与 5 件套长文 | 仅走 `fast_pipeline.py --mode speed` |
 | **🚀 `turbo`（极速直出 · 超短链路）** | **3~6 分钟** | 秒验创意 / DeepSeek 等模型快速出 2D 实物板：只守第 1 节 3 条底线，**硬限 ≤ 4 轮工具调用直出 2D PCB** | **严禁读取 `quality-mode-rules.md`**；按第 2.1 节 3 步直出 |
 
 - **托管模式**：`gated`（默认，3 个关键闸门确认）/ `auto`（全自动）/ `expert`（全开放）。
-- **执行模式**：`single`（默认，所有模型零风险）/ `multi_agent`（仅复杂板可选：Coordinator 持唯一 EDA 单写锁，SSOT 锁定后可并行派发固件/脚本/审图子智能体；不支持平台自动降级 `single`）。
+- **板层数**：默认 `2` 层；高速接口（以太网 / USB HUB / 音频混合信号 / STM32 / 多电源轨）优先推荐 **`4` 层**（嘉立创 10×10cm 免费打样券同样适用：`pcb_blueprint.json` 设 `"layers": 4` 或命令加 `--layers 4`，自动切 4 层叠构 + `Inner1(L15)` 整面完整 `GND` + `Inner2(L16)` 主电源平面）。
+- **💻 固件代码按需询问铁律（Hardware-First！）**：本 Skill **以硬件画板为核心**！开场卡片 **MUST 询问用户是否需要附带固件代码（默认：`否，仅专注硬件原理图 + PCB + 制造包`）**；**严禁在用户未明确要求时擅自生成/编译固件或伪造 `firmware/include/board_pins.h`！** 若用户在开场或硬件交付后表示需要，再调用 `scripts/firmware_gen.py`（ESP-IDF / Arduino / PlatformIO）生成对应引脚固件。
+- **执行模式**：`single`（默认，所有模型零风险）/ `multi_agent`（仅复杂板可选：Coordinator 持唯一 EDA 单写锁，SSOT 锁定后可并行派发审图/脚本子智能体；不支持平台自动降级 `single`）。
 - **紧凑板框原则**：用户未指定板子尺寸时，省略 `width_mm` / `height_mm`（让 `netlist_to_board.py` 按器件总面积自动算出紧凑饱满的小板尺寸，避免画成空旷大板）。
 
 ### 2.1 🚀 `turbo`（极速直出模式）硬执行纪律（2~4 分钟零坐标心算出 2D PCB）
@@ -93,7 +95,7 @@ metadata:
 - **场景 A：绿地新建（Bootstrap）** — 空目录或无 `.eprj3`：
   - 选 **`🚀 turbo`** → 直接执行第 2.1 节 4 步直出；
   - 选 **`⚡ speed`** → 落盘 `spec/*.json` + `sch/pcb_blueprint.json` → 跑 `fast_pipeline.py --mode speed` → 看 2D 图交付并询问升级；
-  - 选 **`🏆 quality`** → 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md) 与 [`references/base-engineering-protocol.md`](references/base-engineering-protocol.md)，按完整 8 步闭环执行：`workflow_init.py` → 选型与组装形态 → `spec/*.json` + `validate_esp32_rules.py`（`R001~R017`）→ `sch_builder.py place`（自动精简超长立创型号显示名）→ `sch_builder.py wire --no-zones` → **原理图视觉校验 + `move-group` 批量移动（`audit-live --kind sch` 看 `sch_tile_*.png`）→ `sch_builder.py draw-zones` 自动严丝合缝画蓝框与标题 → `SCH-L01~L10` + `sch_zone_*.png` 终审** → `pcb_builder.py layout` → **PCB 布线前摆件视觉闸门（`audit-live --kind pcb --stage layout` 看 4 象限放大图把件摆好！）** → `pcb_router.py` → `pcb_builder.py apply-route` + `PCB-Q01~Q13` + `S001~S005` + **PCB 布线后双图与 4 象限放大图视觉精修（`audit-live --kind pcb --stage routed`）** → `firmware_gen.py`（ESP-IDF 编译）→ 5 件套 `docs/` 与 Gerber/BOM/CPL 交付。
+  - 选 **`🏆 quality`** → 读取 [`references/quality-mode-rules.md`](references/quality-mode-rules.md) 与 [`references/base-engineering-protocol.md`](references/base-engineering-protocol.md)，按完整硬件闭环执行：`workflow_init.py` → 选型与组装形态 → `spec/*.json` + `validate_esp32_rules.py`（非 ESP32 硬件跳过 MCU 专属项）→ `sch_builder.py place`（自动精简超长立创型号显示名）→ `sch_builder.py wire --no-zones` → **原理图视觉校验 + `move-group` 批量移动（`audit-live --kind sch` 看 `sch_tile_*.png`）→ `sch_builder.py draw-zones` 自动严丝合缝画蓝框与标题 → `SCH-L01~L10` + `sch_zone_*.png` 终审** → `pcb_builder.py layout`（4 层板加 `--layers 4`）→ **PCB 布线前摆件视觉闸门（`audit-live --kind pcb --stage layout` 看 4 象限放大图把件摆好！）** → `pcb_router.py` → `pcb_builder.py apply-route` + `PCB-Q01~Q13` + `S001~S005` + **PCB 布线后双图与 4 象限放大图视觉精修（`audit-live --kind pcb --stage routed`）** → `eda_bridge.py export-mfg` 导出 `Gerber/BOM/CPL/.epro2` + 5 件套 `docs/` 交付；**仅当用户明确要求固件代码时**才跑 `firmware_gen.py`（否则交付后礼貌询问是否需要补固件）。
 - **场景 B：已有工程增量改版（Feature Change ECO）** — 工作区已有 `.eprj3` 或 `.workflow/`：
   - 读取 [`references/feature-change-layer.md`](references/feature-change-layer.md) 与 [`references/quality-mode-rules.md`](references/quality-mode-rules.md)，严格按 6 阶段 ECO 推进：`hw_impact_graph.py` 评估 L0–L4 Blast Radius → Git 保护与 `feature/rev-*` 分支 + Before Snapshot → 分单元改图 / `importChanges(undefined, true)` 同步 PCB / 同步固件 → 三轨全验 → 增量更新文档与 Conventional Commit。
 
@@ -113,8 +115,8 @@ metadata:
 | `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
 | `scripts/sch_builder.py` | 零手写 JS 原理图编译器（`place` 批量预取立创库 + 超长型号短名净化 + A3 红框；`wire --no-zones` 正交实线/电源地/短标/NC + 原生 ERC；**`move-group` 框选/按分区/按位号批量整块平移并正交保护跨界导线**；**`draw-zones` 视觉确认后按真实器件/导线/电源旗/网络标边界自动包出不压标题、不互叠的细实线蓝框与标题**） |
 | `scripts/sch_autofix.py` | 0.2 秒原理图离线体检与自动修复（`--auto-fit` 自动把器件吸附 10 格、撑大蓝框防越界、自动升 A3） |
-| `scripts/pcb_builder.py` | 零手写 JS PCB 编译器（`layout` 同步网表/板框/定位孔 `MH1~MH4`/摆件/模块角标；`apply-route` 写入走线/过孔/双面避天线覆铜 + **`auto_silkscreen` 自动避焊盘位号** + 原生 DRC） |
-| `scripts/pcb_router.py` | 确定性双层 45° A* 路由器（去耦短回路优先、`20mil` 主电源、晶振顶层 0 过孔、拆线重布 + `12mil` 自动降级、Type-C 细间距扇出、天线边界 GND 缝合孔） |
+| `scripts/pcb_builder.py` | 零手写 JS PCB 编译器（`layout` 同步网表/板框/定位孔 `MH1~MH4`/摆件/模块角标，支持 **`--layers 4/6`** 自动切换多层叠构；`apply-route` 写入走线/过孔/表层与 **`Inner1(L15)=GND` + `Inner2(L16)=PWR` 内电层避天线覆铜** + **`auto_silkscreen` 自动避焊盘位号** + 原生 DRC） |
+| `scripts/pcb_router.py` | 确定性 **2/4/6 层** 45° A* 路由器（去耦短回路优先、`20mil` 主电源、晶振顶层 0 过孔、拆线重布 + `12mil` 自动降级、**按几何识别任意 `J*/USB*/CN*` 细间距 Type-C 扇出**、4 层内层 GND 零割裂 + 自动识别主电源内电层、天线边界 GND 缝合孔） |
 | `scripts/quick_scaffold.py` / `quick_inspect.py` / `run_gate.py` | 1 秒 ESP32 脚手架起盘 / 1 秒 8 门禁体检导航 / 分阶段门禁总控（`pre-eda` / `post-sch` / `post-pcb` / `pre-delivery`） |
 | `scripts/validate_esp32_rules.py` | ESP32 17 条硬规则校验（`R001~R017`：引脚/电源/CC/强电/10×10cm/自动烧录/模块 3D 尺寸） |
 | `scripts/schematic_layout_checker.py` / `pcb_layout_checker.py` / `silkscreen_checker.py` / `check_jlcpcb_dfm.py` | 质量优先模式全量确定性检查器（`SCH-L01~L10`、`PCB-Q01~Q13` 含高速 SI/PI、`S001~S005` 丝印自动避让、嘉立创 DFM 总检） |
