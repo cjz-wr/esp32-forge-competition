@@ -225,9 +225,29 @@ for (const c of comps) {{
       size: g.size,
     }});
   }}
+  let bodyBox = null;
+  if (cid && eda.pcb_Primitive && typeof eda.pcb_Primitive.getPrimitivesBBox === 'function') {{
+    try {{
+      const bb = await eda.pcb_Primitive.getPrimitivesBBox([cid]);
+      if (bb && Number.isFinite(bb.minX) && Number.isFinite(bb.minY) && Number.isFinite(bb.maxX) && Number.isFinite(bb.maxY)) {{
+        // Guard against stray far-away designator text inflating bbox (> 1800mil width/height)
+        if ((bb.maxX - bb.minX) <= 1800 && (bb.maxY - bb.minY) <= 1800) {{
+          bodyBox = [Math.round(bb.minX * 10) / 10, Math.round(bb.minY * 10) / 10, Math.round(bb.maxX * 10) / 10, Math.round(bb.maxY * 10) / 10];
+        }}
+      }}
+    }} catch (e) {{}}
+  }}
   if (Number.isFinite(xMin)) {{
+    const pbb = [Math.round(xMin * 10) / 10, Math.round(yMin * 10) / 10, Math.round(xMax * 10) / 10, Math.round(yMax * 10) / 10];
+    const ubb = bodyBox ? [
+      Math.min(pbb[0], bodyBox[0]),
+      Math.min(pbb[1], bodyBox[1]),
+      Math.max(pbb[2], bodyBox[2]),
+      Math.max(pbb[3], bodyBox[3]),
+    ] : pbb;
     compPadBoxes[des] = {{
-      pad_bbox_mil: [Math.round(xMin * 10) / 10, Math.round(yMin * 10) / 10, Math.round(xMax * 10) / 10, Math.round(yMax * 10) / 10],
+      pad_bbox_mil: pbb,
+      body_bbox_mil: ubb,
       pin1_xy: pin1,
     }};
   }}
@@ -237,22 +257,23 @@ for (const pc of placed) {{
   if (info) {{
     const bb = info.pad_bbox_mil;
     pc.pad_bbox_mil = bb;
+    pc.body_bbox_mil = info.body_bbox_mil || bb;
     pc.pin1_xy = info.pin1_xy;
     pc.center_offset_mil = [Math.round(((bb[0] + bb[2]) / 2 - pc.x) * 10) / 10, Math.round(((bb[1] + bb[3]) / 2 - pc.y) * 10) / 10];
     pc.board_overflow = (bb[0] < 0 || bb[1] < 0 || bb[2] > {w_mil} || bb[3] > {h_mil});
   }}
 }}
-// Hard physical body-envelope collision check across ALL same-side components (catches R2 inside USB1 shell!)
+// Hard physical body-envelope collision check across ALL same-side components (uses real silkscreen/body_bbox_mil to catch C22 inside U5 or D1 inside J1!)
 const bodyOverlaps = [];
 for (let i = 0; i < placed.length; i++) {{
   const a = placed[i];
-  if (!a.pad_bbox_mil) continue;
-  const ab = a.pad_bbox_mil;
+  const ab = a.body_bbox_mil || a.pad_bbox_mil;
+  if (!ab) continue;
   for (let j = i + 1; j < placed.length; j++) {{
     const b = placed[j];
-    if (!b.pad_bbox_mil) continue;
-    const bb = b.pad_bbox_mil;
-    // Detect AABB overlap (with 4mil minimum manufacturing clearance between component envelopes)
+    const bb = b.body_bbox_mil || b.pad_bbox_mil;
+    if (!bb) continue;
+    // Detect AABB overlap (with 4mil minimum manufacturing clearance between component physical bodies)
     if (!(ab[2] + 4 <= bb[0] || bb[2] + 4 <= ab[0] || ab[3] + 4 <= bb[1] || bb[3] + 4 <= ab[1])) {{
       bodyOverlaps.push({{ a: a.des, b: b.des, a_bbox: ab, b_bbox: bb }});
     }}
@@ -263,7 +284,7 @@ for (const g of Object.values(padGeo)) {{
     padsOut.push({{ des: '', num: g.num, net: g.net, x: g.x, y: g.y, layer: g.layer, size: g.size }});
   }}
 }}
-// Also dump standalone NPTH / slot holes if exposed by JLCEDA Pro API so router never cuts across mechanical locator holes
+// Also dump standalone NPTH / slot holes AND footprint-internal Multi-Layer NPTH/Slot cutouts (e.g. RJ45 MagJack J2 locator holes!)
 if (eda.pcb_PrimitiveHole && typeof eda.pcb_PrimitiveHole.getAll === 'function') {{
   const allHoles = await eda.pcb_PrimitiveHole.getAll().catch(() => []);
   for (const h of (allHoles || [])) {{
@@ -274,6 +295,35 @@ if (eda.pcb_PrimitiveHole && typeof eda.pcb_PrimitiveHole.getAll === 'function')
       padsOut.push({{ des: '', num: 'NPTH', net: '', x: hx, y: hy, layer: 12, size: ['ELLIPSE', hd, hd] }});
     }} catch (e) {{}}
   }}
+}}
+if (eda.pcb_Primitive && typeof eda.pcb_Primitive.findPrimitives === 'function') {{
+  try {{
+    let cursor = undefined;
+    for (let page = 0; page < 8; page++) {{
+      const q = {{ layers: [12], types: ['Fill', 'Region'] }};
+      if (cursor) q.cursor = cursor;
+      const res = await eda.pcb_Primitive.findPrimitives(q).catch(() => null);
+      const items = (res && Array.isArray(res.items)) ? res.items : (Array.isArray(res) ? res : []);
+      for (const it of items) {{
+        if (!it || it.net || !it.bbox) continue;
+        const bw_i = Number(it.bbox.right) - Number(it.bbox.left);
+        const bh_i = Number(it.bbox.top) - Number(it.bbox.bottom);
+        if (bw_i >= 10 && bw_i <= 600 && bh_i >= 10 && bh_i <= 600) {{
+          padsOut.push({{
+            des: String(it.designator || ''),
+            num: 'NPTH',
+            net: '',
+            x: Math.round(((Number(it.bbox.left) + Number(it.bbox.right)) / 2) * 10) / 10,
+            y: Math.round(((Number(it.bbox.bottom) + Number(it.bbox.top)) / 2) * 10) / 10,
+            layer: 12,
+            size: ['RECT', Math.round(bw_i * 10) / 10, Math.round(bh_i * 10) / 10],
+          }});
+        }}
+      }}
+      if (!res || !res.hasMore || !res.nextCursor) break;
+      cursor = res.nextCursor;
+    }}
+  }} catch (e) {{}}
 }}
 return {{
   board_w: {w_mil},
@@ -404,16 +454,31 @@ if (plan.auto_silkscreen !== false) {{
         x1 = Math.max(x1, p.getState_X() + hw);
         y1 = Math.max(y1, p.getState_Y() + hh);
       }}
-      if (Number.isFinite(x0)) compBoxById[cid] = [x0, y0, x1, y1];
+      if (Number.isFinite(x0)) {{
+        let bx0 = x0, by0 = y0, bx1 = x1, by1 = y1;
+        if (cid && eda.pcb_Primitive && typeof eda.pcb_Primitive.getPrimitivesBBox === 'function') {{
+          try {{
+            const bb = await eda.pcb_Primitive.getPrimitivesBBox([cid]);
+            if (bb && Number.isFinite(bb.minX) && Number.isFinite(bb.maxX) && (bb.maxX - bb.minX) <= 1800 && (bb.maxY - bb.minY) <= 1800) {{
+              bx0 = Math.min(bx0, bb.minX);
+              by0 = Math.min(by0, bb.minY);
+              bx1 = Math.max(bx1, bb.maxX);
+              by1 = Math.max(by1, bb.maxY);
+            }}
+          }} catch (e) {{}}
+        }}
+        // Add 8mil silkscreen courtyard buffer around full mechanical+silkscreen footprint bbox
+        compBoxById[cid] = [bx0 - 8, by0 - 8, bx1 + 8, by1 + 8];
+      }}
     }}
     const overlapBox = (a, b) => !(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]);
-    const allCompBoxEntries = Object.entries(compBoxById).map(([id, b]) => [id, [b[0] - 6, b[1] - 6, b[2] + 6, b[3] + 6]]);
+    const allCompBoxEntries = Object.entries(compBoxById).map(([id, b]) => [id, [b[0] - 4, b[1] - 4, b[2] + 4, b[3] + 4]]);
     const textClear = (cx, cy, tw, th, selfPid) => {{
       const tb = [cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2];
       if (tb[0] < 24 || tb[1] < 24 || tb[2] > bw - 24 || tb[3] > bh - 24) return false;
       for (const pb of padBoxes) if (overlapBox(tb, pb)) return false;
       for (const [cid, obox] of allCompBoxEntries) {{
-        if (cid !== selfPid && overlapBox(tb, obox)) return false;
+        if (overlapBox(tb, obox)) return false;
       }}
       for (const vp of viaPts) {{
         if (cx + tw / 2 > vp[0] - vp[2] && cx - tw / 2 < vp[0] + vp[2] && cy + th / 2 > vp[1] - vp[2] && cy - th / 2 < vp[1] + vp[2]) return false;
@@ -442,7 +507,7 @@ if (plan.auto_silkscreen !== false) {{
         const tw = rot === 90 ? h0 : w0;
         const th = rot === 90 ? w0 : h0;
         const cands = [];
-        for (const gap of [14, 28, 44, 64, 90]) {{
+        for (const gap of [10, 22, 36, 52, 74, 100]) {{
           for (const d of [0, -28, 28]) {{
             cands.push([midX + d, cb[3] + th / 2 + gap]);
             cands.push([midX + d, cb[1] - th / 2 - gap]);

@@ -79,18 +79,33 @@ def _build_comp_envelopes_mm(
         if lc and isinstance(lc.get("pad_bbox_mil"), (list, tuple)) and len(lc["pad_bbox_mil"]) == 4:
             ox = float(lc.get("x", 0.0)) * MIL_TO_MM
             oy = float(lc.get("y", 0.0)) * MIL_TO_MM
-            bb = [float(v) * MIL_TO_MM for v in lc["pad_bbox_mil"]]
-            # Add small body courtyard allowance (0.25mm) around pad bbox
+            pbb = [float(v) * MIL_TO_MM for v in lc["pad_bbox_mil"]]
+            raw_body = lc.get("body_bbox_mil")
+            if isinstance(raw_body, (list, tuple)) and len(raw_body) == 4:
+                bbb = [float(v) * MIL_TO_MM for v in raw_body]
+                bb = [min(pbb[0], bbb[0]), min(pbb[1], bbb[1]), max(pbb[2], bbb[2]), max(pbb[3], bbb[3])]
+            else:
+                bb = pbb
+            # Full physical body courtyard (prevents passives landing inside U5 brick / J1 housing / USB1 shell)
             left = max(0.8, (ox - bb[0]) + 0.25)
             bottom = max(0.8, (oy - bb[1]) + 0.25)
             right = max(0.8, (bb[2] - ox) + 0.25)
             top = max(0.8, (bb[3] - oy) + 0.25)
+            # Pad-only envelope kept separately for snap_component_to_edge (keeps copper pads inside outline while shells/antennas overhang cleanly)
+            p_left = max(0.8, (ox - pbb[0]) + 0.25)
+            p_bottom = max(0.8, (oy - pbb[1]) + 0.25)
+            p_right = max(0.8, (pbb[2] - ox) + 0.25)
+            p_top = max(0.8, (pbb[3] - oy) + 0.25)
             off = lc.get("center_offset_mil") or [0.0, 0.0]
             envs[des] = {
                 "left": round(left, 2),
                 "bottom": round(bottom, 2),
                 "right": round(right, 2),
                 "top": round(top, 2),
+                "pad_left": round(p_left, 2),
+                "pad_bottom": round(p_bottom, 2),
+                "pad_right": round(p_right, 2),
+                "pad_top": round(p_top, 2),
                 "offset_mm": [round(float(off[0]) * MIL_TO_MM, 2), round(float(off[1]) * MIL_TO_MM, 2)],
                 "from_live": True,
             }
@@ -329,13 +344,13 @@ def snap_component_to_edge(
     cx, cy = _get_xy_mm(comps[ref])
     e = edge.strip().lower()
     if e == "left":
-        cx = env["left"] - overhang_mm
+        cx = env.get("pad_left", env["left"]) - overhang_mm
     elif e == "right":
-        cx = bw - env["right"] + overhang_mm
+        cx = bw - env.get("pad_right", env["right"]) + overhang_mm
     elif e == "bottom":
-        cy = env["bottom"] - overhang_mm
+        cy = env.get("pad_bottom", env["bottom"]) - overhang_mm
     elif e == "top":
-        cy = bh - env["top"] + overhang_mm
+        cy = bh - env.get("pad_top", env["top"]) + overhang_mm
     else:
         return out, {"ok": False, "error": f"Invalid edge {edge!r}; expected left|right|top|bottom"}
     _set_xy_mm(comps[ref], cx, cy, rot=rot)
@@ -607,7 +622,7 @@ def auto_place_pcb(
     pads_data: Optional[Dict[str, Any]] = None,
     *,
     min_gap_mm: float = 0.50,
-    max_iters: int = 60,
+    max_iters: int = 120,
     pull_decoupling: bool = True,
     pin_aware: bool = True,
     shrink_wrap: bool = False,
@@ -650,7 +665,7 @@ def auto_place_pcb(
             if len(members) < 2:
                 continue
             is_h = ed in ("bottom", "top")
-            span = board_w_mm if is_h else board_h_mm
+            span = board_w_mm if is_h else min(board_h_mm, ant_y_mm + 2.0)
             members.sort(key=lambda r_e: (_get_xy_mm(comps[r_e])[0] if is_h else _get_xy_mm(comps[r_e])[1], r_e))
             sizes = [
                 (envs[r_e]["left"] + envs[r_e]["right"]) if is_h else (envs[r_e]["bottom"] + envs[r_e]["top"])
@@ -878,7 +893,7 @@ def auto_place_pcb(
             _set_xy_mm(comps[fp_ref], tx_in, ty_in)
 
     def _run_separation() -> None:
-        for _ in range(max_iters):
+        for it in range(max_iters):
             any_moved = False
             for r in refs:
                 _clamp_inside(r)
@@ -917,14 +932,42 @@ def auto_place_pcb(
                             w1, w2 = 0.5, 0.5
                         x1, y1 = _get_xy_mm(comps[r1])
                         x2, y2 = _get_xy_mm(comps[r2])
-                        if need_x <= need_y:
-                            sgn = -1.0 if x1 <= x2 else 1.0
-                            x1 += sgn * need_x * w1
-                            x2 -= sgn * need_x * w2
-                        else:
-                            sgn = -1.0 if y1 <= y2 else 1.0
-                            y1 += sgn * need_y * w1
-                            y2 -= sgn * need_y * w2
+                        # Check whether pushing along the primary axis would shove a movable part into a board wall
+                        # behind a fixed edge connector (wall-bounce trap: e.g. C26 pinned behind right-edge J4).
+                        def _edge_inward_push(r_fix: str, b_fix: Tuple[float, float, float, float], r_mob: str, xm: float, ym: float) -> Tuple[float, float, bool]:
+                            ed = str(comps[r_fix].get("edge") or "").lower()
+                            em = envs[r_mob]
+                            if ed == "right" and (xm >= (b_fix[0] + b_fix[2]) * 0.5 or need_x <= need_y):
+                                return min(xm, b_fix[0] - req_gap - em["right"] - 0.15), ym, True
+                            if ed == "left" and (xm <= (b_fix[0] + b_fix[2]) * 0.5 or need_x <= need_y):
+                                return max(xm, b_fix[2] + req_gap + em["left"] + 0.15), ym, True
+                            if ed == "bottom" and (ym <= (b_fix[1] + b_fix[3]) * 0.5 or need_y < need_x):
+                                return xm, max(ym, b_fix[3] + req_gap + em["bottom"] + 0.15), True
+                            if ed == "top" and (ym >= (b_fix[1] + b_fix[3]) * 0.5 or need_y < need_x):
+                                return xm, min(ym, b_fix[1] - req_gap - em["top"] - 0.15), True
+                            return xm, ym, False
+
+                        handled_edge = False
+                        if p1_fixed and not p2_fixed:
+                            x2, y2, handled_edge = _edge_inward_push(r1, b1, r2, x2, y2)
+                        elif p2_fixed and not p1_fixed:
+                            x1, y1, handled_edge = _edge_inward_push(r2, b2, r1, x1, y1)
+
+                        if not handled_edge:
+                            # Escape vertical/horizontal sandwich oscillations after iteration 25 by sliding laterally!
+                            use_x = (need_x <= need_y)
+                            if it >= 25 and (it % 4 == 0):
+                                use_x = not use_x
+                            if use_x:
+                                sgn = -1.0 if x1 < x2 else (1.0 if x1 > x2 else (-1.0 if (i % 2 == 0) else 1.0))
+                                step = min(need_x, 3.5) if (it >= 25 and it % 4 == 0) else need_x
+                                x1 += sgn * step * w1
+                                x2 -= sgn * step * w2
+                            else:
+                                sgn = -1.0 if y1 < y2 else (1.0 if y1 > y2 else (-1.0 if (i % 2 == 0) else 1.0))
+                                step = min(need_y, 3.5) if (it >= 25 and it % 4 == 0) else need_y
+                                y1 += sgn * step * w1
+                                y2 -= sgn * step * w2
                         _set_xy_mm(comps[r1], x1, y1)
                         _set_xy_mm(comps[r2], x2, y2)
                         _clamp_inside(r1)

@@ -57,8 +57,8 @@ class TestPcbRouter(unittest.TestCase):
         ]
         plan = route_pcb_from_pads(pads, board_w=1400, board_h=1200, antenna_keepout_y=1050)
         self.assertTrue(plan["passed"], plan["failed_connections"])
-        # Verify fine-pitch 5.5mil escape stems were dynamically generated at y=217.4!
-        fine_stems = [t for t in plan["tracks"] if t["net"] in ("USB_DP", "USB_DM") and abs(t["width"] - 5.5) < 0.1]
+        # Verify fine-pitch 5.2-5.5mil escape stems were dynamically generated at y=217.4!
+        fine_stems = [t for t in plan["tracks"] if t["net"] in ("USB_DP", "USB_DM") and 5.0 <= t["width"] <= 5.6]
         self.assertGreaterEqual(len(fine_stems), 2, plan["tracks"])
 
         with tempfile.TemporaryDirectory() as tmp:

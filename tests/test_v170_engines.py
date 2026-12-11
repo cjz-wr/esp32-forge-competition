@@ -685,6 +685,56 @@ class TestV171FieldBugFixes(unittest.TestCase):
             unpinched, _ = pcb_placer.auto_place_pcb(pinched_bp, pads_data=fake_w5500_pads)
             self.assertGreater(unpinched["components"]["U4"]["x"], 800.0, "W5500 should shift right away from J2/USB1 corner!")
 
+    def test_v182_body_bbox_edge_push_and_4l_drc0_router(self):
+        from scripts import pcb_placer, pcb_router
+
+        # 1. Physical body_bbox_mil separation pushes C22 cleanly outside U5 brick housing and C26 inward off right-edge J4
+        bp = {
+            "width_mm": 76.0,
+            "height_mm": 66.0,
+            "layers": 4,
+            "components": {
+                "J4": {"x": 2905.0, "y": 1000.0, "rot": 0, "edge": "right"},
+                "C26": {"x": 2925.0, "y": 1000.0, "rot": 0},
+                "U5": {"x": 1750.0, "y": 1005.0, "rot": 0},
+                "C22": {"x": 1750.0, "y": 1120.0, "rot": 0},
+            },
+        }
+        pads_data = {
+            "pads": [],
+            "components": [
+                {"des": "J4", "x": 2905.0, "y": 1000.0, "pad_bbox_mil": [2870.0, 650.0, 2940.0, 1350.0], "body_bbox_mil": [2850.0, 620.0, 2960.0, 1380.0]},
+                {"des": "C26", "x": 2925.0, "y": 1000.0, "pad_bbox_mil": [2905.0, 960.0, 2945.0, 1040.0], "body_bbox_mil": [2895.0, 950.0, 2955.0, 1050.0]},
+                {"des": "U5", "x": 1750.0, "y": 1005.0, "pad_bbox_mil": [1580.0, 970.0, 1920.0, 1040.0], "body_bbox_mil": [1505.0, 905.0, 1989.0, 1201.0]},
+                {"des": "C22", "x": 1750.0, "y": 1120.0, "pad_bbox_mil": [1690.0, 1090.0, 1810.0, 1150.0], "body_bbox_mil": [1680.0, 1080.0, 1820.0, 1160.0]},
+            ],
+        }
+        cleaned, rep = pcb_placer.auto_place_pcb(bp, pads_data=pads_data, pull_decoupling=False, pin_aware=False)
+        self.assertEqual(rep["after_overlaps"], 0, f"Expected 0 body_bbox overlaps, got {rep['after_score']}")
+        self.assertLess(cleaned["components"]["C26"]["x"], 2840.0, "C26 must be pushed strictly INWARD away from right-edge J4!")
+
+        # 2. 4L dense 10mil router keeps +3V3 strictly on Inner2 (zero surface bus clog), avoids NPTH slot hole, uses 20/12mil vias
+        pads_4l = [
+            {"des": "U1", "num": "1", "net": "+3V3", "x": 400.0, "y": 400.0, "layer": 1, "size": ["RECT", 24, 36, 0]},
+            {"des": "C1", "num": "1", "net": "+3V3", "x": 900.0, "y": 400.0, "layer": 1, "size": ["RECT", 24, 36, 0]},
+            {"des": "U1", "num": "2", "net": "GND", "x": 400.0, "y": 500.0, "layer": 1, "size": ["RECT", 24, 36, 0]},
+            {"des": "C1", "num": "2", "net": "GND", "x": 900.0, "y": 500.0, "layer": 1, "size": ["RECT", 24, 36, 0]},
+            {"des": "U1", "num": "3", "net": "SIG_A", "x": 300.0, "y": 700.0, "layer": 1, "size": ["RECT", 24, 36, 0]},
+            {"des": "C1", "num": "3", "net": "SIG_A", "x": 900.0, "y": 700.0, "layer": 1, "size": ["RECT", 24, 36, 0]},
+            {"des": "J2", "num": "NPTH", "net": "", "x": 600.0, "y": 700.0, "layer": 12, "size": ["RECT", 130, 130]},
+        ]
+        plan = pcb_router.route_pcb_from_pads(pads_4l, board_w=1400.0, board_h=1200.0, antenna_keepout_y=1100.0, grid_mil=10.0, layers=4)
+        self.assertTrue(plan["passed"], f"4L router failed: {plan['failed_connections']}")
+        # Verify SIG_A detoured cleanly around the NPTH cutout at (600, 700)
+        for tr in plan["tracks"]:
+            if tr["net"] == "SIG_A":
+                d_npth = pcb_router.seg_dist_to_rect(tr["x1"], tr["y1"], tr["x2"], tr["y2"], 600.0, 700.0, 65.0, 65.0)
+                self.assertGreaterEqual(d_npth, 12.0, f"SIG_A violated NPTH cutout clearance: {d_npth}mil on {tr}")
+        # Verify +3V3 was via-stitched to Inner2 (NOT routed as a long 500mil surface bus!)
+        v33_trks = [t for t in plan["tracks"] if t["net"] == "+3V3"]
+        self.assertTrue(all(abs(t["x2"] - t["x1"]) + abs(t["y2"] - t["y1"]) < 200.0 for t in v33_trks))
+        self.assertTrue(all(v["diameter"] == 20 and v["hole"] == 12 for v in plan["vias"]))
+
 
 if __name__ == "__main__":
     unittest.main()
