@@ -906,11 +906,15 @@ def auto_place_pcb(
                     gx = max(b2[0] - b1[2], b1[0] - b2[2])
                     gy = max(b2[1] - b1[3], b1[1] - b2[3])
                     # Fine-pitch 4-sided ICs (W5500 LQFP-48) need 3.8mm (~150mil) clearance from edge connectors
-                    # (USB1 / MagJack J2) so opposing fanout rows NEVER collide, and 2.2mm from passives!
+                    # (USB1 / MagJack J2) so opposing fanout rows NEVER collide, and 2.2mm from passives;
+                    # 16-pin USB-C connectors also need 2.8mm clearance from interior passives (e.g. VBUS cap C4)
+                    # so symmetric USB fanout arms (CC1/CC2/DP/DN) never get blocked on Round 1!
                     if (r1 in fine_pitch_ics and _is_edge_part(r2, comps[r2])) or (r2 in fine_pitch_ics and _is_edge_part(r1, comps[r1])):
                         req_gap = max(min_gap_mm, 3.8)
                     elif r1 in fine_pitch_ics or r2 in fine_pitch_ics:
                         req_gap = max(min_gap_mm, 2.2)
+                    elif (r1.upper().startswith("USB") and not _is_edge_part(r2, comps[r2])) or (r2.upper().startswith("USB") and not _is_edge_part(r1, comps[r1])):
+                        req_gap = max(min_gap_mm, 2.8)
                     else:
                         req_gap = min_gap_mm
                     if gx < req_gap and gy < req_gap:

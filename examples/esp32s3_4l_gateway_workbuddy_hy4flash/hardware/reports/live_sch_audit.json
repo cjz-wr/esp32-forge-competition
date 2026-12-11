@@ -1,0 +1,43 @@
+{
+  "kind": "sch",
+  "sheetSize": "A3",
+  "activePageIndex": 3,
+  "zones": [
+    {
+      "title": "SPI 屏显接口",
+      "x0": 30,
+      "y0": 560,
+      "x1": 1130,
+      "y1": 1100
+    }
+  ],
+  "longNames": [],
+  "ercPassed": false,
+  "electricalErcPassed": true,
+  "ercCount": 1,
+  "electricalErcCount": 0,
+  "ercDetails": [
+    {
+      "type": "warn",
+      "rule": "ATTRMATCHCODE",
+      "primitives": [
+        {
+          "primitiveId": "b6cf6ab0facf413e",
+          "sheet": "59e2218058b4b399",
+          "name": "LED1($1I35)"
+        },
+        {
+          "primitiveId": "5785301514eeafbc",
+          "sheet": "1750ad073ed5a4e7",
+          "name": "J3($2I24)"
+        }
+      ]
+    }
+  ],
+  "overlaps": {
+    "pageUuid": "5d54ae19d49e513e",
+    "checkedCount": 5,
+    "overlaps": [],
+    "uncheckedComponents": []
+  }
+}

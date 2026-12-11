@@ -713,6 +713,26 @@ class TestV171FieldBugFixes(unittest.TestCase):
         self.assertEqual(rep["after_overlaps"], 0, f"Expected 0 body_bbox overlaps, got {rep['after_score']}")
         self.assertLess(cleaned["components"]["C26"]["x"], 2840.0, "C26 must be pushed strictly INWARD away from right-edge J4!")
 
+        # 1b. Fine-pitch USB-C connector keeps >= 2.6mm fanout corridor clear of nearby VBUS cap C4 on Round 1
+        usb_bp = {
+            "width_mm": 76.0,
+            "height_mm": 66.0,
+            "layers": 4,
+            "components": {
+                "USB1": {"x": 500.0, "y": 150.0, "rot": 0, "edge": "bottom"},
+                "C4": {"x": 500.0, "y": 320.0, "rot": 0},
+            },
+        }
+        usb_pads = {
+            "pads": [],
+            "components": [
+                {"des": "USB1", "x": 500.0, "y": 150.0, "pad_bbox_mil": [320.0, 20.0, 680.0, 280.0], "body_bbox_mil": [305.0, -30.0, 695.0, 290.0]},
+                {"des": "C4", "x": 500.0, "y": 320.0, "pad_bbox_mil": [440.0, 290.0, 560.0, 350.0], "body_bbox_mil": [430.0, 285.0, 570.0, 355.0]},
+            ],
+        }
+        usb_cleaned, _ = pcb_placer.auto_place_pcb(usb_bp, pads_data=usb_pads, pull_decoupling=False, pin_aware=False)
+        self.assertGreater(usb_cleaned["components"]["C4"]["y"], 400.0, "C4 must clear USB1 2.8mm inward fanout corridor!")
+
         # 2. 4L dense 10mil router keeps +3V3 strictly on Inner2 (zero surface bus clog), avoids NPTH slot hole, uses 20/12mil vias
         pads_4l = [
             {"des": "U1", "num": "1", "net": "+3V3", "x": 400.0, "y": 400.0, "layer": 1, "size": ["RECT", 24, 36, 0]},

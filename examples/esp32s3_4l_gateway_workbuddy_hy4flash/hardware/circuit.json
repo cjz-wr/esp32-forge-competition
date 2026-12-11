@@ -1,0 +1,70 @@
+{
+  "project_name": "ESP32-S3 Industrial Gateway",
+  "layers": 4,
+  "assembly_mode": "discrete_smt",
+  "groups": {
+    "MCU": "主控 ESP32-S3",
+    "USB": "USB Type-C 下载调试",
+    "PWR_24V": "24V 工业电源输入",
+    "PWR_3V3": "3V3 电源",
+    "ETH": "W5500 以太网",
+    "RS485": "隔离 RS485",
+    "DISPLAY": "SPI 屏显接口"
+  },
+  "uses": [
+    {
+      "block": "esp32s3_core",
+      "group": "MCU",
+      "gpio": {
+        "4": "SPI_SCK",
+        "5": "SPI_MOSI",
+        "6": "ETH_MISO",
+        "7": "ETH_CS",
+        "8": "ETH_RST",
+        "9": "ETH_INT",
+        "10": "LCD_RST",
+        "11": "LCD_DC",
+        "12": "LCD_CS",
+        "15": "LCD_BL",
+        "17": "RS485_RX",
+        "18": "RS485_TX",
+        "19": "RS485_DE"
+      }
+    },
+    {
+      "block": "typec_5v_cc",
+      "group": "USB",
+      "ports": {
+        "VBUS": "+5V"
+      }
+    },
+    {
+      "block": "buck_24v_5v",
+      "group": "PWR_24V"
+    },
+    {
+      "block": "ldo_5v_3v3",
+      "group": "PWR_3V3"
+    },
+    {
+      "block": "w5500_magjack",
+      "group": "ETH",
+      "ports": {
+        "SCK": "SPI_SCK",
+        "MOSI": "SPI_MOSI"
+      }
+    },
+    {
+      "block": "rs485_iso",
+      "group": "RS485"
+    },
+    {
+      "block": "spi_display_hdr",
+      "group": "DISPLAY",
+      "ports": {
+        "SCK": "SPI_SCK",
+        "MOSI": "SPI_MOSI"
+      }
+    }
+  ]
+}
