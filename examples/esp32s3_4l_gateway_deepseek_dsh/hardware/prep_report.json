@@ -1,0 +1,135 @@
+{
+  "ok": true,
+  "elapsed_sec": 9.63,
+  "project_name": "ESP32S3-W5500-RS485-GW",
+  "sessionId": "400ca2f5-7baa-46e7-8272-68897b0c5add",
+  "eda": {
+    "ok": true,
+    "sessionId": "400ca2f5-7baa-46e7-8272-68897b0c5add",
+    "opened_new_session": true,
+    "mode": "half_offline",
+    "open_status": "ok",
+    "init_attempts": 1,
+    "ready": true,
+    "projectUuid": "270bb77ad58175d25ee676cb4bfa03fa7342c397d3f99ad0a1afb7027314be79",
+    "projectName": "ESP32S3-W5500-RS485-GW",
+    "boardCount": 1,
+    "schPageUuid": "9c6f9c4c88ec3ff5",
+    "pcbUuid": "1782afab4bb9348a"
+  },
+  "blocks": {
+    "ok": true,
+    "matched": [
+      {
+        "block": "esp32s3_core",
+        "summary": "ESP32-S3-WROOM-1-N16R8 minimum system (EN RC delay, BOOT/RST tact switches, 3V3 decoupling)",
+        "part_count": 7,
+        "ports": {
+          "3V3": "+3V3",
+          "GND": "GND",
+          "USB_DN": "USB_DN",
+          "USB_DP": "USB_DP",
+          "EN": "ESP_EN",
+          "IO0": "ESP_BOOT"
+        }
+      },
+      {
+        "block": "w5500_magjack",
+        "summary": "W5500 SPI Ethernet + HR911105A MagJack + 25MHz crystal + 49.9R terminations + 12.4k EXRES1",
+        "part_count": 18,
+        "ports": {
+          "3V3": "+3V3",
+          "GND": "GND",
+          "SCK": "ETH_SCK",
+          "MOSI": "ETH_MOSI",
+          "MISO": "ETH_MISO",
+          "CS": "ETH_CS",
+          "RST": "ETH_RST",
+          "INT": "ETH_INT"
+        }
+      },
+      {
+        "block": "rs485_iso",
+        "summary": "Isolated RS485 (B0505S-1WR3 + CA-IS3082WX + switchable 120R term + PSM712 TVS + KF301-3P)",
+        "part_count": 10,
+        "ports": {
+          "5V": "+5V",
+          "3V3": "+3V3",
+          "GND": "GND",
+          "RXD": "RS485_RX",
+          "TXD": "RS485_TX",
+          "DE": "RS485_DE"
+        }
+      },
+      {
+        "block": "spi_display_hdr",
+        "summary": "8-pin 2.54mm SPI TFT display header + decoupling + AO3400A backlight PWM FET",
+        "part_count": 5,
+        "ports": {
+          "3V3": "+3V3",
+          "GND": "GND",
+          "SCK": "LCD_SCK",
+          "MOSI": "LCD_MOSI",
+          "RST": "LCD_RST",
+          "DC": "LCD_DC",
+          "CS": "LCD_CS",
+          "BL_PWM": "LCD_BL"
+        }
+      },
+      {
+        "block": "ldo_5v_3v3",
+        "summary": "5V -> 3.3V 1A LDO (AMS1117-3.3 + 10uF/22uF/100nF + green PWR LED)",
+        "part_count": 7,
+        "ports": {
+          "VIN": "+5V",
+          "VOUT": "+3V3",
+          "GND": "GND"
+        }
+      },
+      {
+        "block": "buck_24v_5v",
+        "summary": "Industrial 24V DC input -> 5V/3A Buck (KF301-2P + SMBJ24A TVS + SS54 + TPS54302DDCR + 10uH)",
+        "part_count": 14,
+        "ports": {
+          "VIN_24V": "VIN_24V",
+          "VOUT_5V": "+5V",
+          "GND": "GND"
+        }
+      },
+      {
+        "block": "typec_5v_cc",
+        "summary": "USB Type-C 16P 5V sink with dual 5.1k CC pulldowns, SRV05-4 ESD guard, and VBUS bulk cap",
+        "part_count": 5,
+        "ports": {
+          "VBUS": "VBUS",
+          "GND": "GND",
+          "DN": "USB_DN",
+          "DP": "USB_DP"
+        }
+      }
+    ],
+    "unknown": [],
+    "available_blocks": [
+      "esp32s3_core",
+      "esp32c3_core",
+      "typec_5v_cc",
+      "tp4056_dw01_lipo",
+      "buck_24v_5v",
+      "ldo_5v_3v3",
+      "w5500_magjack",
+      "rs485_iso",
+      "rs485_noniso",
+      "spi_display_hdr"
+    ]
+  },
+  "inspected_parts": {
+    "ok": true,
+    "count": 0,
+    "cache_hits": 0,
+    "needs_datasheet_parts": [],
+    "skip_web_search_recommended": true,
+    "parts": []
+  },
+  "needs_datasheet_parts": [],
+  "skip_web_search_recommended": true
+}

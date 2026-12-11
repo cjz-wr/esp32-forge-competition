@@ -30,16 +30,21 @@
 
 > 完整 4 张 A3 原理图、原生 ERC/DRC 报告、6 层 Gerber/BOM/CPL 制造包与嘉立创盘中孔打板指南见 [`examples/h618_card_computer/`](examples/h618_card_computer/)。
 
-### 跨平台极速与 4 层复杂工业板实机范例（WorkBuddy `hy4flash` & DeepSeek Harness）
+### 跨平台极速与 4 层复杂工业板实机范例（WorkBuddy `hy4flash` & DeepSeek Harness `dsh`）
 
-为验证本 Skill 对**轻量快模型与不同 Agent 宿主**的零坐标一键成板与复杂 4 层工业板自主闭环能力，我们在 **Tencent WorkBuddy（`Hunyuan 4 Flash`）** 与 **DeepSeek Harness（`dsh`）** 上实机跑通了 **4 层 66 器件工业网关** 与 **2 层 555 锂电呼吸灯** 全套工程：
+为验证本 Skill 对**不同模型与不同 Agent 宿主**的零坐标一键成板与复杂 4 层工业板自主闭环能力，我们在 **Tencent WorkBuddy（`Hunyuan 4 Flash`）** 与 **DeepSeek Harness（`dsh`）** 上均独立实机跑通了 **4 层 66~73 器件工业网关** 与 **2 层 555 锂电呼吸灯** 全套工程（**零偷看、零手画、全部 `DRC=0` 导出可下单制造包**）：
 
-| WorkBuddy (`hy4flash`) · **12 分 16 秒 4 层工业网关**（`80×70mm` / 66 器件 / 3 页 A3 `ERC=0` / 4L `DRC=0`） | WorkBuddy (`hy4flash`) · **1 分 58 秒 555 极速直出**（`50×40mm` / 24 器件 / `ERC=0, DRC=0`） | DeepSeek Harness (`dsh`) · **双 555 真 PWM + 锂电全保护**（`66×50mm` / 39 器件 / `ERC=0, DRC=0`） |
-| :---: | :---: | :---: |
-| ![WorkBuddy 4L 工业网关 2D 渲染](examples/esp32s3_4l_gateway_workbuddy_hy4flash/hardware/reports/pcb_2d_preview.png) | ![WorkBuddy 555 2D 渲染](examples/555_breath_workbuddy_hy4flash/hardware/reports/pcb_2d_preview.png) | ![DeepSeek 555 2D 渲染](examples/555_breath_deepseek_dsh/docs/board_2d_top.png) |
+| WorkBuddy (`hy4flash`) · **12 分 16 秒 4 层工业网关**（`80×70mm` / 66 器件 / 3 页 A3 `ERC=0` / 4L `DRC=0`） | DeepSeek Harness (`dsh`) · **4 层 73 器件工业网关**（`82×78mm` / SS34 防倒灌 + 3 状态灯 / 4L `DRC=0`） |
+| :---: | :---: |
+| ![WorkBuddy 4L 工业网关 2D 渲染](examples/esp32s3_4l_gateway_workbuddy_hy4flash/hardware/reports/pcb_2d_preview.png) | ![DeepSeek 4L 工业网关 2D 渲染](examples/esp32s3_4l_gateway_deepseek_dsh/hardware/reports/pcb_2d_preview.png) |
+
+| WorkBuddy (`hy4flash`) · **1 分 58 秒 555 极速直出**（`50×40mm` / 24 器件 / `ERC=0, DRC=0`） | DeepSeek Harness (`dsh`) · **双 555 真 PWM + 锂电全保护**（`66×50mm` / 39 器件 / `ERC=0, DRC=0`） |
+| :---: | :---: |
+| ![WorkBuddy 555 2D 渲染](examples/555_breath_workbuddy_hy4flash/hardware/reports/pcb_2d_preview.png) | ![DeepSeek 555 2D 渲染](examples/555_breath_deepseek_dsh/docs/board_2d_top.png) |
 
 > 完整零坐标 `circuit.json`、原理图/PCB 蓝图、原生 ERC/DRC 实测 JSON、Gerber/BOM/CPL 制造包与复现记录见：
-> - **4 层复杂工业网关（WorkBuddy `hy4flash`，`ESP32-S3 + W5500 + 隔离 RS485 + SPI 屏 + 24V Buck`，12 分 16 秒全自主 `ERC=0, DRC=0`）**：[`examples/esp32s3_4l_gateway_workbuddy_hy4flash/`](examples/esp32s3_4l_gateway_workbuddy_hy4flash/)
+> - **4 层工业网关 · WorkBuddy `hy4flash`（`ESP32-S3 + W5500 + 隔离 RS485 + SPI 屏 + 24V Buck`，12 分 16 秒全自主 `ERC=0, DRC=0`）**：[`examples/esp32s3_4l_gateway_workbuddy_hy4flash/`](examples/esp32s3_4l_gateway_workbuddy_hy4flash/)
+> - **4 层工业网关 · DeepSeek Harness `dsh`（73 器件原创方案：新增 SS34 防倒灌 + 3 路状态指示灯 + `pinmap_auto.json`，4L `DRC=0` 零飞线）**：[`examples/esp32s3_4l_gateway_deepseek_dsh/`](examples/esp32s3_4l_gateway_deepseek_dsh/)（含 [完整设计说明](examples/esp32s3_4l_gateway_deepseek_dsh/hardware/README.md)）
 > - **极速紧凑参考板（WorkBuddy `hy4flash`，98 秒出板）**：[`examples/555_breath_workbuddy_hy4flash/`](examples/555_breath_workbuddy_hy4flash/)
 > - **完整保护参考板（DeepSeek Harness `dsh`，双 `TLC555` + `DW01A/FS8205A`）**：[`examples/555_breath_deepseek_dsh/`](examples/555_breath_deepseek_dsh/)（含 [工程说明与 BOM](examples/555_breath_deepseek_dsh/docs/README.md)）
 
@@ -71,7 +76,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（103 项确定性规则、零坐标多页编译、真实外壳包围盒与 NPTH 槽孔避让、4 层 20/12mil 过孔确定性路由、丝印、三档流水线、高速 SI/PI 与 DFM 基准测试）
+# 1. 运行全量单元测试（107 项确定性规则、零坐标多页编译、真 GPIO 引脚表导出、真实外壳包围盒与 NPTH 槽孔避让、4 层 20/12mil 过孔确定性路由、丝印、三档流水线、高速 SI/PI 与 DFM 基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）

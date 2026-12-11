@@ -1,0 +1,159 @@
+{
+  "mcu_family": "ESP32-S3",
+  "mcu_model": "ESP32-S3-WROOM-1-N16R8",
+  "mcu_lcsc": "C2913202",
+  "mcu_ref": "U1",
+  "locked_pins": [
+    "GPIO19",
+    "GPIO20"
+  ],
+  "i2c_board_pullups_enabled": false,
+  "signals": [
+    {
+      "name": "RUN_LED",
+      "gpio": "GPIO4",
+      "physical_pin": "4",
+      "block_id": "LED",
+      "direction": "output",
+      "bus_type": "gpio"
+    },
+    {
+      "name": "BUS_LED",
+      "gpio": "GPIO5",
+      "physical_pin": "5",
+      "block_id": "LED",
+      "direction": "output",
+      "bus_type": "gpio"
+    },
+    {
+      "name": "ERR_LED",
+      "gpio": "GPIO6",
+      "physical_pin": "6",
+      "block_id": "LED",
+      "direction": "output",
+      "bus_type": "gpio"
+    },
+    {
+      "name": "RS485_TX",
+      "gpio": "GPIO17",
+      "physical_pin": "10",
+      "block_id": "RS485",
+      "direction": "output",
+      "bus_type": "uart"
+    },
+    {
+      "name": "RS485_RX",
+      "gpio": "GPIO18",
+      "physical_pin": "11",
+      "block_id": "RS485",
+      "direction": "input",
+      "bus_type": "uart"
+    },
+    {
+      "name": "RS485_DE",
+      "gpio": "GPIO8",
+      "physical_pin": "12",
+      "block_id": "RS485",
+      "direction": "output",
+      "bus_type": "gpio"
+    },
+    {
+      "name": "USB_DN",
+      "gpio": "GPIO19",
+      "physical_pin": "13",
+      "block_id": "USB",
+      "direction": "bidir",
+      "bus_type": "usb",
+      "locked": true
+    },
+    {
+      "name": "USB_DP",
+      "gpio": "GPIO20",
+      "physical_pin": "14",
+      "block_id": "USB",
+      "direction": "bidir",
+      "bus_type": "usb",
+      "locked": true
+    },
+    {
+      "name": "ETH_RST",
+      "gpio": "GPIO9",
+      "physical_pin": "17",
+      "block_id": "ETH",
+      "direction": "output",
+      "bus_type": "gpio"
+    },
+    {
+      "name": "ETH_CS",
+      "gpio": "GPIO10",
+      "physical_pin": "18",
+      "block_id": "ETH",
+      "direction": "output",
+      "bus_type": "spi"
+    },
+    {
+      "name": "ETH_MOSI",
+      "gpio": "GPIO11",
+      "physical_pin": "19",
+      "block_id": "ETH",
+      "direction": "output",
+      "bus_type": "spi"
+    },
+    {
+      "name": "ETH_SCK",
+      "gpio": "GPIO12",
+      "physical_pin": "20",
+      "block_id": "ETH",
+      "direction": "output",
+      "bus_type": "spi"
+    },
+    {
+      "name": "ETH_MISO",
+      "gpio": "GPIO13",
+      "physical_pin": "21",
+      "block_id": "ETH",
+      "direction": "input",
+      "bus_type": "spi"
+    },
+    {
+      "name": "ETH_INT",
+      "gpio": "GPIO14",
+      "physical_pin": "22",
+      "block_id": "ETH",
+      "direction": "input",
+      "bus_type": "gpio"
+    },
+    {
+      "name": "LCD_CS",
+      "gpio": "GPIO21",
+      "physical_pin": "23",
+      "block_id": "DISPLAY",
+      "direction": "output",
+      "bus_type": "spi"
+    },
+    {
+      "name": "LCD_DC",
+      "gpio": "GPIO47",
+      "physical_pin": "24",
+      "block_id": "DISPLAY",
+      "direction": "output",
+      "bus_type": "gpio"
+    },
+    {
+      "name": "LCD_RST",
+      "gpio": "GPIO48",
+      "physical_pin": "25",
+      "block_id": "DISPLAY",
+      "direction": "output",
+      "bus_type": "gpio"
+    },
+    {
+      "name": "LCD_BL",
+      "gpio": "GPIO45",
+      "physical_pin": "26",
+      "block_id": "DISPLAY",
+      "direction": "pwm",
+      "bus_type": "pwm"
+    }
+  ]
+}

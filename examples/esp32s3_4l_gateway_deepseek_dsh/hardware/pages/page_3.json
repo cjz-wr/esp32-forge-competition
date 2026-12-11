@@ -1,0 +1,336 @@
+{
+  "sheet_size": "A3",
+  "page_index": 3,
+  "page_name": "P3_SPI 屏显接口",
+  "clear_existing_components": true,
+  "components": [
+    {
+      "ref": "J4",
+      "lcsc": "C492407",
+      "x": 160.0,
+      "y": 970.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "C27",
+      "lcsc": "C14663",
+      "x": 600.0,
+      "y": 1000.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "C28",
+      "lcsc": "C15850",
+      "x": 1050.0,
+      "y": 1000.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "R16",
+      "lcsc": "C25804",
+      "x": 150.0,
+      "y": 860.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "Q1",
+      "lcsc": "C20917",
+      "x": 600.0,
+      "y": 860.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "LED_RUN",
+      "lcsc": "C72043",
+      "x": 150.0,
+      "y": 580.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "R_LED_RUN",
+      "lcsc": "C21190",
+      "x": 490.0,
+      "y": 580.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "LED_BUS",
+      "lcsc": "C72041",
+      "x": 830.0,
+      "y": 580.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "R_LED_BUS",
+      "lcsc": "C21190",
+      "x": 1170.0,
+      "y": 580.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "LED_ERR",
+      "lcsc": "C2286",
+      "x": 150.0,
+      "y": 440.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "R_LED_ERR",
+      "lcsc": "C21190",
+      "x": 490.0,
+      "y": 440.0,
+      "rot": 0,
+      "mirror": false
+    }
+  ],
+  "zones": [
+    {
+      "title": "SPI 屏显接口",
+      "x": 30,
+      "y": 1100,
+      "w": 1100,
+      "h": 340,
+      "tx": 45,
+      "ty": 1078,
+      "refs": [
+        "J4",
+        "C27",
+        "C28",
+        "R16",
+        "Q1"
+      ]
+    },
+    {
+      "title": "运行状态指示",
+      "x": 30,
+      "y": 660,
+      "w": 1270,
+      "h": 300,
+      "tx": 45,
+      "ty": 638,
+      "refs": [
+        "LED_RUN",
+        "R_LED_RUN",
+        "LED_BUS",
+        "R_LED_BUS",
+        "LED_ERR",
+        "R_LED_ERR"
+      ]
+    }
+  ],
+  "wires": [],
+  "cross_labels": [
+    {
+      "net": "RUN_LED",
+      "pins": [
+        [
+          "R_LED_RUN",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "RUN_LED_A",
+      "pins": [
+        [
+          "R_LED_RUN",
+          "2"
+        ],
+        [
+          "LED_RUN",
+          "2"
+        ]
+      ]
+    },
+    {
+      "net": "BUS_LED",
+      "pins": [
+        [
+          "R_LED_BUS",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "BUS_LED_A",
+      "pins": [
+        [
+          "R_LED_BUS",
+          "2"
+        ],
+        [
+          "LED_BUS",
+          "2"
+        ]
+      ]
+    },
+    {
+      "net": "ERR_LED",
+      "pins": [
+        [
+          "R_LED_ERR",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "ERR_LED_A",
+      "pins": [
+        [
+          "R_LED_ERR",
+          "2"
+        ],
+        [
+          "LED_ERR",
+          "2"
+        ]
+      ]
+    },
+    {
+      "net": "ETH_SCK",
+      "pins": [
+        [
+          "J4",
+          "3"
+        ]
+      ]
+    },
+    {
+      "net": "ETH_MOSI",
+      "pins": [
+        [
+          "J4",
+          "4"
+        ]
+      ]
+    },
+    {
+      "net": "LCD_CS",
+      "pins": [
+        [
+          "J4",
+          "7"
+        ]
+      ]
+    },
+    {
+      "net": "LCD_DC",
+      "pins": [
+        [
+          "J4",
+          "6"
+        ]
+      ]
+    },
+    {
+      "net": "LCD_RST",
+      "pins": [
+        [
+          "J4",
+          "5"
+        ]
+      ]
+    },
+    {
+      "net": "LCD_BL",
+      "pins": [
+        [
+          "Q1",
+          "1"
+        ],
+        [
+          "R16",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "LCD_BL_K",
+      "pins": [
+        [
+          "J4",
+          "8"
+        ],
+        [
+          "Q1",
+          "3"
+        ]
+      ]
+    }
+  ],
+  "power_rails": [
+    {
+      "net": "+3V3",
+      "pins": [
+        [
+          "J4",
+          "2"
+        ],
+        [
+          "C27",
+          "1"
+        ],
+        [
+          "C28",
+          "1"
+        ]
+      ]
+    }
+  ],
+  "gnd_pins": [
+    [
+      "LED_RUN",
+      "1"
+    ],
+    [
+      "LED_BUS",
+      "1"
+    ],
+    [
+      "LED_ERR",
+      "1"
+    ],
+    [
+      "J4",
+      "1"
+    ],
+    [
+      "C27",
+      "2"
+    ],
+    [
+      "C28",
+      "2"
+    ],
+    [
+      "Q1",
+      "2"
+    ],
+    [
+      "R16",
+      "2"
+    ]
+  ],
+  "nc_pins": {},
+  "notes": [
+    "Page 3/3 — Cross-sheet signals linked via matching NetLabels."
+  ],
+  "title_block": {
+    "Title": "ESP32S3-W5500-RS485-GW",
+    "Version": "V1.0",
+    "Size": "A3",
+    "Drawed": "ESP32-Forge",
+    "Reviewed": "Auto-Compiled",
+    "Sheet": "3/3"
+  }
+}

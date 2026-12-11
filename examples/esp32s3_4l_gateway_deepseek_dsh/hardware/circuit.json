@@ -1,0 +1,122 @@
+{
+  "project_name": "ESP32S3-W5500-RS485-GW",
+  "layers": 4,
+  "assembly_mode": "discrete_smt",
+  "groups": {
+    "PWR24V": "24V 工业电源输入与降压",
+    "USB": "USB Type-C 调试供电",
+    "PWR3V3": "5V 转 3.3V 稳压",
+    "MCU": "主控 ESP32-S3",
+    "ETH": "W5500 以太网",
+    "RS485": "隔离 RS485 现场总线",
+    "DISPLAY": "SPI 屏显接口",
+    "LED": "运行状态指示"
+  },
+  "uses": [
+    {
+      "block": "buck_24v_5v",
+      "group": "PWR24V",
+      "ports": { "VIN_24V": "VIN_24V", "VOUT_5V": "+5V", "GND": "GND" }
+    },
+    {
+      "block": "typec_5v_cc",
+      "group": "USB",
+      "ports": { "VBUS": "VBUS", "GND": "GND", "DN": "USB_DN", "DP": "USB_DP" }
+    },
+    {
+      "block": "ldo_5v_3v3",
+      "group": "PWR3V3",
+      "ports": { "VIN": "+5V", "VOUT": "+3V3", "GND": "GND" }
+    },
+    {
+      "block": "esp32s3_core",
+      "group": "MCU",
+      "ports": {
+        "3V3": "+3V3",
+        "GND": "GND",
+        "USB_DN": "USB_DN",
+        "USB_DP": "USB_DP",
+        "EN": "ESP_EN",
+        "IO0": "ESP_BOOT"
+      },
+      "gpio": {
+        "20": "ETH_SCK",
+        "19": "ETH_MOSI",
+        "21": "ETH_MISO",
+        "18": "ETH_CS",
+        "17": "ETH_RST",
+        "22": "ETH_INT",
+        "23": "LCD_CS",
+        "24": "LCD_DC",
+        "25": "LCD_RST",
+        "26": "LCD_BL",
+        "10": "RS485_TX",
+        "11": "RS485_RX",
+        "12": "RS485_DE",
+        "4": "RUN_LED",
+        "5": "BUS_LED",
+        "6": "ERR_LED"
+      }
+    },
+    {
+      "block": "w5500_magjack",
+      "group": "ETH",
+      "ports": {
+        "3V3": "+3V3",
+        "GND": "GND",
+        "SCK": "ETH_SCK",
+        "MOSI": "ETH_MOSI",
+        "MISO": "ETH_MISO",
+        "CS": "ETH_CS",
+        "RST": "ETH_RST",
+        "INT": "ETH_INT"
+      }
+    },
+    {
+      "block": "rs485_iso",
+      "group": "RS485",
+      "ports": {
+        "5V": "+5V",
+        "3V3": "+3V3",
+        "GND": "GND",
+        "RXD": "RS485_RX",
+        "TXD": "RS485_TX",
+        "DE": "RS485_DE"
+      }
+    },
+    {
+      "block": "spi_display_hdr",
+      "group": "DISPLAY",
+      "ports": {
+        "3V3": "+3V3",
+        "GND": "GND",
+        "SCK": "ETH_SCK",
+        "MOSI": "ETH_MOSI",
+        "RST": "LCD_RST",
+        "DC": "LCD_DC",
+        "CS": "LCD_CS",
+        "BL_PWM": "LCD_BL"
+      }
+    }
+  ],
+  "parts": [
+    { "ref": "D1", "part": "ss34", "group": "USB", "role": "power_loop", "near": "USB1" },
+    { "ref": "LED_RUN", "part": "led_green_0603", "group": "LED", "role": "indicator", "edge": "bottom" },
+    { "ref": "R_LED_RUN", "part": "1k_0603", "group": "LED", "role": "series", "near": "LED_RUN" },
+    { "ref": "LED_BUS", "part": "led_blue_0603", "group": "LED", "role": "indicator", "edge": "bottom" },
+    { "ref": "R_LED_BUS", "part": "1k_0603", "group": "LED", "role": "series", "near": "LED_BUS" },
+    { "ref": "LED_ERR", "part": "led_red_0603", "group": "LED", "role": "indicator", "edge": "bottom" },
+    { "ref": "R_LED_ERR", "part": "1k_0603", "group": "LED", "role": "series", "near": "LED_ERR" }
+  ],
+  "nets": {
+    "VBUS": [["D1", "2"]],
+    "+5V": [["D1", "1"]],
+    "RUN_LED": [["U1", "4"], ["R_LED_RUN", "1"]],
+    "RUN_LED_A": [["R_LED_RUN", "2"], ["LED_RUN", "2"]],
+    "BUS_LED": [["U1", "5"], ["R_LED_BUS", "1"]],
+    "BUS_LED_A": [["R_LED_BUS", "2"], ["LED_BUS", "2"]],
+    "ERR_LED": [["U1", "6"], ["R_LED_ERR", "1"]],
+    "ERR_LED_A": [["R_LED_ERR", "2"], ["LED_ERR", "2"]],
+    "GND": [["LED_RUN", "1"], ["LED_BUS", "1"], ["LED_ERR", "1"]]
+  }
+}

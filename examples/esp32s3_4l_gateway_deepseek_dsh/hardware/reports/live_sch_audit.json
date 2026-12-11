@@ -1,0 +1,104 @@
+{
+  "kind": "sch",
+  "sheetSize": "A3",
+  "activePageIndex": 3,
+  "zones": [
+    {
+      "title": "SPI 屏显接口",
+      "x0": 30,
+      "y0": 760,
+      "x1": 1130,
+      "y1": 1100
+    },
+    {
+      "title": "运行状态指示",
+      "x0": 30,
+      "y0": 360,
+      "x1": 1300,
+      "y1": 660
+    }
+  ],
+  "longNames": [],
+  "ercPassed": false,
+  "electricalErcPassed": false,
+  "ercCount": 5,
+  "electricalErcCount": 4,
+  "ercDetails": [
+    {
+      "type": "warn",
+      "rule": "NETOBJECTONGRID",
+      "primitives": [
+        {
+          "primitiveId": "e9fdf76214f943c0",
+          "sheet": "0e6d19f0eee150d2",
+          "name": "LED_BUS"
+        }
+      ]
+    },
+    {
+      "type": "warn",
+      "rule": "NETOBJECTONGRID",
+      "primitives": [
+        {
+          "primitiveId": "cd79cc1c17ad512a",
+          "sheet": "0e6d19f0eee150d2",
+          "name": "GND"
+        }
+      ]
+    },
+    {
+      "type": "warn",
+      "rule": "NETOBJECTONGRID",
+      "primitives": [
+        {
+          "primitiveId": "0d8b139355ca1c24",
+          "sheet": "0e6d19f0eee150d2",
+          "name": "$3N90"
+        }
+      ]
+    },
+    {
+      "type": "warn",
+      "rule": "NETOBJECTONGRID",
+      "primitives": [
+        {
+          "primitiveId": "7f9e475a406416bc",
+          "sheet": "0e6d19f0eee150d2",
+          "name": "BUS_LED_A"
+        }
+      ]
+    },
+    {
+      "type": "warn",
+      "rule": "ATTRMATCHCODE",
+      "primitives": [
+        {
+          "primitiveId": "e4859565cf25e876",
+          "sheet": "9c6f9c4c88ec3ff5",
+          "name": "LED1($1I177)"
+        },
+        {
+          "primitiveId": "23b999cdeadc378b",
+          "sheet": "60d6d5f436ca7463",
+          "name": "J3($2I77)"
+        },
+        {
+          "primitiveId": "1406cbdbdffaa9ff",
+          "sheet": "0e6d19f0eee150d2",
+          "name": "LED_RUN($3I46)"
+        },
+        {
+          "primitiveId": "e9fdf76214f943c0",
+          "sheet": "0e6d19f0eee150d2",
+          "name": "LED_BUS($3I48)"
+        }
+      ]
+    }
+  ],
+  "overlaps": {
+    "pageUuid": "0e6d19f0eee150d2",
+    "checkedCount": 11,
+    "overlaps": [],
+    "uncheckedComponents": []
+  }
+}
