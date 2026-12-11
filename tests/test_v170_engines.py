@@ -1004,6 +1004,69 @@ class TestV184QualityGateAndPinmap(unittest.TestCase):
         hits = troubleshoot_tree.query_tree(["NETOBJECTONGRID"])
         self.assertTrue(any(h["id"] == "SCH-ERC-06" for h in hits), hits)
 
+    def test_v186_hollow_lqfp_staggered_cavity_and_usb_layer_split(self) -> None:
+        import math
+        import pcb_router
+
+        # Build a realistic 0.5mm (19.7mil) pitch 4-sided hollow LQFP (like W5500) with alternating GND / +3V3
+        # plus an ABAB interleaved USB-C 16P (B7-A6-A7-B6) on a 4-layer board -> MUST pass 100% with 0 failures!
+        pads = []
+        cx, cy, half = 1000.0, 900.0, 167.3
+        # 4 sides x 8 fine-pitch pads = 32 pads (no center thermal pad -> hollow cavity!)
+        for idx in range(8):
+            off = -68.95 + idx * 19.7
+            # Bottom side: alternating GND, +3V3, signals
+            b_net = "GND" if idx in (1, 5) else ("+3V3" if idx in (2, 4) else f"SIG_B{idx}")
+            pads.append({"des": "U4", "num": str(idx + 1), "net": b_net, "x": round(cx + off, 1), "y": round(cy - half, 1), "layer": 1, "size": ["OVAL", 10.6, 59.1]})
+            # Right side: dense alternating GND / +3V3 (like W5500 pins 14/15/16/17!)
+            r_net = "GND" if idx in (1, 3) else ("+3V3" if idx in (2, 4) else f"SIG_R{idx}")
+            pads.append({"des": "U4", "num": str(idx + 9), "net": r_net, "x": round(cx + half, 1), "y": round(cy + off, 1), "layer": 1, "size": ["OVAL", 59.1, 10.6]})
+            # Top side: adjacent +3V3 & GND (like W5500 pins 28 & 29!)
+            t_net = "+3V3" if idx == 3 else ("GND" if idx == 4 else f"SIG_T{idx}")
+            pads.append({"des": "U4", "num": str(idx + 17), "net": t_net, "x": round(cx - off, 1), "y": round(cy + half, 1), "layer": 1, "size": ["OVAL", 10.6, 59.1]})
+            # Left side: 3 adjacent +3V3 + GND (like W5500 pins 43/44/45/48!)
+            l_net = "+3V3" if idx in (2, 3, 4) else ("GND" if idx == 6 else f"SIG_L{idx}")
+            pads.append({"des": "U4", "num": str(idx + 25), "net": l_net, "x": round(cx - half, 1), "y": round(cy - off, 1), "layer": 1, "size": ["OVAL", 59.1, 10.6]})
+        # Connect one signal on each side to a destination pad
+        pads.extend([
+            {"des": "J1", "num": "1", "net": "SIG_B0", "x": 400.0, "y": 500.0, "layer": 1, "size": ["RECT", 32, 36, 0]},
+            {"des": "J1", "num": "2", "net": "SIG_R0", "x": 1500.0, "y": 800.0, "layer": 1, "size": ["RECT", 32, 36, 0]},
+            {"des": "J1", "num": "3", "net": "SIG_T0", "x": 1000.0, "y": 1400.0, "layer": 1, "size": ["RECT", 32, 36, 0]},
+            {"des": "J1", "num": "4", "net": "SIG_L0", "x": 400.0, "y": 900.0, "layer": 1, "size": ["RECT", 32, 36, 0]},
+            {"des": "C1", "num": "1", "net": "+3V3", "x": 600.0, "y": 600.0, "layer": 1, "size": ["RECT", 32, 36, 0]},
+            {"des": "C1", "num": "2", "net": "GND", "x": 660.0, "y": 600.0, "layer": 1, "size": ["RECT", 32, 36, 0]},
+        ])
+        # ABAB interleaved USB-C 16P (B7-A6-A7-B6) at bottom edge + MCU targets
+        pads.extend([
+            {"des": "USB1", "num": "A4B9", "net": "+5V", "x": 404.7, "y": 263.5, "layer": 1, "size": ["RECT", 20.0, 51.2, 0]},
+            {"des": "USB1", "num": "A5", "net": "CC1", "x": 450.0, "y": 263.5, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "B7", "net": "USB_DN", "x": 469.7, "y": 263.5, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "A6", "net": "USB_DP", "x": 489.4, "y": 263.5, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "A7", "net": "USB_DN", "x": 509.0, "y": 263.5, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "B6", "net": "USB_DP", "x": 528.7, "y": 263.5, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "B5", "net": "CC2", "x": 568.1, "y": 263.5, "layer": 1, "size": ["RECT", 11.8, 51.2, 0]},
+            {"des": "USB1", "num": "B4A9", "net": "+5V", "x": 593.7, "y": 263.5, "layer": 1, "size": ["RECT", 20.0, 51.2, 0]},
+            {"des": "U1", "num": "13", "net": "USB_DN", "x": 900.0, "y": 1450.0, "layer": 1, "size": ["RECT", 35, 35, 0]},
+            {"des": "U1", "num": "14", "net": "USB_DP", "x": 960.0, "y": 1450.0, "layer": 1, "size": ["RECT", 35, 35, 0]},
+        ])
+        plan = pcb_router.route_pcb_from_pads(
+            pads, board_w=1800.0, board_h=1600.0, antenna_keepout_y=1520.0, grid_mil=10.0, layers=4, inner_power_net="+3V3"
+        )
+        self.assertTrue(plan["passed"], f"Hollow LQFP + USB-C 4L router failed: {plan['failed_connections']}")
+        # Verify hollow cavity vias were placed inside U4's empty interior for both GND and +3V3!
+        cavity_vias = [
+            v for v in plan["vias"]
+            if (cx - 135.0 <= v["x"] <= cx + 135.0 and cy - 135.0 <= v["y"] <= cy + 135.0)
+        ]
+        self.assertGreaterEqual(len([v for v in cavity_vias if v["net"] == "GND"]), 4)
+        self.assertGreaterEqual(len([v for v in cavity_vias if v["net"] == "+3V3"]), 6)
+        # Verify ALL foreign cavity vias maintain >= 26.0mil center-to-center spacing (20mil OD + >= 6mil DRC!)
+        for i in range(len(cavity_vias)):
+            for j in range(i + 1, len(cavity_vias)):
+                if cavity_vias[i]["net"] != cavity_vias[j]["net"]:
+                    d_vv = math.hypot(cavity_vias[i]["x"] - cavity_vias[j]["x"], cavity_vias[i]["y"] - cavity_vias[j]["y"])
+                    self.assertGreaterEqual(d_vv, 26.0, f"Foreign cavity vias too close: {d_vv:.2f}mil")
+
 
 if __name__ == "__main__":
     unittest.main()

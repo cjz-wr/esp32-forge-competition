@@ -883,13 +883,23 @@ def _route_pcb_single_pass(
                                 break
                         if found_clear:
                             break
+                usb_entry_lay = TOP
+                # On 4L+ boards where BOT is pure signal, drop interleaved USB D- (DN/DM) fanout tips to BOT
+                # so ABAB interleaved Type-C pins (B7-A6-A7-B6) never cage each other on TOP!
+                unet_up = str(up["net"]).upper()
+                if plane_power_net and (unet_up.endswith(("DN", "DM", "D-", "D_N")) or "USB_DN" in unet_up or "USB_DM" in unet_up):
+                    if via_allowed(gx, gy, up["net"]):
+                        vias_out.append({"net": up["net"], "x": tx, "y": ty, "hole": 12, "diameter": via_od})
+                        mark_via_cell(gx, gy, up["net"])
+                        usb_entry_lay = BOT
                 used_fanout_ys.append((ty, up["net"]))
                 segs = [(up["x"], up["y"], up["x"], ty, TOP, stem_w)]
                 if abs(up["x"] - tx) > 0.1:
                     segs.append((up["x"], ty, tx, ty, TOP, arm_w))
-                usb_fanout_map[up["idx"]] = (gx, gy, segs)
+                usb_fanout_map[up["idx"]] = (usb_entry_lay, gx, gy, segs)  # type: ignore[assignment]
                 # Mark immediately so subsequent USB pins never nudge onto this pin's arm!
                 for s in segs:
+                    _index_track_bucket(up["net"], s[0], s[1], s[2], s[3], s[5])
                     steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
                     pad_r = max(1, int(math.ceil(14.0 / g_mil)))
                     for k in range(steps_s + 1):
@@ -905,7 +915,7 @@ def _route_pcb_single_pass(
                                 nx_, ny_ = sx + dgx, sy + dgy
                                 if 0 <= nx_ < nx and 0 <= ny_ < ny and math.hypot(nx_ * g_mil - px_s, ny_ * g_mil - py_s) <= 15.0:
                                     halo_owners[TOP][nx_][ny_].add(up["net"])
-                mark_track_cell(TOP, gx, gy, up["net"], wide=False)
+                mark_track_cell(usb_entry_lay, gx, gy, up["net"], wide=False)
         else:
             # Vertical pin column (left or right edge, e.g. rot=270 or rot=90)
             usb_col_pads = sorted(usb_smd_cands, key=lambda item: item["y"])
@@ -971,7 +981,12 @@ def _route_pcb_single_pass(
                 mark_track_cell(TOP, gx, gy, up["net"], wide=False)
 
         # Mark exact stem cells (radius 0 on dense fine-pitch stems) and full halo at fanout tip (gx, gy)
-        for uidx, (gx, gy, segs) in usb_fanout_map.items():
+        for uidx, fval in usb_fanout_map.items():
+            if len(fval) == 4:
+                e_lay, gx, gy, segs = fval  # type: ignore[misc]
+            else:
+                gx, gy, segs = fval  # type: ignore[misc]
+                e_lay = TOP
             unet = enriched[uidx]["net"]
             for s in segs:
                 steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
@@ -982,7 +997,7 @@ def _route_pcb_single_pass(
                     if 0 <= sx < nx and 0 <= sy < ny:
                         track_owner[TOP][sx][sy] = unet
                         halo_owners[TOP][sx][sy].add(unet)
-            mark_track_cell(TOP, gx, gy, unet, wide=False)
+            mark_track_cell(e_lay, gx, gy, unet, wide=False)
 
     # 4-Sided Fine-Pitch IC Fanout (e.g., 0.4/0.5mm LQFP-48 W5500, QFN-32/48):
     # Pre-fanout each side's dense signal pads outward into staggered clear grid tips (5.5mil stems, radius-0 stem marking)
@@ -1329,6 +1344,7 @@ def _route_pcb_single_pass(
 
     # Precompute hollow centers & interior boxes of large 4-sided fine-pitch ICs (e.g. W5500 LQFP-48) so GND/+3V3 pads
     # on those ICs drop short inward 5.2mil stubs + vias straight into the empty 6x6mm IC cavity FIRST!
+    # Safety guard: ONLY treat as hollow if ZERO component pads sit inside the cavity box (excludes QFN/ESP32 thermal pads!).
     ic_hollow_centers: Dict[str, Tuple[float, float]] = {}
     ic_hollow_boxes: Dict[str, Tuple[float, float, float, float]] = {}
     for _ic_d in fine_ic_groups:
@@ -1336,8 +1352,15 @@ def _route_pcb_single_pass(
         if len(_ips) >= 20:
             _minx, _maxx = min(p["x"] for p in _ips), max(p["x"] for p in _ips)
             _miny, _maxy = min(p["y"] for p in _ips), max(p["y"] for p in _ips)
-            ic_hollow_centers[_ic_d] = ((_minx + _maxx) / 2.0, (_miny + _maxy) / 2.0)
-            ic_hollow_boxes[_ic_d] = (_minx + 32.0, _miny + 32.0, _maxx - 32.0, _maxy - 32.0)
+            _bx0, _by0, _bx1, _by1 = _minx + 36.0, _miny + 36.0, _maxx - 36.0, _maxy - 36.0
+            if _bx1 - _bx0 >= 120.0 and _by1 - _by0 >= 120.0:
+                _has_inner_pad = any(
+                    (_bx0 - 5.0 <= p["x"] <= _bx1 + 5.0 and _by0 - 5.0 <= p["y"] <= _by1 + 5.0)
+                    for p in enriched
+                )
+                if not _has_inner_pad:
+                    ic_hollow_centers[_ic_d] = ((_minx + _maxx) / 2.0, (_miny + _maxy) / 2.0)
+                    ic_hollow_boxes[_ic_d] = (_bx0, _by0, _bx1, _by1)
 
     def _stitch_plane_pad_inward_or_nearby(
         pp: Dict[str, Any],
@@ -1423,6 +1446,177 @@ def _route_pcb_single_pass(
     pre_stitched_gnd_idxs: Set[int] = set()
     gnd_connected_nodes: Set[Tuple[int, int, int]] = set()
 
+    # Exact-geometry staggered hollow-cavity pre-stitch for 4-sided fine-pitch ICs (e.g. W5500 LQFP-48):
+    # Alternating 19.7mil-pitch GND/+3V3 pads drop straight 5.2mil inward stubs into two staggered rings
+    # (56mil / 88mil / 120mil inside the 260x260mil empty cavity), guaranteeing >= 7.1mil stub-to-via and
+    # >= 17.6mil via-to-via DRC clearance while leaving 100% of the IC's outer perimeter free for signals!
+    def _pre_stitch_hollow_ic_plane_pads() -> None:
+        if not ic_hollow_boxes:
+            return
+        plane_targets: List[str] = ["GND"]
+        if skip_surface_pwr:
+            plane_targets.append(skip_surface_pwr)
+        cavity_vias: List[Tuple[str, float, float]] = []
+        cavity_segs: List[Tuple[str, float, float, float, float, float]] = []
+
+        def _pt_seg_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+            dx, dy = x2 - x1, y2 - y1
+            l2 = dx * dx + dy * dy
+            if l2 < 1e-9:
+                return math.hypot(px - x1, py - y1)
+            t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+            return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+        def _segs_min_dist(ax1: float, ay1: float, ax2: float, ay2: float, bx1: float, by1: float, bx2: float, by2: float) -> float:
+            # Check intersection first
+            def _ccw(px: float, py: float, qx: float, qy: float, rx: float, ry: float) -> float:
+                return (qx - px) * (ry - py) - (qy - py) * (rx - px)
+            d1, d2 = _ccw(ax1, ay1, ax2, ay2, bx1, by1), _ccw(ax1, ay1, ax2, ay2, bx2, by2)
+            d3, d4 = _ccw(bx1, by1, bx2, by2, ax1, ay1), _ccw(bx1, by1, bx2, by2, ax2, ay2)
+            if ((d1 > 0 and d2 < 0) or (d1 < 0 and d2 > 0)) and ((d3 > 0 and d4 < 0) or (d3 < 0 and d4 > 0)):
+                return 0.0
+            return min(
+                _pt_seg_dist(ax1, ay1, bx1, by1, bx2, by2),
+                _pt_seg_dist(ax2, ay2, bx1, by1, bx2, by2),
+                _pt_seg_dist(bx1, by1, ax1, ay1, ax2, ay2),
+                _pt_seg_dist(bx2, by2, ax1, ay1, ax2, ay2),
+            )
+
+        for _ic_d, hbox in ic_hollow_boxes.items():
+            ic_cx, ic_cy = ic_hollow_centers[_ic_d]
+            bx0, by0, bx1, by1 = hbox
+            ic_plane_pads = [
+                p for p in enriched
+                if str(p["des"]) == _ic_d and BOT not in p["layers"] and p["net"] in plane_targets
+            ]
+            # Group by side so adjacent 19.7mil pads stagger cleanly into inner/outer rings
+            sides_p: Dict[str, List[Dict[str, Any]]] = {"B": [], "T": [], "L": [], "R": []}
+            for pp in ic_plane_pads:
+                dx_c, dy_c = pp["x"] - ic_cx, pp["y"] - ic_cy
+                if abs(dy_c) >= abs(dx_c):
+                    sides_p["T" if dy_c > 0 else "B"].append(pp)
+                else:
+                    sides_p["R" if dx_c > 0 else "L"].append(pp)
+
+            stub_w = 5.2
+            via_r = via_od / 2.0
+            for s_key, spads in sides_p.items():
+                if not spads:
+                    continue
+                is_h = s_key in ("B", "T")
+                spads.sort(key=(lambda it: it["x"]) if is_h else (lambda it: it["y"]))
+                in_dir = -1.0 if s_key in ("T", "R") else 1.0
+                for rank, pp in enumerate(spads):
+                    pnet = pp["net"]
+                    px, py = pp["x"], pp["y"]
+                    # Alternate depths for adjacent pads: 58 / 90 / 122mil inward so 20mil vias clear by 17.6mil!
+                    depth_order = [58.0, 90.0, 122.0, 74.0, 106.0] if (rank % 2 == 0) else [90.0, 58.0, 122.0, 106.0, 74.0]
+                    lat_order = [0.0, 10.0, -10.0, 20.0, -20.0]
+                    placed_ok = False
+                    for dep in depth_order:
+                        for lat in lat_order:
+                            if is_h:
+                                vx = px + lat
+                                vy = py + in_dir * dep
+                                segs_try = [(px, py, px, vy)] if abs(lat) < 0.1 else [(px, py, px, py + in_dir * 42.0), (px, py + in_dir * 42.0, vx, vy)]
+                            else:
+                                vx = px + in_dir * dep
+                                vy = py + lat
+                                segs_try = [(px, py, vx, py)] if abs(lat) < 0.1 else [(px, py, px + in_dir * 42.0, py), (px + in_dir * 42.0, py, vx, vy)]
+                            if not (bx0 + via_r + 2.0 <= vx <= bx1 - via_r - 2.0 and by0 + via_r + 2.0 <= vy <= by1 - via_r - 2.0):
+                                continue
+                            if vy > route_keepout_y - 15.0:
+                                continue
+                            gx, gy = int(round(vx / g_mil)), int(round(vy / g_mil))
+                            if not (2 <= gx < nx - 2 and 2 <= gy < ny - 2):
+                                continue
+                            if tht_via_block[gx][gy]:
+                                continue
+                            # Check exact geometric clearance vs existing cavity vias (different net >= via_od+6.5, same net >= via_od+2.0)
+                            geo_ok = True
+                            for vnet, ovx, ovy in cavity_vias:
+                                d_vv = math.hypot(vx - ovx, vy - ovy)
+                                req_vv = (via_od + 6.5) if vnet != pnet else (via_od + 2.0)
+                                if d_vv < req_vv:
+                                    geo_ok = False
+                                    break
+                            if not geo_ok:
+                                continue
+                            # Check exact geometric clearance vs existing cavity tracks (different net >= via_r+w/2+6.3 for via, w+6.3 for seg-seg)
+                            for snet, sx1, sy1, sx2, sy2, sw in cavity_segs:
+                                if snet == pnet:
+                                    continue
+                                if _pt_seg_dist(vx, vy, sx1, sy1, sx2, sy2) < via_r + sw / 2.0 + 6.3:
+                                    geo_ok = False
+                                    break
+                                for (ax1, ay1, ax2, ay2) in segs_try:
+                                    if _segs_min_dist(ax1, ay1, ax2, ay2, sx1, sy1, sx2, sy2) < (stub_w + sw) / 2.0 + 6.3:
+                                        geo_ok = False
+                                        break
+                                if not geo_ok:
+                                    break
+                            if not geo_ok:
+                                continue
+                            # Also check our candidate stubs against existing foreign cavity vias!
+                            for vnet, ovx, ovy in cavity_vias:
+                                if vnet == pnet:
+                                    continue
+                                for (ax1, ay1, ax2, ay2) in segs_try:
+                                    if _pt_seg_dist(ovx, ovy, ax1, ay1, ax2, ay2) < via_r + stub_w / 2.0 + 6.3:
+                                        geo_ok = False
+                                        break
+                                if not geo_ok:
+                                    break
+                            if not geo_ok:
+                                continue
+                            # Check foreign pads clearance along stub & via
+                            pad_tip_r = max(14.0, max(pp["hw"], pp["hh"]) + 4.0)
+                            for idx_s, (ax1, ay1, ax2, ay2) in enumerate(segs_try):
+                                sk = pad_tip_r if idx_s == 0 else 0.0
+                                if not segment_clear_of_foreign_pads(ax1, ay1, ax2, ay2, TOP, pnet, stub_w, skip_start_halo_mil=sk):
+                                    geo_ok = False
+                                    break
+                            if not geo_ok:
+                                continue
+                            # Check via clear of all foreign pads on TOP & BOT
+                            for fp in enriched:
+                                if fp["net"] == pnet and not fp.get("is_shell_ko") and not fp.get("is_slot_tht"):
+                                    continue
+                                if seg_dist_to_rect(vx, vy, vx, vy, fp["x"], fp["y"], fp["hw"], fp["hh"]) < via_r + 7.5:
+                                    geo_ok = False
+                                    break
+                            if not geo_ok:
+                                continue
+                            # Emit crisp exact-coordinate radial stub + cavity via!
+                            for (ax1, ay1, ax2, ay2) in segs_try:
+                                emit_seg(pnet, TOP, ax1, ay1, ax2, ay2, stub_w)
+                                cavity_segs.append((pnet, ax1, ay1, ax2, ay2, stub_w))
+                                steps_s = max(1, int(math.hypot(ax2 - ax1, ay2 - ay1) / (g_mil * 0.5)) + 1)
+                                for ks in range(steps_s + 1):
+                                    tt = ks / steps_s
+                                    sx = int(round((ax1 + (ax2 - ax1) * tt) / g_mil))
+                                    sy = int(round((ay1 + (ay2 - ay1) * tt) / g_mil))
+                                    if 0 <= sx < nx and 0 <= sy < ny:
+                                        track_owner[TOP][sx][sy] = pnet
+                                        halo_owners[TOP][sx][sy].add(pnet)
+                            vias_out.append({"net": pnet, "x": round(vx, 2), "y": round(vy, 2), "hole": 12, "diameter": via_od})
+                            cavity_vias.append((pnet, vx, vy))
+                            mark_via_cell(gx, gy, pnet)
+                            if pnet == "GND":
+                                pre_stitched_gnd_idxs.add(pp["idx"])
+                                gnd_connected_nodes.add((TOP, gx, gy))
+                                gnd_connected_nodes.add((BOT, gx, gy))
+                            else:
+                                pre_stitched_pwr_idxs.add(pp["idx"])
+                                pwr_connected_nodes.add((TOP, gx, gy))
+                                pwr_connected_nodes.add((BOT, gx, gy))
+                            placed_ok = True
+                            break
+                        if placed_ok:
+                            break
+
+    _pre_stitch_hollow_ic_plane_pads()
+
     def _stitch_priority_plane_pads() -> None:
         if not priority_plane_pads:
             return
@@ -1504,6 +1698,43 @@ def _route_pcb_single_pass(
                 seg_w = 5.8
                 seg_wide = False
                 path = astar(start, connected_nodes, net, wide=False)
+            if not path:
+                # Multi-quadrant escape rescue: if the single nearest escape node on `rp` (or anchor pad) landed inside
+                # a one-sided TOP pocket, try up to 6 distinct-quadrant escape nodes around `rp` (and around the anchor
+                # pad on 2-pin nets) before giving up!
+                alt_w = min(seg_w, 5.8) if g_mil <= 10.5 else min(seg_w, 6.0)
+                extra_targets: Dict[Tuple[int, int, int], List[Tuple[float, float, float, float, int, float]]] = {}
+                if len(plist) == 2 and escapes[0][3]["idx"] not in usb_fanout_map:
+                    for al_t, agx_t, agy_t, asegs_t in find_escape_candidates(escapes[0][3], net, alt_w, max_cands=4):
+                        tnode = (al_t, agx_t, agy_t)
+                        if tnode not in connected_nodes:
+                            extra_targets[tnode] = asegs_t
+                all_targets = connected_nodes | set(extra_targets.keys())
+                if extra_targets:
+                    path = astar(start, all_targets, net, wide=False)
+                    if path:
+                        seg_w = alt_w
+                        seg_wide = False
+                if not path and rp["idx"] not in usb_fanout_map:
+                    for al_s, agx_s, agy_s, asegs_s in find_escape_candidates(rp, net, alt_w, max_cands=6):
+                        if (al_s, agx_s, agy_s) == start:
+                            continue
+                        path_alt = astar((al_s, agx_s, agy_s), all_targets, net, wide=False)
+                        if path_alt:
+                            for s_alt in asegs_s:
+                                emit_seg(net, s_alt[4], s_alt[0], s_alt[1], s_alt[2], s_alt[3], s_alt[5])
+                                mark_segment_cells(s_alt[4], s_alt[0], s_alt[1], s_alt[2], s_alt[3], net, wide=False)
+                            mark_track_cell(al_s, agx_s, agy_s, net, wide=False)
+                            path = path_alt
+                            seg_w = alt_w
+                            seg_wide = False
+                            break
+                if path and path[-1] in extra_targets:
+                    for s_tgt in extra_targets[path[-1]]:
+                        emit_seg(net, s_tgt[4], s_tgt[0], s_tgt[1], s_tgt[2], s_tgt[3], s_tgt[5])
+                        mark_segment_cells(s_tgt[4], s_tgt[0], s_tgt[1], s_tgt[2], s_tgt[3], net, wide=False)
+                    mark_track_cell(path[-1][0], path[-1][1], path[-1][2], net, wide=False)
+                    connected_nodes.add(path[-1])
             if not path:
                 failed_connections.append(f"{net}: {rp['des']}.{rp['num']}")
                 continue

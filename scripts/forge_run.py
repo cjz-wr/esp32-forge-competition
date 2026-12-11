@@ -313,7 +313,7 @@ def run_pcb_stage(
     r_rt = _run_step(
         "pcb_route",
         [py, str(SCRIPT_DIR / "pcb_router.py"), "--pads-json", str(pads_path), "--out", str(route_path), "--layers", str(layers)],
-        timeout_s=180,
+        timeout_s=300,
     )
     timings["pcb_route_s"] = r_rt["elapsed_s"]
     if not route_path.exists() or not isinstance(r_rt.get("parsed"), dict):
@@ -324,7 +324,7 @@ def run_pcb_stage(
     r_ap = _run_step(
         "pcb_apply_route",
         [py, str(SCRIPT_DIR / "pcb_builder.py"), "apply-route", "--plan", str(route_path), "--session", session],
-        timeout_s=180,
+        timeout_s=300,
     )
     timings["pcb_apply_silk_s"] = r_ap["elapsed_s"]
     if not isinstance(r_ap.get("parsed"), dict):
