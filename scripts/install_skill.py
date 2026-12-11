@@ -34,6 +34,41 @@ def default_targets(home: Path) -> Dict[str, Path]:
 
 EXCLUDED_SCRIPTS = {"sync_competition_repo.py"}
 
+DSH_FAST_LANE_BANNER = """
+> [!IMPORTANT]
+> ## ⚡ DSH (DeepSeek Harness) 专属极速 5 步铁律（目标总耗时 6~8 分钟，严禁超时！）
+> 1. **绝对禁止在项目目录下手写任何一次性 `*.py` 辅助脚本**（严禁编写 `reframe_zones.py`、`grid_relayout.py`、`find_free_spot.py`、`carve_escape.py`、`compact_layout.py` 等！全部底层逻辑已内置于 `forge_run.py`）。
+> 2. **全程严格折叠为 5 步，拒绝把命令拆碎成 25~40 轮思考**：
+>    - **Step 1**：简短询问用户 1 次确认档位/层数/是否要固件（默认仅硬件）。
+>    - **Step 2**：跑 1 条 `python <S>/scripts/parallel_prep.py --name "<ASCII名>" --blocks ... --out hardware/prep_report.json`（自动启独立无头会话建工程，绝不碰用户 GUI）。
+>    - **Step 3**：写出 1 份零坐标 `hardware/circuit.json`（优先用 `"uses"` 积木块 + `"gpio"` 直连简写，主控自动锁死 `U1`）。
+>    - **Step 4（1 条命令跑完原理图）**：运行 `python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>` → 看 `schematic_page_*.png` 1 眼；只要 `electricalErcPassed: true`（仅剩无害 `ATTRMATCHCODE` 前缀提示）**严禁返工原理图或二次重拆页**，立刻进 Step 5！
+>    - **Step 5（1 条命令跑完 PCB + 导出交付）**：运行 `python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4>` → 看 `pcb_2d_preview.png` 1 眼（如需微调最多 1 轮 `pcb_placer.py move-group` + 重跑 `--stage pcb`）→ 运行 `eda_bridge.py export-mfg` 直接交付！
+> 3. **止损铁律**：遇到任何报错先跑 0.01 秒 `troubleshoot_tree.py diagnose`，**严禁盲目切换板层数（如 4 层私自改 6 层）或反复重试超过 2 轮**。
+
+"""
+
+
+def _apply_platform_overlay(platform: str, dst: Path) -> None:
+    """Inject platform-specific execution guardrails (e.g. DSH fast-lane anti-overthinking banner)."""
+    if platform != "dsh":
+        return
+    skill_md = dst / "SKILL.md"
+    if not skill_md.exists():
+        return
+    txt = skill_md.read_text(encoding="utf-8")
+    if "DSH (DeepSeek Harness)" in txt:
+        return
+    # Insert right after YAML frontmatter closing `---`
+    if txt.startswith("---"):
+        end_fm = txt.find("\n---", 3)
+        if end_fm != -1:
+            insert_at = end_fm + 4
+            txt = txt[:insert_at] + "\n" + DSH_FAST_LANE_BANNER.strip() + "\n" + txt[insert_at:]
+            skill_md.write_text(txt, encoding="utf-8")
+            return
+    skill_md.write_text(DSH_FAST_LANE_BANNER.lstrip() + txt, encoding="utf-8")
+
 
 def _ignore_junk(dirpath: str, names: List[str]) -> List[str]:
     dp = Path(dirpath)
@@ -47,7 +82,7 @@ def _ignore_junk(dirpath: str, names: List[str]) -> List[str]:
     ]
 
 
-def install_to_target(repo_root: Path, dst: Path) -> int:
+def install_to_target(repo_root: Path, dst: Path, platform: str = "") -> int:
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir(parents=True, exist_ok=True)
@@ -59,6 +94,8 @@ def install_to_target(repo_root: Path, dst: Path) -> int:
         src_d = repo_root / dname
         if src_d.exists():
             shutil.copytree(src_d, dst / dname, ignore=_ignore_junk)
+    if platform:
+        _apply_platform_overlay(platform, dst)
     return sum(1 for p in dst.rglob("*") if p.is_file())
 
 
@@ -81,7 +118,7 @@ def main(argv: List[str] | None = None) -> int:
     results = []
     for plat in selected:
         dst = all_targets[plat]
-        count = install_to_target(repo_root, dst)
+        count = install_to_target(repo_root, dst, platform=plat)
         results.append({"platform": plat, "path": str(dst), "files": count})
 
     print(json.dumps({"skill": SKILL_NAME, "installed": results}, ensure_ascii=False, indent=2))

@@ -482,8 +482,9 @@ if (pcbs && pcbs.length) {
   const tid = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid).catch(() => undefined);
   if (tid) await waitReadyBounded(tid, 3500);
 }
+const safeGetAll = async (api) => (api && typeof api.getAll === 'function') ? ((await api.getAll().catch(() => [])) || []) : [];
 let bw = 2362, bh = 1969;
-const lines = await eda.pcb_PrimitiveLine.getAll().catch(() => []);
+const lines = await safeGetAll(eda.pcb_PrimitiveLine);
 let ox0 = Infinity, oy0 = Infinity, ox1 = -Infinity, oy1 = -Infinity;
 const silkLines = [];
 for (const l of (lines || [])) {
@@ -501,7 +502,7 @@ for (const l of (lines || [])) {
   }
 }
 if (Number.isFinite(ox1) && ox1 > 100) { bw = ox1; bh = oy1; }
-const allPads = await eda.pcb_PrimitivePad.getAll().catch(() => []);
+const allPads = await safeGetAll(eda.pcb_PrimitivePad);
 const pads = [];
 const compPads = {};
 for (const p of (allPads || [])) {
@@ -522,7 +523,7 @@ for (const p of (allPads || [])) {
     compPads[pid][3] = Math.max(compPads[pid][3], y + h / 2);
   }
 }
-const allComps = await eda.pcb_PrimitiveComponent.getAll().catch(() => []);
+const allComps = await safeGetAll(eda.pcb_PrimitiveComponent);
 const components = [];
 const mountingHoles = [];
 for (const c of (allComps || [])) {
@@ -535,7 +536,7 @@ for (const c of (allComps || [])) {
     components.push({ id: cid, des, layer, pad_bbox: pb, body_bbox: pb });
   }
 }
-const allHoles = await eda.pcb_PrimitiveHole.getAll().catch(() => []);
+const allHoles = await safeGetAll(eda.pcb_PrimitiveHole);
 for (const h of (allHoles || [])) {
   if (!h) continue;
   const hx = Number(h.getState_X ? h.getState_X() : 0);
@@ -543,13 +544,13 @@ for (const h of (allHoles || [])) {
   const dia = Number(h.getState_Diameter ? h.getState_Diameter() : 106);
   mountingHoles.push({ x: hx, y: hy, keepout_radius_mil: Math.max(95, dia * 0.95) });
 }
-const allVias = await eda.pcb_PrimitiveVia.getAll().catch(() => []);
+const allVias = await safeGetAll(eda.pcb_PrimitiveVia);
 const vias = (allVias || []).filter(Boolean).map(v => ({
   x: Number(v.getState_X ? v.getState_X() : 0),
   y: Number(v.getState_Y ? v.getState_Y() : 0),
   diameter: Number(v.getState_Diameter ? v.getState_Diameter() : 24),
 }));
-const allStrings = await eda.pcb_PrimitiveString.getAll().catch(() => []);
+const allStrings = await safeGetAll(eda.pcb_PrimitiveString);
 const staticTexts = (allStrings || []).filter(Boolean).map(s => ({
   layer: Number(s.getState_Layer ? s.getState_Layer() : 3),
   text: String(s.getState_Text ? s.getState_Text() : ''),
@@ -558,7 +559,7 @@ const staticTexts = (allStrings || []).filter(Boolean).map(s => ({
   rot: Number(s.getState_Rotation ? s.getState_Rotation() : 0),
   font_size: Number(s.getState_FontSize ? s.getState_FontSize() : 40),
 }));
-const allAttrs = await eda.pcb_PrimitiveAttribute.getAll().catch(() => []);
+const allAttrs = await safeGetAll(eda.pcb_PrimitiveAttribute);
 const designators = [];
 for (const a of (allAttrs || [])) {
   if (!a) continue;
@@ -587,7 +588,7 @@ for (const p of plan) {{
   if (p.id) byId.set(String(p.id), p);
   if (p.parent_id) byParent.set(String(p.parent_id), p);
 }}
-const allAttrs = await eda.pcb_PrimitiveAttribute.getAll().catch(() => []);
+const allAttrs = await safeGetAll(eda.pcb_PrimitiveAttribute);
 let applied = 0;
 const errs = [];
 for (const a of (allAttrs || [])) {{

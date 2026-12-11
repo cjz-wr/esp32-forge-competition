@@ -8,7 +8,7 @@ description: >
   and Turbo 3-6 min ultra-fast direct 2D PCB with one-click in-place upgrade), safe
   Feature Change ECO mode, LCSC official system library sourcing, deterministic 45-deg
   A* router (zero black-box autorouter), auto-silkscreen, and ESP-IDF firmware sync.
-version: "1.7.6"
+version: "1.8.0"
 license: MIT
 metadata:
   competition: "#嘉立创EDA AI生态热身赛"
@@ -113,31 +113,14 @@ metadata:
 ```bash
 # 1. Phase 1 并行备料 + 自动启独立无头 EDA 工程（绝不碰用户 GUI）
 python <S>/scripts/parallel_prep.py --name "<板名>" --blocks esp32s3_core w5500_magjack rs485_iso --parts C2686274 --out hardware/prep_report.json
-# 或独立建工程 / 符号引脚+真实尺寸自省 / 本地 0.01s 搜缓存 / 查积木块
-python <S>/scripts/eda_bridge.py create-project --new-session --name "<板名>"
-python <S>/scripts/eda_bridge.py inspect-parts --parts C32843 C12074 [--session <UUID>]
-python <S>/scripts/parts_cache.py search --q "10uF 25V 0805" [--basic-only]
-python <S>/scripts/subcircuits.py list
-# 2. 编译零坐标 circuit.json（支持 "uses" 积木块）+ 自动多页拆分（>48件）
-python <S>/scripts/netlist_to_board.py compile --circuit hardware/circuit.json --project .
-python <S>/scripts/sch_placer.py split-pages --blueprint hardware/sch_blueprint.json --out-dir hardware/pages --max-per-page 45
-# 3. 原理图先摆件 -> 3秒原地重排(严禁删件重放!) -> 看图批量移 -> 连线(--auto-nc自动标悬空NC) -> 最后画蓝框
-python <S>/scripts/sch_builder.py place --blueprint hardware/sch_blueprint.json --session <UUID> --page-index 1 --pins-out hardware/pins.json
-python <S>/scripts/sch_placer.py auto --blueprint hardware/sch_blueprint.json --pins hardware/pins.json --out hardware/sch_blueprint.json
-python <S>/scripts/sch_builder.py reposition --blueprint hardware/sch_blueprint.json --session <UUID> --page-index 1 --pins-out hardware/pins.json
-python <S>/scripts/eda_bridge.py audit-live --session <UUID> --kind sch --stage place --out-dir hardware/reports
-python <S>/scripts/sch_builder.py move-group --blueprint hardware/sch_blueprint.json --session <UUID> --group "<功能>" --dx 40 --dy 0 --pins-out hardware/pins.json
-python <S>/scripts/sch_builder.py wire --blueprint hardware/sch_blueprint.json --pins hardware/pins.json --session <UUID> --no-zones --auto-nc
-python <S>/scripts/sch_builder.py draw-zones --blueprint hardware/sch_blueprint.json --session <UUID>
-# 4. PCB 引脚级自动摆件 + 自动紧缩裁板 -> 3 秒刷新看图 -> 布线 + 位图自动丝印 -> 制造包
-python <S>/scripts/pcb_builder.py layout --blueprint hardware/pcb_blueprint.json --session <UUID> --layers 4 --pads-out hardware/pcb_pads.json
-python <S>/scripts/pcb_placer.py auto --blueprint hardware/pcb_blueprint.json --pads hardware/pcb_pads.json --shrink-wrap --out hardware/pcb_blueprint.json
-python <S>/scripts/pcb_builder.py layout --blueprint hardware/pcb_blueprint.json --session <UUID> --skip-import --pads-out hardware/pcb_pads.json
-python <S>/scripts/eda_bridge.py audit-live --session <UUID> --kind pcb --stage layout --out-dir hardware/reports
-python <S>/scripts/pcb_router.py --pads hardware/pcb_pads.json --out hardware/route_plan.json --layers 4
-python <S>/scripts/pcb_builder.py apply-route --plan hardware/route_plan.json --session <UUID>
+# 2. 【推荐极速 2 条命令全链路（防多轮碎片思考，严禁手写任何 hardware/*.py 辅助脚本！）】
+python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>
+python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers 4
+# 3. 仅当视觉检查发现局部微调需要时，使用 3 秒单步微调命令（无需重跑全链路）：
+python <S>/scripts/sch_builder.py move-group --blueprint hardware/pages/page_1.json --session <UUID> --group "<功能>" --dx 40 --dy 0 --pins-out hardware/pages/pins_1.json
+python <S>/scripts/pcb_placer.py move-group --blueprint hardware/pcb_blueprint.json --refs U4,C20 --dx-mm 4 --dy-mm 0 --out hardware/pcb_blueprint.json
 python <S>/scripts/eda_bridge.py export-mfg --session <UUID> --out-dir hardware/manufacturing --name "<板名>"
-# 5. 遇到任何 ERC / DRC 报错 0.01 秒按树型手册查精确病因与修复命令（严禁手写 5~6 个试探脚本盲查！）
+# 4. 遇到任何 ERC / DRC 报错 0.01 秒按树型手册查精确病因与修复命令（严禁手写试探脚本盲查！）
 python <S>/scripts/troubleshoot_tree.py diagnose --report hardware/reports/live_sch_audit.json
 python <S>/scripts/troubleshoot_tree.py query --code SHOWDANDLING FLAGTONET
 ```
@@ -148,6 +131,7 @@ python <S>/scripts/troubleshoot_tree.py query --code SHOWDANDLING FLAGTONET
 
 | 脚本 | 职责 |
 | :--- | :--- |
+| `scripts/forge_run.py` | **⚡ 单命令端到端确定性总控引擎（专为 DSH / 推理模型消减 80% 思考轮次）**：`--stage sch` 1 条命令自动跑完编译/权重拆页/逐页摆件重排连线画框/ERC 审计；`--stage pcb --layers 2|4` 1 条命令自动跑完导入/同边分槽缩板/4 层细间距布线/2D 位图丝印/DRC 渲染 |
 | `scripts/troubleshoot_tree.py` | **🌳 树型故障诊断与硬件避坑速查引擎（配套 [`references/troubleshooting-tree.md`](references/troubleshooting-tree.md)）**：`tree`/`query`/`diagnose` 0.01s 把嘉立创 ERC/DRC 代码（`SHOWDANDLING`/`FLAGTONET`/`GLOBALNETSHORTED`/`Clearance`/`SilkToPad` 等）映射成精确根因与 1 条修复命令（已自动内嵌于 `audit-live` 报错输出） |
 | `scripts/parts_cache.py` | **跨平台共享 SQLite 零件缓存（130+ 2/4 层种子 + 越用越快）& 三级符号自省引擎**：`search`（0.01s 本地参数搜）、`inspect`（并发抽真实 `(pinNumber, pinName)` + `footprint_mm` + `needs_datasheet` 智能门控） |
 | `scripts/subcircuits.py` | **10 个已实测参数化积木块引擎**：`esp32s3_core / esp32c3_core / typec_5v_cc / tp4056_dw01_lipo / buck_24v_5v / ldo_5v_3v3 / w5500_magjack / rs485_iso / rs485_noniso / spi_display_hdr`，支持 `"uses"` 一行展开、**主控永远确定性锁定 `U1`**、`gpio` 直连简写与 PCB 语义角色 |

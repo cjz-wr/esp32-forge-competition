@@ -612,6 +612,48 @@ class TestV171FieldBugFixes(unittest.TestCase):
         self.assertIn("electricalErcPassed", eda_bridge.BUILTIN_AUDIT_SCH_JS)
         self.assertIn("ATTRMATCHCODE", eda_bridge.BUILTIN_AUDIT_SCH_JS)
 
+    def test_v180_same_edge_connector_slotting_and_forge_run_and_dsh_overlay(self) -> None:
+        """v1.8.0 regression tests:
+        1. Multiple bottom-edge connectors (USB1 + J1 + J3) auto-slot cleanly without overlapping.
+        2. `forge_run.py --stage all --dry-run` emits complete sch+pcb plan.
+        3. `install_skill.py` injects DSH fast-lane guardrail ONLY for `dsh` platform."""
+        from scripts import forge_run, install_skill, pcb_placer
+
+        bp = {
+            "width_mm": 70.0,
+            "height_mm": 62.0,
+            "layers": 4,
+            "components": {
+                "USB1": {"x": 700.0, "y": 150.0, "rot": 0, "edge": "bottom"},
+                "J1": {"x": 720.0, "y": 150.0, "rot": 0, "edge": "bottom"},
+                "J3": {"x": 740.0, "y": 150.0, "rot": 0, "edge": "bottom"},
+            },
+        }
+        placed, _ = pcb_placer.auto_place_pcb(bp)
+        xs = sorted(placed["components"][r]["x"] for r in ("USB1", "J1", "J3"))
+        # All 3 bottom connectors must be cleanly separated (> 400 mil = 10mm apart, never stacked!)
+        self.assertGreater(xs[1] - xs[0], 350.0, f"Bottom connectors collided: {xs}")
+        self.assertGreater(xs[2] - xs[1], 350.0, f"Bottom connectors collided: {xs}")
+
+        # 2. forge_run.py dry-run plan includes both sch & pcb stages
+        with tempfile.TemporaryDirectory() as td:
+            plan = forge_run.build_stage_plan("all", Path(td), None, "sess-1", layers=4)
+            step_names = [s["step"] for s in plan["steps"]]
+            for req in ("compile", "split_pages", "audit_sch", "pcb_layout_import", "pcb_placer_auto", "pcb_route", "pcb_apply_route", "audit_pcb"):
+                self.assertIn(req, step_names)
+
+            # 3. install_skill DSH overlay injects fast-lane banner ONLY on `dsh`
+            repo_root = Path(__file__).resolve().parent.parent
+            dsh_dst = Path(td) / "dsh_skill"
+            cop_dst = Path(td) / "cop_skill"
+            install_skill.install_to_target(repo_root, dsh_dst, platform="dsh")
+            install_skill.install_to_target(repo_root, cop_dst, platform="copilot")
+            dsh_md = (dsh_dst / "SKILL.md").read_text(encoding="utf-8")
+            cop_md = (cop_dst / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("DSH (DeepSeek Harness)", dsh_md)
+            self.assertIn("forge_run.py", dsh_md)
+            self.assertNotIn("DSH (DeepSeek Harness)", cop_md)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -533,14 +533,28 @@ def shrink_wrap_board(
     pad_b = max(edge_margin_mm + 1.2, edge_pad_b * 0.75)
     pad_t = max(edge_margin_mm + 1.2, edge_pad_t * 0.75)
 
+    # Guarantee board width/height can comfortably hold ALL connectors sharing any single edge + corner M2.5 holes!
+    edge_min_w = 0.0
+    for e_name in ("bottom", "top"):
+        em = [r for r in refs if comps[r].get("edge") == e_name]
+        if em:
+            tot = sum(envs[r]["left"] + envs[r]["right"] for r in em) + max(0, len(em) - 1) * 3.2 + 16.0
+            edge_min_w = max(edge_min_w, tot)
+    edge_min_h = 0.0
+    for e_name in ("left", "right"):
+        em = [r for r in refs if comps[r].get("edge") == e_name]
+        if em:
+            tot = sum(envs[r]["bottom"] + envs[r]["top"] for r in em) + max(0, len(em) - 1) * 3.2 + 16.0
+            edge_min_h = max(edge_min_h, tot)
+
     # Also honor density floor so 2-layer boards retain enough routing channels (~45-55% max utilization)
     comp_area = sum((envs[r]["left"] + envs[r]["right"]) * (envs[r]["bottom"] + envs[r]["top"]) for r in refs)
     layers = int(out.get("layers", 2) or 2)
     max_target_util = 0.54 if layers >= 4 else 0.44
     min_area = comp_area / max_target_util + 180.0
 
-    raw_w = max(min_w_mm, (max_x - min_x) + pad_l + pad_r)
-    raw_h = max(min_h_mm, (max_y - min_y) + pad_b + pad_t)
+    raw_w = max(min_w_mm, edge_min_w, (max_x - min_x) + pad_l + pad_r)
+    raw_h = max(min_h_mm, edge_min_h, (max_y - min_y) + pad_b + pad_t)
     if raw_w * raw_h < min_area:
         scale = math.sqrt(min_area / max(1.0, raw_w * raw_h))
         raw_w *= scale
@@ -623,15 +637,63 @@ def auto_place_pcb(
     before = score_pcb_placement(out, pads_data, min_gap_mm=min_gap_mm)
     orig_xy = {r: _get_xy_mm(comps[r]) for r in refs}
 
-    # 1. Snap explicit edge-tagged parts flush with their designated board edge
+    def _distribute_same_edge_connectors(board_w_mm: float, board_h_mm: float) -> None:
+        """Auto-slot multiple connectors sharing the same board edge (e.g. USB1 + J1 + J3 on bottom)
+        with >= 2.5mm inter-connector gap and >= 7.5mm corner M2.5 mounting-hole clearance so they NEVER stack!"""
+        by_edge: Dict[str, List[str]] = defaultdict(list)
+        for r_e in snapped_edges:
+            ed = str(comps[r_e].get("edge") or "").lower()
+            if ed in ("left", "right", "top", "bottom"):
+                by_edge[ed].append(r_e)
+        corner_pad = 7.5
+        for ed, members in by_edge.items():
+            if len(members) < 2:
+                continue
+            is_h = ed in ("bottom", "top")
+            span = board_w_mm if is_h else board_h_mm
+            members.sort(key=lambda r_e: (_get_xy_mm(comps[r_e])[0] if is_h else _get_xy_mm(comps[r_e])[1], r_e))
+            sizes = [
+                (envs[r_e]["left"] + envs[r_e]["right"]) if is_h else (envs[r_e]["bottom"] + envs[r_e]["top"])
+                for r_e in members
+            ]
+            usable = max(10.0, span - 2.0 * corner_pad)
+            total_sz = sum(sizes)
+            gap = max(2.2, (usable - total_sz) / max(1, len(members) - 1)) if usable > total_sz else 1.5
+            actual_total = total_sz + gap * max(0, len(members) - 1)
+            cursor = max(4.5, (span - actual_total) * 0.5)
+            for r_e, sz in zip(members, sizes):
+                cx_cur, cy_cur = _get_xy_mm(comps[r_e])
+                if is_h:
+                    new_x = cursor + envs[r_e]["left"]
+                    _set_xy_mm(comps[r_e], new_x, cy_cur)
+                else:
+                    new_y = cursor + envs[r_e]["bottom"]
+                    _set_xy_mm(comps[r_e], cx_cur, new_y)
+                cursor += sz + gap
+
+    def _default_edge_overhang(ref_name: str, entry: Dict[str, Any]) -> float:
+        if "overhang_mm" in entry and entry["overhang_mm"] is not None:
+            return float(entry["overhang_mm"])
+        ru = ref_name.upper()
+        # Keep copper pads safely inside the board outline to avoid JLCEDA Board Outline Clearance DRC:
+        # USB-C SMD pads sit ~0.6mm inside edge (shell protrudes cleanly); ESP32 pads sit 0.8mm inside (antenna overhangs);
+        # THT terminal blocks / MagJack / headers / switches inset 1.2mm so THT pads & drills stay >= 0.5mm from board edge!
+        if ru.startswith("USB"):
+            return -0.6
+        if ru.startswith("U"):
+            return -0.8
+        return -1.2
+
+    # 1. Snap explicit edge-tagged parts flush with their designated board edge & auto-slot multi-connector edges
     snapped_edges: List[str] = []
     for r in refs:
         edge = comps[r].get("edge")
         if edge in ("left", "right", "top", "bottom"):
-            ovh = float(comps[r].get("overhang_mm", 0.6 if r.upper().startswith(("USB", "J1")) else 0.0))
+            ovh = _default_edge_overhang(r, comps[r])
             out, _ = snap_component_to_edge(out, r, edge, pads_data=pads_data, overhang_mm=ovh)
             comps = out["components"]
             snapped_edges.append(r)
+    _distribute_same_edge_connectors(bw, bh)
 
     # 2. Pin-Aware semantic & decoupling placement using REAL IC pad coordinates
     pulled_caps: List[str] = []
@@ -807,7 +869,14 @@ def auto_place_pcb(
                     b2 = _comp_box_mm(comps[r2], envs[r2])
                     gx = max(b2[0] - b1[2], b1[0] - b2[2])
                     gy = max(b2[1] - b1[3], b1[1] - b2[3])
-                    req_gap = max(min_gap_mm, 2.2) if (r1 in fine_pitch_ics or r2 in fine_pitch_ics) else min_gap_mm
+                    # Fine-pitch 4-sided ICs (W5500 LQFP-48) need 3.8mm (~150mil) clearance from edge connectors
+                    # (USB1 / MagJack J2) so opposing fanout rows NEVER collide, and 2.2mm from passives!
+                    if (r1 in fine_pitch_ics and _is_edge_part(r2, comps[r2])) or (r2 in fine_pitch_ics and _is_edge_part(r1, comps[r1])):
+                        req_gap = max(min_gap_mm, 3.8)
+                    elif r1 in fine_pitch_ics or r2 in fine_pitch_ics:
+                        req_gap = max(min_gap_mm, 2.2)
+                    else:
+                        req_gap = min_gap_mm
                     if gx < req_gap and gy < req_gap:
                         need_x = (req_gap - gx) + 0.1
                         need_y = (req_gap - gy) + 0.1
@@ -858,13 +927,14 @@ def auto_place_pcb(
             ant_y_mm = bh
         holes = _mounting_holes_mm(out, None)
         comps = out["components"]
-        # Re-snap edge connectors flush with the newly trimmed board edges
+        # Re-snap edge connectors flush with the newly trimmed board edges & re-slot shared edges
         for r in snapped_edges:
             edge = comps[r].get("edge")
             if edge in ("left", "right", "top", "bottom"):
-                ovh = float(comps[r].get("overhang_mm", 0.6 if r.upper().startswith(("USB", "J1")) else 0.0))
+                ovh = _default_edge_overhang(r, comps[r])
                 out, _ = snap_component_to_edge(out, r, edge, pads_data=pads_data, overhang_mm=ovh)
                 comps = out["components"]
+        _distribute_same_edge_connectors(bw, bh)
         _run_separation()
 
     moved_refs = [
