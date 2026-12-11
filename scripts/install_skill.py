@@ -37,12 +37,12 @@ EXCLUDED_SCRIPTS = {"sync_competition_repo.py"}
 DSH_FAST_LANE_BANNER = """
 > [!IMPORTANT]
 > ## ⚡ DSH (DeepSeek Harness) 专属极速 5 步铁律（目标总耗时 6~8 分钟，严禁超时！）
-> 1. **绝对禁止在项目目录下手写任何一次性 `*.py` 辅助脚本**（严禁编写 `reframe_zones.py`、`grid_relayout.py`、`find_free_spot.py`、`carve_escape.py`、`compact_layout.py` 等！全部底层逻辑已内置于 `forge_run.py`）。
+> 1. **绝对禁止在项目目录下手写任何一次性 `*.py` 辅助脚本，且绝对禁止修改 `<S>/scripts/*.py` 技能源码**（严禁编写 `reframe_zones.py`、`grid_relayout.py`、`_stitch*.py`、`_apply_usb.py` 等循环修补 `route_plan.json`！如遇布线剩 1~2 根未通，只用 `pcb_placer.py move-group` 挪开挡道元件或旋转细间距 IC `90°` 后重跑 `forge_run.py --stage pcb`）。
 > 2. **全程严格折叠为 5 步，拒绝把命令拆碎成 25~40 轮思考**：
 >    - **Step 1**：简短询问用户 1 次确认档位/层数/是否要固件（默认仅硬件）。
 >    - **Step 2**：跑 1 条 `python <S>/scripts/parallel_prep.py --name "<ASCII名>" --blocks ... --out hardware/prep_report.json`（自动启独立无头会话建工程，绝不碰用户 GUI）。
 >    - **Step 3**：写出 1 份零坐标 `hardware/circuit.json`（优先用 `"uses"` 积木块 + `"gpio"` 直连简写，主控自动锁死 `U1`）。
->    - **Step 4（1 条命令跑完原理图）**：运行 `python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>` → 看 `schematic_page_*.png` 1 眼；只要 `electricalErcPassed: true`（仅剩无害 `ATTRMATCHCODE` 前缀提示）**严禁返工原理图或二次重拆页**，立刻进 Step 5！
+>    - **Step 4（1 条命令跑完原理图）**：运行 `python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>` → 看 `schematic_page_*.png` 1 眼；只要 `electricalErcPassed: true`（仅剩无害 `ATTRMATCHCODE` / `NETOBJECTONGRID` 提示）**严禁返工原理图或二次重拆页**，立刻进 Step 5！
 >    - **Step 5（1 条命令跑完 PCB + 导出交付）**：运行 `python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4>` → 看 `pcb_2d_preview.png` 1 眼（如需微调最多 1 轮 `pcb_placer.py move-group` + 重跑 `--stage pcb`）→ 运行 `eda_bridge.py export-mfg` 直接交付！
 > 3. **止损铁律**：遇到任何报错先跑 0.01 秒 `troubleshoot_tree.py diagnose`，**严禁盲目切换板层数（如 4 层私自改 6 层）或反复重试超过 2 轮**。
 
@@ -54,7 +54,7 @@ DSH_QUALITY_RULES_OVERRIDE = """
 > ## ⚡ DSH (DeepSeek Harness) 质量模式执行覆盖规则（必读！）
 > 1. **禁止拆碎跑 15 条零散命令**：原理图阶段直接运行 **`python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>`**；PCB 阶段直接运行 **`python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4>`**。
 > 2. **视觉精修严格限 1 轮**：看 1 眼 `schematic_page_*.png` / `pcb_2d_preview.png`，如确实有局部瑕疵，最多跑 **1 次** `move-group`（严禁迭代 2~5 轮、严禁手写 `*.py` 脚本、严禁重拆页）。
-> 3. **放行标准**：原理图只要 `electricalErcPassed: true`（仅剩 `ATTRMATCHCODE` 前缀提示）立刻进 PCB；PCB 跑完 `forge_run.py --stage pcb` 后立刻 `export-mfg` 并收尾补文档交付。
+> 3. **放行标准**：原理图只要 `electricalErcPassed: true`（仅剩 `ATTRMATCHCODE` / `NETOBJECTONGRID` 提示）立刻进 PCB；PCB 跑完 `forge_run.py --stage pcb` 后立刻 `export-mfg` 并收尾补文档交付。
 
 """
 

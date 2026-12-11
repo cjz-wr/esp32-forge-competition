@@ -901,6 +901,109 @@ class TestV184QualityGateAndPinmap(unittest.TestCase):
             self.assertEqual(rc_cmp, 0)
             self.assertTrue((tp / "hardware" / "pinmap_auto.json").exists())
 
+    def test_v185_half_offline_batch_warn_and_netobjectongrid_cosmetic_gate(self) -> None:
+        from unittest import mock
+        import eda_bridge
+
+        # 1. Both sch_builder wire JS and eda_bridge audit JS must exempt non-error NETOBJECTONGRID + ATTRMATCHCODE
+        self.assertIn("NETOBJECTONGRID", eda_bridge.BUILTIN_AUDIT_SCH_JS)
+        self.assertIn("typ !== 'error'", eda_bridge.BUILTIN_AUDIT_SCH_JS)
+        wire_js = sch_builder.build_wire_js(
+            {"wires": [], "flags": [], "labels": [], "zones": [], "nc_pins": {}, "title_block": {}}
+        )
+        self.assertIn("NETOBJECTONGRID", wire_js)
+        self.assertIn("typ !== 'error'", wire_js)
+
+        # 2. sch_builder place treats half_offline 'batchSearchDevices warning:' as warning (rc=0) while real errors fail (rc=1)
+        bp = {
+            "sheet_size": "A3",
+            "components": [{"ref": "R1", "lcsc": "C25804", "x": 300, "y": 800, "rot": 0}],
+            "zones": [],
+            "wires": [],
+            "power_rails": [],
+            "gnd_pins": [],
+            "cross_labels": [],
+            "nc_pins": {},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            bp_p = Path(tmp) / "bp.json"
+            pins_p = Path(tmp) / "pins.json"
+            bp_p.write_text(json.dumps(bp), encoding="utf-8")
+            pins_p.write_text(json.dumps({"pageUuid": "pg1", "components": []}), encoding="utf-8")
+
+            with mock.patch.object(
+                sch_builder,
+                "invoke_js_body",
+                return_value={
+                    "ok": True,
+                    "parsed": {
+                        "value": {
+                            "pageUuid": "pg1",
+                            "placed_count": 1,
+                            "errors": ["batchSearchDevices warning: half_offline endpoint unavailable"],
+                        }
+                    },
+                },
+            ):
+                rc_warn = sch_builder.main(["place", "--blueprint", str(bp_p), "--session", "s1"])
+                self.assertEqual(rc_warn, 0)
+
+            with mock.patch.object(
+                sch_builder,
+                "invoke_js_body",
+                return_value={
+                    "ok": True,
+                    "parsed": {
+                        "value": {
+                            "pageUuid": "pg1",
+                            "placed_count": 0,
+                            "errors": ["Failed to place R1 (C25804): not found"],
+                        }
+                    },
+                },
+            ):
+                rc_err = sch_builder.main(["place", "--blueprint", str(bp_p), "--session", "s1"])
+                self.assertEqual(rc_err, 1)
+
+            # 3. sch_builder wire: NETOBJECTONGRID warn passes final sheet, but SHOWDANDLING on final sheet MUST still fail!
+            with mock.patch.object(
+                sch_builder,
+                "invoke_js_body",
+                return_value={
+                    "ok": True,
+                    "parsed": {
+                        "value": {
+                            "ercPassed": False,
+                            "electricalErcPassed": False,
+                            "ercSample": [{"type": "warn", "rule": "NETOBJECTONGRID"}],
+                        }
+                    },
+                },
+            ):
+                rc_grid = sch_builder.main(["wire", "--blueprint", str(bp_p), "--pins", str(pins_p), "--session", "s1"])
+                self.assertEqual(rc_grid, 0)
+
+            with mock.patch.object(
+                sch_builder,
+                "invoke_js_body",
+                return_value={
+                    "ok": True,
+                    "parsed": {
+                        "value": {
+                            "ercPassed": False,
+                            "electricalErcPassed": False,
+                            "ercSample": [{"type": "warn", "rule": "SHOWDANDLING"}],
+                        }
+                    },
+                },
+            ):
+                rc_dang = sch_builder.main(["wire", "--blueprint", str(bp_p), "--pins", str(pins_p), "--session", "s1"])
+                self.assertEqual(rc_dang, 1)
+
+        # 4. troubleshoot_tree recognizes NETOBJECTONGRID
+        hits = troubleshoot_tree.query_tree(["NETOBJECTONGRID"])
+        self.assertTrue(any(h["id"] == "SCH-ERC-06" for h in hits), hits)
+
 
 if __name__ == "__main__":
     unittest.main()

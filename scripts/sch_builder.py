@@ -1261,7 +1261,12 @@ if (!ercPassed || (ercDetails && ercDetails.length > 0)) {{
   ercDetails = await eda.sch_Drc.check(true, false, true);
 }}
 const overlaps = await eda.sch_Document.checkComponentOverlaps().catch(() => []);
-const nonCosmeticErc = (ercDetails || []).filter(g => String((g && g.rule) || '').toUpperCase() !== 'ATTRMATCHCODE');
+const nonCosmeticErc = (ercDetails || []).filter(g => {{
+  const rule = String((g && g.rule) || '').toUpperCase();
+  const typ = String((g && g.type) || '').toLowerCase();
+  if ((rule === 'ATTRMATCHCODE' || rule === 'NETOBJECTONGRID') && typ !== 'error' && typ !== 'fatal') return false;
+  return true;
+}});
 const electricalErcPassed = nonCosmeticErc.length === 0;
 return {{
   wireOk,
@@ -2560,18 +2565,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out_p = Path(args.pins_out)
                 out_p.parent.mkdir(parents=True, exist_ok=True)
                 out_p.write_text(json.dumps(val, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            raw_errs = list(val.get("errors", []) or [])
+            # In half_offline EDA sessions, batchSearchDevices has no cloud endpoint and warns while
+            # the exact getByLcscIds fallback still places every part cleanly -> keep as warning, never abort!
+            place_warnings = [e for e in raw_errs if str(e).startswith("batchSearchDevices warning:")]
+            real_errs = [e for e in raw_errs if not str(e).startswith("batchSearchDevices warning:")]
             out_msg: Dict[str, Any] = {
-                "ok": True,
+                "ok": len(real_errs) == 0,
                 "page_index": args.page_index,
                 "pageUuid": val.get("pageUuid"),
                 "placed_count": val.get("placed_count", 0),
-                "errors": val.get("errors", []),
+                "errors": real_errs,
                 "pins_out": args.pins_out,
                 "next_place_cleanup": (
                     f"python scripts/sch_placer.py auto --blueprint {args.blueprint} "
                     f"--pins {args.pins_out or 'pins.json'} --out {args.blueprint}"
                 ),
             }
+            if place_warnings:
+                out_msg["warnings"] = place_warnings
             if len(bp.get("components", [])) > 48:
                 out_msg["multi_sheet_hint"] = (
                     f"Component count ({len(bp.get('components', []))}) > 48! "
@@ -2579,7 +2591,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "to split cleanly across multiple A3 sheets!"
                 )
             print(json.dumps(out_msg, ensure_ascii=False, indent=2))
-            return 0 if not val.get("errors") else 1
+            return 0 if not real_errs else 1
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1
 
@@ -2658,8 +2670,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 except Exception:
                     pass
             erc_details_sample = val.get("ercSample") or []
-            only_dangling_or_prefix = bool(erc_details_sample) and all(
-                str((g or {}).get("rule") or "").upper() in ("SHOWDANDLING", "ATTRMATCHCODE")
+            _cosmetic_rules = ("ATTRMATCHCODE", "NETOBJECTONGRID")
+            _hard_erc = [
+                g for g in erc_details_sample
+                if str((g or {}).get("type") or "").lower() in ("error", "fatal")
+            ]
+            only_cosmetic_warns = bool(erc_details_sample) and not _hard_erc and all(
+                str((g or {}).get("rule") or "").upper() in _cosmetic_rules
+                for g in erc_details_sample
+            )
+            only_dangling_or_prefix = bool(erc_details_sample) and not _hard_erc and all(
+                str((g or {}).get("rule") or "").upper() in ("SHOWDANDLING", *_cosmetic_rules)
                 for g in erc_details_sample
             )
             wire_out = {
@@ -2670,12 +2691,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "next_visual_check": f"python scripts/eda_bridge.py audit-live --session {args.session} --kind sch --out-dir hardware/reports",
                 **val,
             }
-            if val.get("electricalErcPassed") and not val.get("ercPassed"):
-                wire_out["erc_note"] = "Electrical ERC = 0 (only benign JLCEDA ATTRMATCHCODE prefix hints remain) — proceed directly to PCB!"
+            if (val.get("electricalErcPassed") or only_cosmetic_warns) and not val.get("ercPassed"):
+                wire_out["erc_note"] = "Electrical ERC = 0 (only benign JLCEDA ATTRMATCHCODE / NETOBJECTONGRID hints remain) — proceed directly to PCB!"
             elif is_intermediate_sheet and only_dangling_or_prefix and not plan["unresolved"]:
                 wire_out["erc_deferred"] = f"Intermediate multi-sheet page ({sheet_tag}): cross-sheet NetLabels will connect once page {sheet_tag.split('/')[-1]} is wired!"
             print(json.dumps(wire_out, ensure_ascii=False, indent=2))
-            passed_ok = bool(val.get("ercPassed") or val.get("electricalErcPassed") or (is_intermediate_sheet and only_dangling_or_prefix))
+            passed_ok = bool(val.get("ercPassed") or val.get("electricalErcPassed") or only_cosmetic_warns or (is_intermediate_sheet and only_dangling_or_prefix))
             return 0 if passed_ok and not plan["unresolved"] else 1
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1

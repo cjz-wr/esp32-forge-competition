@@ -124,13 +124,14 @@ TROUBLESHOOT_NODES: List[Dict[str, Any]] = [
     {
         "id": "SCH-ERC-06",
         "branch": "SCH-ERC",
-        "codes": ["ATTRMATCHCODE", "DUPLICATEDESIGNATOR", "DUP_REF"],
-        "title": "ATTRMATCHCODE / Duplicate Designator warning",
-        "cause": "Component designator prefix differs from library default attribute (e.g. custom prefix `J_UART` vs `J*` / `H*`) or duplicate refdes across schematic pages.",
+        "codes": ["ATTRMATCHCODE", "NETOBJECTONGRID", "DUPLICATEDESIGNATOR", "DUP_REF"],
+        "title": "ATTRMATCHCODE / NETOBJECTONGRID / Duplicate Designator warning",
+        "cause": "Component designator prefix differs from library attribute (ATTRMATCHCODE), or a 0603 LED/connector symbol pin sits on a half-grid (NETOBJECTONGRID), or duplicate refdes exists across sheets.",
         "fix_steps": [
-            "Use clean standard numeric designators (`J1`, `J2`, `LED1`, `U1`) unique across all pages rather than long underscore refdes like `J_UART`.",
+            "If `electricalErcPassed: true` (warnings are strictly ATTRMATCHCODE / NETOBJECTONGRID), proceed directly to PCB — zero netlist impact!",
+            "Use standard indexed designators (`J1`, `J2`, `LED1`, `U1`) unique across all pages rather than long underscore refdes like `J_UART`.",
         ],
-        "fix_cmd": "Rename non-standard designators to standard indexed refs (J1..Jn, LED1..LEDn) and re-run reposition/wire.",
+        "fix_cmd": "Verify `electricalErcPassed: true` in live_sch_audit.json; if true, skip schematic rework and run `forge_run.py --stage pcb`.",
     },
     # --- [2] PCB-LAY ---
     {
@@ -175,7 +176,7 @@ TROUBLESHOOT_NODES: List[Dict[str, Any]] = [
         "cause": "Fine-pitch IC (W5500 LQFP-48 / Type-C 16P) choked by tight neighbors, or 2-layer routing congestion.",
         "fix_steps": [
             "Switch complex/high-speed boards to 4 layers (`--layers 4`, solid Inner1 GND + Inner2 PWR).",
-            "Expand cramped fine-pitch IC neighborhood by 2-3mm (or board by 4-6mm), re-run `layout --skip-import` + `pcb_router.py`.",
+            "NEVER hand-write `_stitch*.py` scripts to patch `route_plan.json` in a loop! Instead, use `pcb_placer.py move-group` to nudge crowded Type-C neighbors (C4/D4) 3mm away OR rotate fine-pitch LQFP-48 IC (W5500) by 90° (`rot=90`), then re-run `layout --skip-import` + `pcb_router.py`.",
         ],
         "fix_cmd": "python <S>/scripts/pcb_router.py --pads hardware/pcb_pads.json --out hardware/route_plan.json --layers 4",
     },

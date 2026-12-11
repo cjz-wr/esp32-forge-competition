@@ -69,7 +69,7 @@ ESP32-Forge 决策树
 | **SCH-ERC-03** | **`GLOBALNETSHORTED`**（两不同网络短接） | ① 直线连线直接横穿了 IC/接插件的一整列引脚（把中间 `NC` 或其它信号脚串连短路）；② 同一根导线上贴了 2 个不同网络名（如 `AGND` 和 `DGND` 混贴，应用 0Ω 电阻或短接符隔离） | 禁止手绘跨越 IC 引脚列的直线；使用 `sch_builder.py wire`（内置 `_safe_orthogonal_wire` 避引脚列绕线 + 危险直连自动降级 `cross_labels`） |
 | **SCH-ERC-04** | **`OBJECTOUTSIDESHEET`** | 器件靠图纸左边过近（大芯片 `x < 160`）导致左侧引线或电源旗出红框，或 A4 图硬塞过多器件 | 升级 A3 + `sch_placer.py auto`（`v1.7.4` 自动保留大芯片左侧 `x >= 160` 净空），若局部偏边用 `sch_builder.py move-group --refs <U*> --dx 60 --dy 0 --pins-out pins.json` 3 秒右移 |
 | **SCH-ERC-05** | **`UNCONNECTED`** / 单端网络 | ① 芯片闲置引脚未标非连接标志（No Connect）；② 多页原理图跨页网络名拼写不一致（如 `ETH_RST` vs `W5500_RST`）；③ 网络名含中文/空格（专业版仅允许 ASCII 字母/数字/下划线） | 闲置脚跑 `sch_builder.py wire --auto-nc` 一键标 `NC`；跨页网核对 ASCII 精确一致 |
-| **SCH-ERC-06** | **`ATTRMATCHCODE`** | 修改位号前缀与立创器件库默认属性不一致（如给排针 `C492395` 起非标准前缀或 LED/J 前缀冲突），或跨页位号重复 | 保持标准位号前缀（`U/R/C/L/D/LED/Q/J/JP/SW/Y`）且多页全局唯一；若仅 `warn` 且封装焊盘 100% 匹配可同步校验封装映射 |
+| **SCH-ERC-06** | **`ATTRMATCHCODE`** / **`NETOBJECTONGRID`** | ① 位号前缀与器件库默认属性不同（`ATTRMATCHCODE`）；② 0603 LED 等立创符号引脚自带半格点坐标触发 `NETOBJECTONGRID` 提示；③ 跨页位号重复 | 只要 `electricalErcPassed: true`（仅剩 `ATTRMATCHCODE` / `NETOBJECTONGRID` 提示且无 error），**直接放行进 PCB 严禁返工**；新建器件保持标准短位号（`U/R/C/L/D/LED/J/JP/SW/Y`） |
 | **SCH-ERC-07** | 原理图 PNG 打不开 / 报非图片 | 多页原理图（≥2 页）下 `getPngFile()` 返回的是 ZIP 压缩包（`PK\x03\x04`） | 始终用 `eda_bridge.py audit-live --kind sch`（已自动识别 ZIP 并解出 `schematic_page_1..N.png`） |
 
 ---
@@ -90,7 +90,7 @@ ESP32-Forge 决策树
 
 | 节点 | DRC 报错 / 症状 | 精确根因 | 确定性 1 步修法 |
 | :--- | :--- | :--- | :--- |
-| **PCB-DRC-01** | **`UNROUTED`** / 飞线残留 | 细间距器件（如 0.5mm LQFP-48 `W5500` 或 16P Type-C）周围太挤封死 A* 扇出；或 IC 朝向导致差分/SPI 交叉；或 2 层板走线通道不足 | ① 复杂高速板用 `--layers 4`（内层包圆 GND/电源，表层压力减半）；② 若 Type-C 扇出被旁路电容（如 `C4`）挡住，用 `pcb_placer.py move-group` 挪开 3mm；③ **若 4 边细间距 IC（如 `W5500`）拆线重布后仍剩 1~2 颗边角/中间脚夹死，将该 IC 原地旋转 `90°`（`rot=90`）让高速口直对网口后通常 1 遍 100% 布通**；④ 仍偏密再微扩板框 4~6mm 重跑 `pcb_router.py` |
+| **PCB-DRC-01** | **`UNROUTED`** / 飞线残留 | 细间距器件（如 0.5mm LQFP-48 `W5500` 或 16P Type-C）周围太挤封死 A* 扇出；或 IC 朝向导致差分/SPI 交叉；或 2 层板走线通道不足 | **严禁手写 `_stitch*.py` 循环修补 `route_plan.json`！** ① 复杂高速板用 `--layers 4`（内层包圆 GND/电源）；② 若 Type-C 扇出被旁路电容/ESD（如 `C4`/`D4`）挡住，用 `pcb_placer.py move-group` 挪开 3mm；③ **若 4 边细间距 IC（如 `W5500`）仍剩 1~2 颗边角/中间脚夹死，将该 IC 原地旋转 `90°`（`rot=90`）重跑 `layout --skip-import` + `pcb_router.py` 通常 1 遍 100% 布通**；④ 仍偏密再微扩板框 4~6mm |
 | **PCB-DRC-02** | **`CLEARANCE`**（导线/焊盘到覆铜或板边间距） | 走线距板边 `< 0.3mm`；或修改走线后未重建覆铜；或 Type-C 壳体槽孔未留 Keepout | ① 走线离板边 ≥ 0.4mm；② 重新跑 `apply-route`（自动重建覆铜）；③ Type-C 槽孔保留 Keepout 禁布区 |
 | **PCB-DRC-03** | **`ANNULAR_RING`** / **`HOLE_TO_HOLE`** | 过孔孔环 `< 6mil`（0.15mm）或过孔贴通孔太近（`< 0.2mm`）；Type-C 槽孔环宽天然偏窄 | 统一用安全过孔 `外径 24mil / 内径 12mil`（0.6/0.3mm），避开 Type-C 壳体槽孔区 |
 | **PCB-DRC-04** | **`PAD_TO_INTERNAL_PLANE`** / 内电层孤岛（4层板） | 信号线误打入内层切割了 `Inner1(GND)`，或通孔太密切出孤岛 | 严禁在内层 `L15/L16` 走普通信号线；保持 `Inner1=整面 GND`、`Inner2=整面主电源`，修改后重建内电层 |

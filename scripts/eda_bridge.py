@@ -343,7 +343,12 @@ const img = await eda.sch_ManufactureData.getPngFile('schematic_preview.png');
 const buf = new Uint8Array(await img.arrayBuffer());
 let bin = '';
 for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-const nonCosmeticErc = (ercDetails || []).filter(g => String((g && g.rule) || '').toUpperCase() !== 'ATTRMATCHCODE');
+const nonCosmeticErc = (ercDetails || []).filter(g => {
+  const rule = String((g && g.rule) || '').toUpperCase();
+  const typ = String((g && g.type) || '').toLowerCase();
+  if ((rule === 'ATTRMATCHCODE' || rule === 'NETOBJECTONGRID') && typ !== 'error' && typ !== 'fatal') return false;
+  return true;
+});
 return {
   kind: 'sch',
   sheetSize,
@@ -1575,7 +1580,7 @@ def main() -> int:
             sch_elec_err = int(val.get("electricalErcCount", val.get("ercCount") or 0))
             if args.kind == "sch" and val.get("electricalErcPassed") and int(val.get("ercCount") or 0) > 0:
                 out_obj["ready_for_pcb"] = True
-                out_obj["erc_note"] = "Electrical ERC = 0 (only benign JLCEDA ATTRMATCHCODE prefix hints remain). Proceed straight to PCB without reworking schematic!"
+                out_obj["erc_note"] = "Electrical ERC = 0 (only benign JLCEDA ATTRMATCHCODE / NETOBJECTONGRID hints remain). Proceed straight to PCB without reworking schematic!"
             if (args.kind == "sch" and sch_elec_err > 0) or (
                 args.kind == "pcb" and int(val.get("drcCount") or 0) > 0
             ):
