@@ -1067,6 +1067,44 @@ class TestV184QualityGateAndPinmap(unittest.TestCase):
                     d_vv = math.hypot(cavity_vias[i]["x"] - cavity_vias[j]["x"], cavity_vias[i]["y"] - cavity_vias[j]["y"])
                     self.assertGreaterEqual(d_vv, 26.0, f"Foreign cavity vias too close: {d_vv:.2f}mil")
 
+    def test_v187_sch_zone_group_separation_and_draw_zones_real_bbox(self) -> None:
+        import sch_placer
+
+        # 1. sch_placer.auto_place_schematic separates overlapping functional zone groups so zones[] stay disjoint
+        bp = {
+            "sheet_size": "A3",
+            "components": [
+                {"ref": "U1", "lcsc": "C2913202", "x": 500, "y": 800, "rot": 0},
+                {"ref": "SW1", "lcsc": "C318884", "x": 520, "y": 650, "rot": 0},
+                {"ref": "U2", "lcsc": "C311983", "x": 560, "y": 620, "rot": 0},
+                {"ref": "R1", "lcsc": "C25804", "x": 640, "y": 620, "rot": 0},
+            ],
+            "zones": [
+                {"title": "主控 ESP32-S3", "x": 380, "y": 950, "w": 300, "h": 340, "refs": ["U1", "SW1"]},
+                {"title": "24V 电源", "x": 420, "y": 720, "w": 320, "h": 220, "refs": ["U2", "R1"]},
+            ],
+            "wires": [],
+            "power_rails": [],
+            "gnd_pins": [],
+            "cross_labels": [],
+            "nc_pins": {},
+        }
+        placed, _ = sch_placer.auto_place_schematic(bp)
+        # Resulting zone boxes MUST be strictly disjoint (validate_sch_blueprint passes with 0 overlap errors!)
+        self.assertEqual(sch_builder.validate_sch_blueprint(placed), [])
+        z0, z1 = placed["zones"][0], placed["zones"][1]
+        r0 = (z0["x"], z0["y"] - z0["h"], z0["x"] + z0["w"], z0["y"])
+        r1 = (z1["x"], z1["y"] - z1["h"], z1["x"] + z1["w"], z1["y"])
+        self.assertTrue(r0[2] <= r1[0] or r1[2] <= r0[0] or r0[3] <= r1[1] or r1[3] <= r0[1], f"Zones still overlap: {r0} vs {r1}")
+
+        # 2. draw-zones JS uses official getPrimitivesBBox, full BFS wire absorption, topPad=70, and emits zone_overflows
+        dz_js = sch_builder.build_draw_zones_js(placed)
+        self.assertIn("getPrimitivesBBox", dz_js)
+        self.assertIn("bfsChanged", dz_js)
+        self.assertIn('"topPad": 70.0', dz_js)
+        self.assertIn("zone_overflows", dz_js)
+        self.assertIn("suggested_move_group", dz_js)
+
 
 if __name__ == "__main__":
     unittest.main()

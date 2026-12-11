@@ -1971,7 +1971,7 @@ def build_draw_zones_js(
     *,
     page_uuid: str = "",
     pad: float = 30.0,
-    top_pad: float = 55.0,
+    top_pad: float = 70.0,
     gap: float = 20.0,
 ) -> str:
     """Build JLCEDA Pro JS to auto-fit and draw SOLID thin-line functional zone borders + titles + notes
@@ -2009,7 +2009,26 @@ const allComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catc
 const allWires = (await eda.sch_PrimitiveWire.getAll().catch(() => []) || []).filter(Boolean);
 const allAttrs = (await eda.sch_PrimitiveAttribute.getAll().catch(() => []) || []).filter(Boolean);
 
-// Collect live component geometries (pins + centers) and NetFlags
+// Helper: query official JLCEDA Pro real graphical bounding box (body + pins + text), safe fallback if unavailable
+const getRealBBox = async (primId) => {{
+  try {{
+    if (eda.sch_Primitive && typeof eda.sch_Primitive.getPrimitivesBBox === 'function') {{
+      const b = await eda.sch_Primitive.getPrimitivesBBox([primId]);
+      if (b) {{
+        const x0 = b.minX ?? b.left ?? b.x;
+        const y0 = b.minY ?? b.bottom ?? b.y;
+        const x1 = b.maxX ?? b.right ?? (b.x !== undefined && b.width !== undefined ? b.x + b.width : undefined);
+        const y1 = b.maxY ?? b.top ?? (b.y !== undefined && b.height !== undefined ? b.y + b.height : undefined);
+        if ([x0, y0, x1, y1].every(v => typeof v === 'number' && Number.isFinite(v))) {{
+          return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+        }}
+      }}
+    }}
+  }} catch (e) {{}}
+  return null;
+}};
+
+// Collect live component geometries (official real BBox + pins + centers) and NetFlags
 const partInfo = {{}};
 const flagPts = [];
 const allCompIds = new Set();
@@ -2020,9 +2039,10 @@ for (const c of allComps) {{
   if (ct.includes('sheet')) continue;
   const cx = Number(c.getState_X ? c.getState_X() : 0);
   const cy = Number(c.getState_Y ? c.getState_Y() : 0);
+  const realBb = await getRealBBox(cid);
   if (ct === 'netflag' || ct === 'netport') {{
     const net = String((c.getState_Net ? c.getState_Net() : '') || (c.getState_Name ? c.getState_Name() : '') || '');
-    flagPts.push({{ x: cx, y: cy, net }});
+    flagPts.push({{ x: cx, y: cy, net, bb: realBb }});
     continue;
   }}
   const des = String(c.getState_Designator ? c.getState_Designator() : '').trim().toUpperCase();
@@ -2033,7 +2053,10 @@ for (const c of allComps) {{
     pts.push([Number(p.getState_X()), Number(p.getState_Y())]);
   }}
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  const bb = [Math.min(...xs) - 12, Math.min(...ys) - 18, Math.max(...xs) + 12, Math.max(...ys) + 18];
+  let bb = [Math.min(...xs) - 14, Math.min(...ys) - 20, Math.max(...xs) + 14, Math.max(...ys) + 24];
+  if (realBb) {{
+    bb = [Math.min(bb[0], realBb[0]), Math.min(bb[1], realBb[1]), Math.max(bb[2], realBb[2]), Math.max(bb[3], realBb[3])];
+  }}
   if (!partInfo[des]) {{
     partInfo[des] = {{ des, cx, cy, pts, bb }};
   }} else {{
@@ -2097,16 +2120,25 @@ for (let zi = 0; zi < zoneSpecs.length; zi++) {{
     x1 = Math.max(x1, p.bb[2]); y1 = Math.max(y1, p.bb[3]);
     seedPts.push(...p.pts);
   }}
-  // Pull in local stub wires, Power/GND flags, and NetLabels attached to this zone's pins
+  // Pull in ALL connected local multi-segment wires, Power/GND flags, and NetLabels via full BFS
   if (seedPts.length > 0) {{
     const attachedPts = [...seedPts];
-    for (let pass = 0; pass < 2; pass++) {{
-      for (const s of wireSegs) {{
+    const usedSegs = new Set();
+    let bfsChanged = true;
+    let bfsIter = 0;
+    while (bfsChanged && bfsIter < 12) {{
+      bfsChanged = false;
+      bfsIter++;
+      for (let si = 0; si < wireSegs.length; si++) {{
+        if (usedSegs.has(si)) continue;
+        const s = wireSegs[si];
         const hit1 = attachedPts.some(pt => Math.hypot(pt[0] - s[0], pt[1] - s[1]) < 2.5);
         const hit2 = attachedPts.some(pt => Math.hypot(pt[0] - s[2], pt[1] - s[3]) < 2.5);
-        // Only absorb local stubs/wires (<= 220 units) so long cross-zone buses don't merge zones
+        // Only absorb local stubs/wires (<= 240 units) so long cross-zone buses don't merge zones
         const slen = Math.hypot(s[2] - s[0], s[3] - s[1]);
-        if ((hit1 || hit2) && slen <= 220) {{
+        if ((hit1 || hit2) && slen <= 240) {{
+          usedSegs.add(si);
+          bfsChanged = true;
           x0 = Math.min(x0, s[0], s[2]); y0 = Math.min(y0, s[1], s[3]);
           x1 = Math.max(x1, s[0], s[2]); y1 = Math.max(y1, s[1], s[3]);
           if (hit1 && !hit2) attachedPts.push([s[2], s[3]]);
@@ -2115,14 +2147,19 @@ for (let zi = 0; zi < zoneSpecs.length; zi++) {{
       }}
     }}
     for (const f of flagPts) {{
-      if (attachedPts.some(pt => Math.hypot(pt[0] - f.x, pt[1] - f.y) < 15)) {{
-        const fw = Math.max(20, f.net.length * 4.5);
-        x0 = Math.min(x0, f.x - fw / 2); x1 = Math.max(x1, f.x + fw / 2);
-        y0 = Math.min(y0, f.y - 25); y1 = Math.max(y1, f.y + 22);
+      if (attachedPts.some(pt => Math.hypot(pt[0] - f.x, pt[1] - f.y) < 18)) {{
+        const fw = Math.max(24, f.net.length * 5.0);
+        let fx0 = f.x - fw / 2, fx1 = f.x + fw / 2, fy0 = f.y - 30, fy1 = f.y + 26;
+        if (f.bb) {{
+          fx0 = Math.min(fx0, f.bb[0]); fy0 = Math.min(fy0, f.bb[1]);
+          fx1 = Math.max(fx1, f.bb[2]); fy1 = Math.max(fy1, f.bb[3]);
+        }}
+        x0 = Math.min(x0, fx0); x1 = Math.max(x1, fx1);
+        y0 = Math.min(y0, fy0); y1 = Math.max(y1, fy1);
       }}
     }}
     for (const lb of labelPts) {{
-      if (attachedPts.some(pt => Math.hypot(pt[0] - lb.x, pt[1] - lb.y) < 15)) {{
+      if (attachedPts.some(pt => Math.hypot(pt[0] - lb.x, pt[1] - lb.y) < 18)) {{
         const lw = Math.max(24, lb.len * 5.2);
         x0 = Math.min(x0, lb.x - 10); x1 = Math.max(x1, lb.x + lw);
         y0 = Math.min(y0, lb.y - 10); y1 = Math.max(y1, lb.y + 14);
@@ -2181,6 +2218,7 @@ for (const api of [eda.sch_PrimitiveRectangle, eda.sch_PrimitiveText]) {{
 }}
 
 const drawnZones = [];
+const zone_overflows = [];
 for (const zb of zoneBoxes) {{
   const w = Math.max(60, Math.round((zb.x1 - zb.x0) * 10) / 10);
   const h = Math.max(60, Math.round((zb.y1 - zb.y0) * 10) / 10);
@@ -2191,6 +2229,26 @@ for (const zb of zoneBoxes) {{
     await eda.sch_PrimitiveText.create(tx, ty, zb.title, 0, zb.color, null, 15, true, false, false);
   }}
   drawnZones.push({{ title: zb.title, x: zb.x0, y: zb.y1, w, h, tx, ty, refs: zb.refs }});
+  // Detect any component whose real BBox still overflows its finalized blue zone border (e.g. after box split)
+  // and emit exact 10-mil-snapped move-group dx/dy hint for Tier-1 visual polish!
+  for (const r of (zb.refs || [])) {{
+    const p = partInfo[r];
+    if (!p) continue;
+    const ovL = Math.max(0, zb.x0 + 8 - p.bb[0]);
+    const ovR = Math.max(0, p.bb[2] - (zb.x1 - 8));
+    const ovB = Math.max(0, zb.y0 + 8 - p.bb[1]);
+    const ovT = Math.max(0, p.bb[3] - (zb.y1 - 36));
+    if (ovL > 0 || ovR > 0 || ovB > 0 || ovT > 0) {{
+      const dxHint = ovL > 0 ? Math.ceil(ovL / 10) * 10 : (ovR > 0 ? -Math.ceil(ovR / 10) * 10 : 0);
+      const dyHint = ovB > 0 ? Math.ceil(ovB / 10) * 10 : (ovT > 0 ? -Math.ceil(ovT / 10) * 10 : 0);
+      zone_overflows.push({{
+        zone: zb.title,
+        ref: r,
+        overflow: {{ left: Math.round(ovL), right: Math.round(ovR), bottom: Math.round(ovB), top: Math.round(ovT) }},
+        suggested_move_group: {{ dx: dxHint, dy: dyHint }},
+      }});
+    }}
+  }}
 }}
 
 let [nx, ny] = cfg.notes_origin || [70, 210];
@@ -2204,11 +2262,19 @@ await eda.sch_Netlist.getNetlist().catch(() => '');
 await new Promise(r => setTimeout(r, 600));
 const ercPassed = await eda.sch_Drc.check(true, false, false);
 const ercDetails = ercPassed ? [] : await eda.sch_Drc.check(true, false, true);
+const nonCosmeticErc = (ercDetails || []).filter(g => {{
+  const rule = String((g && g.rule) || '').toUpperCase();
+  const typ = String((g && g.type) || '').toLowerCase();
+  if ((rule === 'ATTRMATCHCODE' || rule === 'NETOBJECTONGRID') && typ !== 'error' && typ !== 'fatal') return false;
+  return true;
+}});
 return {{
   ok: true,
   drawnCount: drawnZones.length,
   drawnZones,
+  zone_overflows,
   ercPassed,
+  electricalErcPassed: nonCosmeticErc.length === 0,
   ercCount: (ercDetails || []).reduce((acc, g) => acc + (g.count || 1), 0),
 }};
 """.strip()
@@ -2408,7 +2474,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_dz.add_argument("--blueprint", required=True, help="Path to sch_blueprint.json (zones may specify explicit `refs` or initial rough boxes)")
     p_dz.add_argument("--page-uuid", default="", help="Optional schematic page UUID (omit to use active page)")
     p_dz.add_argument("--pad", type=float, default=30.0, help="Left/right/bottom padding around real component/wire/flag bounds (default 30 mil)")
-    p_dz.add_argument("--top-pad", type=float, default=55.0, help="Top padding reserving clean banner space for section title text (default 55 mil)")
+    p_dz.add_argument("--top-pad", type=float, default=70.0, help="Top padding reserving clean banner space for section title text (default 70 mil)")
     p_dz.add_argument("--gap", type=float, default=20.0, help="Minimum disjoint corridor gap between adjacent zone boxes (default 20 mil)")
     p_dz.add_argument("--out", help="Optional path to save updated sch_blueprint.json with exact fitted zone coordinates")
     p_dz.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")

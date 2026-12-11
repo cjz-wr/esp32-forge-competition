@@ -64,7 +64,11 @@
      - ① 逐区检查各**功能分组**（供电/充电/保护/主控/外设）的相对位置、左→右信号流、器件对齐与疏密；
      - ② 发现某功能区偏了/挤了，直接用 **`sch_builder.py move-group --blueprint sch_blueprint.json --group "<功能名>" --dx ... --dy ... --pins-out pins.json`** 秒级整块平移并顺手刷新 `pins.json`（无导线 0 扯线、快 3 倍！）；
    - **Step A2（定稿连线 + 导线长短可调）**：摆件视觉完全满意后，执行 **`sch_builder.py wire --no-zones`**（支持 `--stub-len` / `--power-len` / `--gnd-len` 与单条 `len` 覆盖）并跑 `audit-live --kind sch` 确认 `ERC=0`；若某根引线过短（文字压器件）或过长（戳隔壁），用 **`sch_builder.py adjust-wire --net <网名> --delta <+/-mil>`** 实时伸缩导线并同步挪动网络标/电源旗！
-   - **Step A3（最后严丝合缝自动画边框 + 分区终审）**：执行 **`sch_builder.py draw-zones --blueprint sch_blueprint.json --session <UUID>`**，按实时器件/导线/电源旗/网络标的真实外接盒自动包出细实线蓝色功能区边框 + 顶部标题（自动预留 55 格标题净空），再跑 `audit-live --kind sch` 逐张核对 `sch_zone_*.png` 终审签字后才允许切 PCB！
+   - **Step A3（最后严丝合缝自动画边框 + 视觉零越框批量移件闭环）**：执行 **`sch_builder.py draw-zones --blueprint sch_blueprint.json --session <UUID>`**（内置嘉立创官方 `getPrimitivesBBox()` 真实外壳包围盒 + 全连通 BFS 追线 + `70` 格顶部标题净空），然后跑 `audit-live --kind sch` **逐页视觉审查 `schematic_page_1..N.png` 与 `zone_overflows` 诊断**：
+     - ① 核查是否有任何元件本体、多段导线或 GND/电源旗标超出蓝色分区框；
+     - ② 核查是否有左上角 `+3V3`/`+5V` 电源旗标压住蓝色中文分区标题；
+     - ③ **一旦视觉发现任何越框或压标题（或 `zone_overflows != []`），严禁推倒重画原理图！** 直接执行 1 轮 3 秒原子批量移件（连同导线与旗标整体平移、保持 `ERC=0`）并重套蓝框：
+       `python <S>/scripts/sch_builder.py move-group --blueprint hardware/pages/page_N.json --zone "<分区名>"`（或 `--refs <U1,SW1,...>`）`--dx <X> --dy <Y> --session <UUID> --pins-out hardware/pages/pins_N.json` → `python <S>/scripts/sch_builder.py draw-zones --blueprint hardware/pages/page_N.json --session <UUID>`（最多 1 轮，约 +25~35 秒），确认零越框后再切 PCB！
 2. **阶段 B · PCB 布线前摆件视觉硬闸门（连线前 MUST 先把件摆好！）**：
    - 运行 `pcb_builder.py layout` 后、**调用 `pcb_router.py` 之前**，MUST 先跑 `eda_bridge.py audit-live --kind pcb --stage layout` 生成 `pcb_layout_preview.png` + `pcb_layout_2d.png` + **4 张高清象限放大图 `pcb_layout_zoom_tl/tr/bl/br.png`**，**逐象限盯紧每一颗元件的摆放**：
    - ① **物理接口与人机朝向**：USB-C / 电池座 / 开关 / 按键 / 排母 / SD 卡等 100% 贴齐板边且插口/拨柄朝向板外，严禁开口对着板内或被旁件挡手；

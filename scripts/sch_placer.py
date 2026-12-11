@@ -395,6 +395,145 @@ def auto_place_schematic(
             r = str(c.get("ref", ""))
             _clamp_comp(c, extents.get(r, (35.0, 30.0, 35.0, 30.0)))
 
+    # 5. Zone-Group Separation Pass (v1.8.7): prevent components from one functional zone drifting into
+    # an adjacent zone's bounding box (which previously forced draw-zones to slice blue borders across parts!).
+    zones_list = out.get("zones") or []
+    zone_group_shifts: List[Dict[str, Any]] = []
+    if len(zones_list) >= 2:
+        usable_lim = _sheet_usable_bounds(sheet_size)
+        tb_lim = _title_block_rect(sheet_size)
+        z_members: List[List[Dict[str, Any]]] = []
+        assigned_z: Set[str] = set()
+        for z in zones_list:
+            z_refs = {str(r).strip().upper() for r in (z.get("refs") or []) if str(r).strip()}
+            mem: List[Dict[str, Any]] = []
+            if z_refs:
+                for c in comps:
+                    ru = str(c.get("ref", "")).strip().upper()
+                    if ru in z_refs and ru not in assigned_z:
+                        mem.append(c)
+                        assigned_z.add(ru)
+            elif all(k in z and z[k] is not None for k in ("x", "y", "w", "h")):
+                zx0, zy1 = float(z["x"]), float(z["y"])
+                zx1, zy0 = zx0 + float(z["w"]), zy1 - float(z["h"])
+                for c in comps:
+                    ru = str(c.get("ref", "")).strip().upper()
+                    if ru in assigned_z:
+                        continue
+                    cx, cy = float(c.get("x", 0.0)), float(c.get("y", 0.0))
+                    if zx0 - 20.0 <= cx <= zx1 + 20.0 and zy0 - 20.0 <= cy <= zy1 + 20.0:
+                        mem.append(c)
+                        assigned_z.add(ru)
+            z_members.append(mem)
+
+        def _group_bbox(mem: List[Dict[str, Any]]) -> Optional[Tuple[float, float, float, float]]:
+            if not mem:
+                return None
+            xs0, ys0, xs1, ys1 = [], [], [], []
+            for c in mem:
+                r = str(c.get("ref", ""))
+                ext = extents.get(r, (35.0, 30.0, 35.0, 30.0))
+                b = _comp_bbox(c, ext)
+                # Include realistic room for horizontal stubs (30), GND flag below (35), and Power flag + title banner above (65)
+                xs0.append(b[0] - 35.0)
+                ys0.append(b[1] - 35.0)
+                xs1.append(b[2] + 35.0)
+                ys1.append(b[3] + 65.0)
+            return (min(xs0), min(ys0), max(xs1), max(ys1))
+
+        def _shift_group(mem: List[Dict[str, Any]], dx_g: float, dy_g: float) -> Tuple[float, float]:
+            if not mem or (abs(dx_g) < 0.1 and abs(dy_g) < 0.1):
+                return (0.0, 0.0)
+            # Clamp whole-group shift so NO member exits sheet frame or enters bottom-right title block
+            dx_lo, dx_hi = -1e9, 1e9
+            dy_lo, dy_hi = -1e9, 1e9
+            for c in mem:
+                r = str(c.get("ref", ""))
+                ext = extents.get(r, (35.0, 30.0, 35.0, 30.0))
+                cx, cy = float(c["x"]), float(c["y"])
+                extra_l = 40.0 if (r.upper().startswith(("U", "J", "USB", "CN")) or ext[0] >= 55.0) else 0.0
+                dx_lo = max(dx_lo, (usable_lim[0] + ext[0] + extra_l) - cx)
+                dx_hi = min(dx_hi, (usable_lim[2] - ext[2]) - cx)
+                dy_lo = max(dy_lo, (usable_lim[1] + ext[1]) - cy)
+                dy_hi = min(dy_hi, (usable_lim[3] - ext[3]) - cy)
+            eff_dx = _snap(max(dx_lo, min(dx_hi, dx_g)))
+            eff_dy = _snap(max(dy_lo, min(dy_hi, dy_g)))
+            # Reject shift if it pushes any member into bottom-right title block
+            for c in mem:
+                r = str(c.get("ref", ""))
+                ext = extents.get(r, (35.0, 30.0, 35.0, 30.0))
+                nx_c, ny_c = float(c["x"]) + eff_dx, float(c["y"]) + eff_dy
+                if (nx_c + ext[2] > tb_lim[0]) and (ny_c - ext[1] < tb_lim[3]):
+                    if eff_dy < 0:
+                        eff_dy = 0.0
+                    if eff_dx > 0:
+                        eff_dx = 0.0
+            if abs(eff_dx) >= GRID or abs(eff_dy) >= GRID:
+                for c in mem:
+                    c["x"] = _snap(float(c["x"]) + eff_dx)
+                    c["y"] = _snap(float(c["y"]) + eff_dy)
+                return (eff_dx, eff_dy)
+            return (0.0, 0.0)
+
+        min_zone_gap = 25.0
+        for _ in range(12):
+            moved_any_z = False
+            for i in range(len(zones_list)):
+                ba = _group_bbox(z_members[i])
+                if ba is None:
+                    continue
+                for j in range(i + 1, len(zones_list)):
+                    bb = _group_bbox(z_members[j])
+                    if bb is None:
+                        continue
+                    gx_z, gy_z = _rects_gap(ba, bb)
+                    if gx_z < min_zone_gap and gy_z < min_zone_gap:
+                        need_x = math.ceil((min_zone_gap - gx_z) / GRID) * GRID
+                        need_y = math.ceil((min_zone_gap - gy_z) / GRID) * GRID
+                        acx, acy = (ba[0] + ba[2]) / 2.0, (ba[1] + ba[3]) / 2.0
+                        bcx, bcy = (bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0
+                        if need_x <= need_y:
+                            sgn = -1.0 if acx <= bcx else 1.0
+                            s1 = _shift_group(z_members[i], sgn * _snap(need_x * 0.5), 0.0)
+                            s2 = _shift_group(z_members[j], -sgn * _snap(need_x - abs(s1[0])), 0.0)
+                            if abs(s1[0]) + abs(s2[0]) < need_x:
+                                # One side hit sheet border; push the other side the remainder!
+                                rem = need_x - (abs(s1[0]) + abs(s2[0]))
+                                _shift_group(z_members[j] if abs(s1[0]) < abs(s2[0]) else z_members[i], (-sgn if abs(s1[0]) < abs(s2[0]) else sgn) * rem, 0.0)
+                        else:
+                            sgn = -1.0 if acy <= bcy else 1.0
+                            s1 = _shift_group(z_members[i], 0.0, sgn * _snap(need_y * 0.5))
+                            s2 = _shift_group(z_members[j], 0.0, -sgn * _snap(need_y - abs(s1[1])))
+                            if abs(s1[1]) + abs(s2[1]) < need_y:
+                                rem = need_y - (abs(s1[1]) + abs(s2[1]))
+                                _shift_group(z_members[j] if abs(s1[1]) < abs(s2[1]) else z_members[i], 0.0, (-sgn if abs(s1[1]) < abs(s2[1]) else sgn) * rem)
+                        ba_new = _group_bbox(z_members[i])
+                        bb_new = _group_bbox(z_members[j])
+                        if ba_new != ba or bb_new != bb:
+                            moved_any_z = True
+                            ba = ba_new or ba
+                            zone_group_shifts.append({"pair": [str(zones_list[i].get("title", i)), str(zones_list[j].get("title", j))]})
+            if not moved_any_z:
+                break
+
+        # Sync updated disjoint zone boxes back into blueprint zones[]
+        for zi, z in enumerate(zones_list):
+            gb = _group_bbox(z_members[zi])
+            if gb is not None:
+                zx0 = max(usable_lim[0], _snap(gb[0]))
+                zy0 = max(usable_lim[1], _snap(gb[1]))
+                zx1 = min(usable_lim[2], _snap(gb[2]))
+                zy1 = min(usable_lim[3], _snap(gb[3]))
+                if zx1 > tb_lim[0] and zy0 < tb_lim[3]:
+                    if zy0 >= tb_lim[3] - 40.0:
+                        zy0 = _snap(tb_lim[3] + 10.0)
+                    else:
+                        zx1 = _snap(tb_lim[0] - 10.0)
+                if zx1 - zx0 >= 80.0 and zy1 - zy0 >= 80.0:
+                    z["x"], z["y"], z["w"], z["h"] = zx0, zy1, round(zx1 - zx0, 1), round(zy1 - zy0, 1)
+                    if not z.get("refs") and z_members[zi]:
+                        z["refs"] = [str(c.get("ref", "")) for c in z_members[zi]]
+
     moved_refs = [
         str(c.get("ref", ""))
         for c in comps
