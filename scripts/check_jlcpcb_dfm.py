@@ -62,7 +62,15 @@ def run_jlcpcb_dfm(
             )
 
     if pcb_data:
-        pcb_rep = check_pcb_layout(pcb_data)
+        pcb_in = dict(pcb_data)
+        if board_config:
+            if "layer_count" not in pcb_in and "layers" not in pcb_in and board_config.get("layers"):
+                pcb_in["layer_count"] = int(board_config["layers"])
+            if "board_w" not in pcb_in and float(board_config.get("width_mm", 0) or 0) > 0:
+                pcb_in["board_w"] = round(float(board_config["width_mm"]) * 39.3701, 1)
+            if "board_h" not in pcb_in and float(board_config.get("height_mm", 0) or 0) > 0:
+                pcb_in["board_h"] = round(float(board_config["height_mm"]) * 39.3701, 1)
+        pcb_rep = check_pcb_layout(pcb_in)
         sections["pcb_layout"] = pcb_rep["summary"]
         errors.extend(pcb_rep["errors"])
         warnings.extend(pcb_rep["warnings"])

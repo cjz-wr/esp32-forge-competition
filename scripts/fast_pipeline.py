@@ -188,9 +188,10 @@ def run_pipeline(
             result["upgrade_command"] = f"python {SCRIPTS_DIR / 'fast_pipeline.py'} --project {project} --mode quality-upgrade"
         else:
             result["quality_polish_checklist"] = [
+                f"Generate true-GPIO spec/pinmap.json deterministically via `python {SCRIPTS_DIR / 'netlist_to_board.py'} export-pinmap --circuit {project / 'hardware' / 'circuit.json'} --out {project / 'spec' / 'pinmap.json'}` (NEVER copy physical pin numbers as GPIO numbers!)",
                 "Load references/quality-mode-rules.md and run 2-5 rounds of multimodal visual inspection on schematic_preview.png + pcb_2d_preview.png",
                 "Resolve all SCH-L01~L10, PCB-Q01~Q13 (including GND plane integrity & decoupling proximity) and S001~S005 silkscreen warnings",
-                "Compile official ESP-IDF firmware synced with spec/pinmap.json",
+                "Compile official ESP-IDF firmware synced with spec/pinmap.json (only if user opted in for firmware)",
                 "Complete all 5 user delivery docs in docs/ (final-report, procurement-list, jlcpcb-order-guide, bringup-flashing-guide, user-manual)",
                 "Re-export final Gerber ZIP, BOM CSV, and CPL CSV",
             ]

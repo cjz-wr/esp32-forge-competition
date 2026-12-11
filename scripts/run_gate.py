@@ -51,7 +51,7 @@ DEFAULT_FIX_HINTS: Dict[str, str] = {
     "PCB-Q03": "Move decoupling capacitors closer to target IC/LDO power pins (<= 600mil).",
     "PCB-Q04": "Move component inside board outline (>= 40mil center margin) and place USB connector flush with board edge.",
     "PCB-Q05": "Rotate 180° passives/LEDs to 0° or 90° so silkscreen is upright.",
-    "PCB-Q06": "Increase signal track width to >= 6~8mil and via size to >= 12/24mil (0.3/0.6mm).",
+    "PCB-Q06": "Increase signal track width to >= 5mil (2L) / >= 4.5mil (4L/6L fine-pitch) and via size to >= 12/20mil (4L/6L) or 12/24mil (2L).",
     "PCB-Q07": "Widen 5V / 3.3V main power trunks to >= 16~20mil.",
     "PCB-Q08": "Pull copper tracks and vias at least >= 12mil (0.3mm) inside the PCB outline.",
     "PCB-Q09": "Reposition plug-in module header or enlarge PCB so module 3D body clears outline, RF antenna, buttons/USB/holes, and other modules.",
@@ -141,8 +141,12 @@ def run_stage_gate(
             warnings.extend(rep["warnings"])
         erc_rep = _load_json(project_dir / "hardware" / "reports" / "schematic_erc_report.json") or _load_json(project_dir / "hardware" / "reports" / "live_sch_audit.json")
         if erc_rep is not None:
-            erc_ok = bool(erc_rep.get("ercPassed", erc_rep.get("passed", True)))
-            details["native_erc"] = {"passed": erc_ok}
+            erc_ok = bool(erc_rep.get("electricalErcPassed", erc_rep.get("ercPassed", erc_rep.get("passed", True))))
+            details["native_erc"] = {
+                "passed": erc_ok,
+                "electrical_erc_passed": erc_rep.get("electricalErcPassed"),
+                "raw_erc_passed": erc_rep.get("ercPassed"),
+            }
             if not erc_ok:
                 errors.append({"code": "GATE-ERC", "message": "Native JLCEDA schematic ERC failed.", "fix_hint": "Fix floating pins (setState_NoConnected(true)) or wire disconnects and re-run `eda_bridge.py audit-live --kind sch`."})
         next_ok = "Run `eda_bridge.py audit-live --kind sch` (if not yet done), visually inspect schematic_preview.png (6-point check), then sync PCB via `pcb_Document.importChanges(undefined, true)`."

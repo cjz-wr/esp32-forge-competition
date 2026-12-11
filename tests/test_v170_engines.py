@@ -756,5 +756,151 @@ class TestV171FieldBugFixes(unittest.TestCase):
         self.assertTrue(all(v["diameter"] == 20 and v["hole"] == 12 for v in plan["vias"]))
 
 
+class TestV184QualityGateAndPinmap(unittest.TestCase):
+    def test_post_sch_gate_honors_electrical_erc_passed(self) -> None:
+        import run_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            rep_dir = proj / "hardware" / "reports"
+            rep_dir.mkdir(parents=True, exist_ok=True)
+            # Minimal valid schematic snapshot
+            (rep_dir / "sch_snapshot.json").write_text(
+                json.dumps(
+                    {
+                        "sheet_count": 1,
+                        "sheet_size": "A3",
+                        "title_block": {"project_name": "Test", "version": "1.0", "page_size": "A3", "drawn_by": "AI"},
+                        "components": [{"ref": "R1", "x": 300, "y": 800, "w": 40, "h": 20}],
+                        "wires": [],
+                        "zones": [{"x": 150, "y": 950, "w": 300, "h": 250, "lineType": 0, "title": "MAIN"}],
+                        "net_flags": [],
+                        "net_labels": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # Benign ATTRMATCHCODE sets ercPassed=False while electricalErcPassed=True -> MUST PASS!
+            (rep_dir / "live_sch_audit.json").write_text(
+                json.dumps({"ercPassed": False, "electricalErcPassed": True, "electricalErcCount": 0}),
+                encoding="utf-8",
+            )
+            res_ok = run_gate.run_stage_gate("post-sch", proj)
+            self.assertTrue(res_ok["passed"], res_ok)
+            self.assertTrue(res_ok["details"]["native_erc"]["passed"])
+            self.assertTrue(res_ok["details"]["native_erc"]["electrical_erc_passed"])
+            self.assertFalse(res_ok["details"]["native_erc"]["raw_erc_passed"])
+
+            # True electrical ERC failure -> MUST STILL FAIL!
+            (rep_dir / "live_sch_audit.json").write_text(
+                json.dumps({"ercPassed": False, "electricalErcPassed": False, "electricalErcCount": 2}),
+                encoding="utf-8",
+            )
+            res_fail = run_gate.run_stage_gate("post-sch", proj)
+            self.assertFalse(res_fail["passed"])
+            self.assertTrue(any(f["code"] == "GATE-ERC" for f in res_fail["blocking_fixes"]))
+
+    def test_pcb_checker_v184_calibrations_q02_q06_q13(self) -> None:
+        from check_jlcpcb_dfm import run_jlcpcb_dfm
+
+        pcb_4l = {
+            "board_w": 3149.6,
+            "board_h": 2755.9,
+            "antenna_keepout_y": 2335.9,
+            "components": [
+                {"des": "U1", "x": 1574.8, "y": 2346.9, "rot": 0},
+                {"des": "Y1", "x": 1027.6, "y": 1707.5, "width_mm": 3.2, "height_mm": 2.5, "rot": 0},
+            ],
+            "pads": [
+                {"des": "U1", "num": "1", "net": "GND", "x": 1230.3, "y": 2697.1, "layer": 1},
+                {"des": "U1", "num": "3", "net": "ESP_EN", "x": 1230.3, "y": 2597.1, "layer": 1},
+                {"des": "Y1", "num": "1", "net": "ETH_XI", "x": 984.3, "y": 1674.0, "layer": 1},
+                {"des": "Y1", "num": "3", "net": "ETH_XO", "x": 1070.9, "y": 1741.0, "layer": 1},
+            ],
+            "tracks": [
+                # 5.2mil fine-pitch escape stem -> valid on both 2L & 4L (no false PCB-Q06!)
+                {"net": "USB_DN", "layer": 1, "x1": 500.0, "y1": 300.0, "x2": 580.0, "y2": 300.0, "width": 5.2},
+                # Y1's own crystal nets ETH_XI / ETH_XO -> must NOT trigger foreign-under-crystal PCB-Q13!
+                {"net": "ETH_XI", "layer": 1, "x1": 984.3, "y1": 1674.0, "x2": 1020.0, "y2": 1700.0, "width": 6.0},
+                {"net": "ETH_XO", "layer": 1, "x1": 1070.9, "y1": 1741.0, "x2": 1030.0, "y2": 1710.0, "width": 6.0},
+            ],
+            "vias": [
+                # Via serving U1 upper pad at y=2600 (< max_real_pad_y+25=2722.1) -> no false PCB-Q02!
+                {"net": "ESP_EN", "x": 1350.0, "y": 2600.0, "hole": 12.0, "diameter": 20.0},
+            ],
+        }
+        bc_4l = {"width_mm": 80.0, "height_mm": 70.0, "layers": 4, "free_prototype_eligible": False}
+        rep = run_jlcpcb_dfm(pcb_data=pcb_4l, board_config=bc_4l)
+        self.assertTrue(rep["passed"], f"Expected 0 false positives on calibrated 4L board, got: {rep['errors']}")
+
+        # Truly thin 4.0mil track on 4L MUST still fail PCB-Q06, and foreign SPI trace under Y1 MUST still fail PCB-Q13!
+        pcb_bad = json.loads(json.dumps(pcb_4l))
+        pcb_bad["tracks"].append({"net": "SPI_SCK", "layer": 1, "x1": 1010.0, "y1": 1707.5, "x2": 1040.0, "y2": 1707.5, "width": 4.0})
+        rep_bad = run_jlcpcb_dfm(pcb_data=pcb_bad, board_config=bc_4l)
+        codes = {e["code"] for e in rep_bad["errors"]}
+        self.assertIn("PCB-Q06", codes)
+        self.assertIn("PCB-Q13", codes)
+
+    def test_deterministic_export_pinmap_from_circuit_true_gpios(self) -> None:
+        circuit = {
+            "project_name": "ESP32-S3 Gateway Pinmap Test",
+            "layers": 4,
+            "uses": [
+                {
+                    "block": "esp32s3_core",
+                    "group": "MCU",
+                    "gpio": {
+                        "4": "SPI_SCK",
+                        "5": "SPI_MOSI",
+                        "6": "ETH_MISO",
+                        "7": "ETH_CS",
+                        "8": "ETH_RST",
+                        "9": "ETH_INT",
+                        "12": "LCD_CS",
+                        "17": "RS485_RX",
+                        "18": "RS485_TX",
+                        "19": "RS485_DE",
+                    },
+                },
+                {"block": "typec_5v_cc", "group": "USB", "ports": {"VBUS": "+5V"}},
+                {"block": "w5500_magjack", "group": "ETH", "ports": {"SCK": "SPI_SCK", "MOSI": "SPI_MOSI"}},
+                {"block": "rs485_iso", "group": "RS485"},
+            ],
+        }
+        pm = netlist_to_board.export_pinmap_from_circuit(circuit)
+        self.assertIsNotNone(pm)
+        assert pm is not None
+        self.assertEqual(pm["mcu_family"], "ESP32-S3")
+        self.assertEqual(sorted(pm["locked_pins"]), ["GPIO19", "GPIO20"])
+        by_name = {s["name"]: s for s in pm["signals"]}
+        # Physical Pin 8 -> GPIO15, Pin 12 -> GPIO8, Pin 19 -> GPIO11 (ZERO conflict with USB GPIO19/20!)
+        self.assertEqual(by_name["ETH_RST"]["gpio"], "GPIO15")
+        self.assertEqual(by_name["ETH_RST"]["physical_pin"], "8")
+        self.assertEqual(by_name["ETH_INT"]["gpio"], "GPIO16")
+        self.assertEqual(by_name["LCD_CS"]["gpio"], "GPIO8")
+        self.assertEqual(by_name["RS485_RX"]["gpio"], "GPIO9")
+        self.assertEqual(by_name["RS485_TX"]["gpio"], "GPIO10")
+        self.assertEqual(by_name["RS485_DE"]["gpio"], "GPIO11")
+        self.assertEqual(by_name["RS485_DE"]["physical_pin"], "19")
+        self.assertEqual(by_name["USB_DN"]["gpio"], "GPIO19")
+        self.assertEqual(by_name["USB_DP"]["gpio"], "GPIO20")
+        # All GPIO assignments must be unique (no USB_DN vs RS485_DE collision!)
+        gpios = [s["gpio"] for s in pm["signals"]]
+        self.assertEqual(len(gpios), len(set(gpios)), f"Duplicate GPIOs found: {gpios}")
+
+        # Verify CLI export-pinmap + compile auto-generates hardware/pinmap_auto.json
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            c_path = tp / "circuit.json"
+            pm_path = tp / "spec" / "pinmap.json"
+            c_path.write_text(json.dumps(circuit), encoding="utf-8")
+            rc_pm = netlist_to_board.main(["export-pinmap", "--circuit", str(c_path), "--out", str(pm_path)])
+            self.assertEqual(rc_pm, 0)
+            self.assertTrue(pm_path.exists())
+            rc_cmp = netlist_to_board.main(["compile", "--circuit", str(c_path), "--project", str(tp)])
+            self.assertEqual(rc_cmp, 0)
+            self.assertTrue((tp / "hardware" / "pinmap_auto.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

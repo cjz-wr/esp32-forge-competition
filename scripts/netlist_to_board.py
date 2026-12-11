@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -113,6 +114,68 @@ COMMON_LCSC_PARTS: Dict[str, Dict[str, Any]] = {
 }
 
 ESP32_LCSC_IDS = {"C2913202", "C2934560", "C5366877", "C701342"}
+
+# Verified physical symbol pin -> true ESP32 GPIO tables (prevents LLM pin-number vs GPIO-number hallucinations!)
+ESP32_MCU_META: Dict[str, Dict[str, Any]] = {
+    "C2913202": {
+        "mcu_family": "ESP32-S3",
+        "mcu_model": "ESP32-S3-WROOM-1-N16R8",
+        "usb_pins": ["GPIO19", "GPIO20"],
+        "boot_pin": "GPIO0",
+        "pin_to_gpio": {
+            "4": "GPIO4", "5": "GPIO5", "6": "GPIO6", "7": "GPIO7",
+            "8": "GPIO15", "9": "GPIO16", "10": "GPIO17", "11": "GPIO18",
+            "12": "GPIO8", "13": "GPIO19", "14": "GPIO20", "15": "GPIO3",
+            "16": "GPIO46", "17": "GPIO9", "18": "GPIO10", "19": "GPIO11",
+            "20": "GPIO12", "21": "GPIO13", "22": "GPIO14", "23": "GPIO21",
+            "24": "GPIO47", "25": "GPIO48", "26": "GPIO45", "27": "GPIO0",
+            "28": "GPIO35", "29": "GPIO36", "30": "GPIO37", "31": "GPIO38",
+            "32": "GPIO39", "33": "GPIO40", "34": "GPIO41", "35": "GPIO42",
+            "36": "GPIO44", "37": "GPIO43", "38": "GPIO2", "39": "GPIO1",
+        },
+    },
+    "C2934560": {
+        "mcu_family": "ESP32-C3",
+        "mcu_model": "ESP32-C3-WROOM-02-N4",
+        "usb_pins": ["GPIO18", "GPIO19"],
+        "boot_pin": "GPIO9",
+        "pin_to_gpio": {
+            "3": "GPIO4", "4": "GPIO5", "5": "GPIO6", "6": "GPIO7",
+            "7": "GPIO8", "8": "GPIO9", "10": "GPIO10", "11": "GPIO20",
+            "12": "GPIO21", "13": "GPIO18", "14": "GPIO19", "15": "GPIO3",
+            "16": "GPIO2", "17": "GPIO1", "18": "GPIO0",
+        },
+    },
+    "C5366877": {
+        "mcu_family": "ESP32-C6",
+        "mcu_model": "ESP32-C6-WROOM-1-N8",
+        "usb_pins": ["GPIO12", "GPIO13"],
+        "boot_pin": "GPIO9",
+        "pin_to_gpio": {
+            "4": "GPIO0", "5": "GPIO1", "6": "GPIO2", "7": "GPIO3",
+            "8": "GPIO4", "9": "GPIO5", "10": "GPIO6", "11": "GPIO7",
+            "12": "GPIO8", "13": "GPIO9", "14": "GPIO10", "15": "GPIO11",
+            "18": "GPIO12", "19": "GPIO13", "20": "GPIO14", "21": "GPIO15",
+            "22": "GPIO18", "23": "GPIO19", "24": "GPIO20", "25": "GPIO21",
+            "26": "GPIO22", "27": "GPIO23", "36": "GPIO17", "37": "GPIO16",
+        },
+    },
+    "C701342": {
+        "mcu_family": "ESP32",
+        "mcu_model": "ESP32-WROOM-32E-N8",
+        "usb_pins": [],
+        "boot_pin": "GPIO0",
+        "pin_to_gpio": {
+            "4": "GPIO36", "5": "GPIO39", "6": "GPIO34", "7": "GPIO35",
+            "8": "GPIO32", "9": "GPIO33", "10": "GPIO25", "11": "GPIO26",
+            "12": "GPIO27", "13": "GPIO14", "14": "GPIO12", "16": "GPIO13",
+            "23": "GPIO15", "24": "GPIO2", "25": "GPIO0", "26": "GPIO4",
+            "27": "GPIO16", "28": "GPIO17", "29": "GPIO5", "30": "GPIO18",
+            "31": "GPIO19", "33": "GPIO21", "34": "GPIO3", "35": "GPIO1",
+            "36": "GPIO22", "37": "GPIO23",
+        },
+    },
+}
 
 # Merge 130+ live-verified 2-layer & 4-layer seed parts from parts_cache.py into COMMON_LCSC_PARTS
 for _k, _v in _CACHE_SEED_PARTS.items():
@@ -703,6 +766,146 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
     return sch_blueprint, pcb_blueprint
 
 
+def _infer_signal_bus_and_dir(net_name: str, gpio: str, usb_pins: List[str]) -> Tuple[str, str]:
+    up = net_name.strip().upper()
+    if gpio in usb_pins or up in {"USB_DN", "USB_DP", "USB_DM", "D_N", "D_P"} or up.startswith("USB_D"):
+        return "usb", "bidir"
+    if any(tok in up for tok in ("_SDA", "I2C_SDA")):
+        return "i2c", "bidir"
+    if any(tok in up for tok in ("_SCL", "I2C_SCL")):
+        return "i2c", "output"
+    if any(tok in up for tok in ("_MISO", "SPI_MISO")):
+        return "spi", "input"
+    if any(tok in up for tok in ("_SCK", "_SCLK", "_MOSI", "_CS", "_NSS", "SPI_")):
+        return "spi", "output"
+    if any(tok in up for tok in ("_RX", "RXD", "UART_RX")):
+        return "uart", "input"
+    if any(tok in up for tok in ("_TX", "TXD", "UART_TX")):
+        return "uart", "output"
+    if any(tok in up for tok in ("_PWM", "_BL", "BACKLIGHT", "BUZZ", "SERVO", "MOTOR")):
+        return "pwm", "pwm"
+    if any(tok in up for tok in ("_ADC", "_AIN", "_SENSE", "VBAT_DIV", "NTC")):
+        return "adc", "adc"
+    if any(tok in up for tok in ("_INT", "_IRQ", "_BTN", "_KEY", "_SW", "_DET", "_CD", "_STAT")):
+        return "gpio", "input"
+    return "gpio", "output"
+
+
+def export_pinmap_from_circuit(
+    circuit: Dict[str, Any],
+    *,
+    out_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """Deterministically derive schema-valid spec/pinmap.json from circuit.json.
+
+    Translates ESP32 physical symbol pin numbers (e.g. ESP32-S3 Pin 8 -> GPIO15, Pin 19 -> GPIO11)
+    via verified LCSC symbol pin tables so LLMs NEVER confuse physical pin indices with GPIO numbers!
+    Returns None if the circuit does not contain an ESP32 MCU (e.g. pure 555 analog board).
+    """
+    expanded = expand_circuit_blocks(circuit)
+    raw_parts = expanded.get("parts") or []
+    raw_nets = expanded.get("nets") or {}
+
+    part_group: Dict[str, str] = {}
+    mcu_ref: Optional[str] = None
+    mcu_lcsc: Optional[str] = None
+    for rp in raw_parts:
+        ref = str(rp.get("ref", "")).strip()
+        if not ref:
+            continue
+        lcsc, _ = resolve_part_lcsc(rp)
+        part_group[ref] = str(rp.get("group") or "MAIN").strip()
+        if lcsc in ESP32_MCU_META and mcu_ref is None:
+            mcu_ref = ref
+            mcu_lcsc = lcsc
+
+    if not mcu_ref or not mcu_lcsc:
+        return None
+
+    meta = ESP32_MCU_META[mcu_lcsc]
+    pin_to_gpio: Dict[str, str] = dict(meta["pin_to_gpio"])
+    # Overlay cached LCSC symbol pin names when available (only standard IO<n> / GPIO<n> names)
+    for cp in get_cached_pins(mcu_lcsc):
+        pnum = str(cp.get("num", "")).strip()
+        pname = str(cp.get("name", "")).strip().upper()
+        m_io = re.match(r"^(?:GP)?IO(\d+)$", pname)
+        if pnum and m_io:
+            pin_to_gpio[pnum] = f"GPIO{m_io.group(1)}"
+
+    usb_pins = list(meta.get("usb_pins") or [])
+    boot_pin = str(meta.get("boot_pin") or "GPIO0")
+    locked_pins: List[str] = []
+    signals: List[Dict[str, Any]] = []
+    has_i2c_pullup = False
+
+    def _pin_sort(item: Tuple[str, str, List[List[str]]]) -> Tuple[int, str]:
+        pnum = item[0]
+        return (int(pnum) if pnum.isdigit() else 999, pnum)
+
+    mcu_connections: List[Tuple[str, str, List[List[str]]]] = []
+    for net_name, pin_list in raw_nets.items():
+        norm_pins = [[str(pair[0]).strip(), str(pair[1]).strip()] for pair in (pin_list or []) if len(pair) >= 2]
+        if _is_gnd_net(net_name) or _is_power_net(net_name):
+            continue
+        for pref, pnum in norm_pins:
+            if pref == mcu_ref:
+                mcu_connections.append((pnum, str(net_name).strip(), norm_pins))
+
+    for pnum, net_name, norm_pins in sorted(mcu_connections, key=_pin_sort):
+        gpio = pin_to_gpio.get(pnum)
+        if not gpio:
+            continue
+        other_refs = [pref for pref, _ in norm_pins if pref != mcu_ref]
+        # Skip dedicated hardware BOOT button net on strapping boot_pin (handled by auto_download, not peripheral signal)
+        if gpio == boot_pin and other_refs and all(r.upper().startswith(("SW", "R", "C", "Q")) for r in other_refs):
+            continue
+        bus_type, direction = _infer_signal_bus_and_dir(net_name, gpio, usb_pins)
+        if bus_type == "i2c" and any(r.upper().startswith("R") for r in other_refs):
+            has_i2c_pullup = True
+        # Pick block_id from first peripheral component's group (prefer non-MCU group)
+        block_id = ""
+        for oref in other_refs:
+            grp = part_group.get(oref, "")
+            if grp and grp.upper() != "MCU":
+                block_id = grp
+                break
+        if not block_id:
+            block_id = net_name.split("_")[0] if "_" in net_name else "MCU"
+        entry: Dict[str, Any] = {
+            "name": net_name,
+            "gpio": gpio,
+            "physical_pin": pnum,
+            "block_id": block_id,
+            "direction": direction,
+            "bus_type": bus_type,
+        }
+        if bus_type == "usb":
+            entry["locked"] = True
+            if gpio not in locked_pins:
+                locked_pins.append(gpio)
+        signals.append(entry)
+
+    # Ensure native USB pins appear in locked_pins when USB block is present
+    if any(s["bus_type"] == "usb" for s in signals):
+        for upin in usb_pins:
+            if upin not in locked_pins:
+                locked_pins.append(upin)
+
+    pinmap: Dict[str, Any] = {
+        "mcu_family": meta["mcu_family"],
+        "mcu_model": meta["mcu_model"],
+        "mcu_lcsc": mcu_lcsc,
+        "mcu_ref": mcu_ref,
+        "locked_pins": locked_pins,
+        "i2c_board_pullups_enabled": has_i2c_pullup,
+        "signals": signals,
+    }
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(pinmap, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return pinmap
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Zero-Coordinate Circuit Netlist -> Schematic & PCB Blueprint Compiler")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -713,6 +916,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_cmp = sub.add_parser("compile", help="Compile zero-coordinate circuit.json into validated sch_blueprint.json + pcb_blueprint.json")
     p_cmp.add_argument("--circuit", required=True, help="Path to compact circuit.json")
     p_cmp.add_argument("--project", required=True, help="Target project directory (writes hardware/sch_blueprint.json & pcb_blueprint.json)")
+    p_cmp.add_argument("--pinmap-out", help="Optional path to also export deterministic true-GPIO spec/pinmap.json")
+
+    p_pm = sub.add_parser("export-pinmap", help="Deterministically export true-GPIO spec/pinmap.json from circuit.json (zero pin-vs-GPIO hallucination)")
+    p_pm.add_argument("--circuit", required=True, help="Path to compact circuit.json")
+    p_pm.add_argument("--out", required=True, help="Output path for schema-valid spec/pinmap.json")
 
     p_bld = sub.add_parser("build", help="One-command compile + run fast_pipeline (--mode turbo or speed) straight to 2D PCB")
     p_bld.add_argument("--circuit", required=True, help="Path to compact circuit.json")
@@ -732,6 +940,29 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not flt or flt in k or flt in v["lcsc"].lower() or flt in v["desc"].lower()
         }
         print(json.dumps({"count": len(out), "parts": out}, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "export-pinmap":
+        circuit = json.loads(Path(args.circuit).read_text(encoding="utf-8"))
+        out_p = Path(args.out).resolve()
+        pinmap = export_pinmap_from_circuit(circuit, out_path=out_p)
+        if pinmap is None:
+            print(json.dumps({"ok": False, "error": "No ESP32 MCU found in circuit.json."}, ensure_ascii=False, indent=2))
+            return 1
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "out": str(out_p),
+                    "mcu_family": pinmap["mcu_family"],
+                    "mcu_model": pinmap["mcu_model"],
+                    "signal_count": len(pinmap["signals"]),
+                    "locked_pins": pinmap["locked_pins"],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
         return 0
 
     if args.cmd in ("compile", "build"):
@@ -763,10 +994,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         pcb_out = hw / "pcb_blueprint.json"
         sch_out.write_text(json.dumps(sch_bp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         pcb_out.write_text(json.dumps(pcb_bp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        pinmap_auto_out = hw / "pinmap_auto.json"
+        pinmap_obj = export_pinmap_from_circuit(circuit, out_path=pinmap_auto_out)
+        explicit_pinmap = getattr(args, "pinmap_out", None)
+        if explicit_pinmap and pinmap_obj is not None:
+            ep = Path(explicit_pinmap).resolve()
+            ep.parent.mkdir(parents=True, exist_ok=True)
+            ep.write_text(json.dumps(pinmap_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         summary: Dict[str, Any] = {
             "ok": not sch_errs and not pcb_errs,
             "sch_blueprint": str(sch_out),
             "pcb_blueprint": str(pcb_out),
+            "pinmap_auto": str(pinmap_auto_out) if pinmap_obj is not None else None,
             "component_count": len(sch_bp["components"]),
             "zone_count": len(sch_bp["zones"]),
             "block_ref_map": block_ref_map_out,

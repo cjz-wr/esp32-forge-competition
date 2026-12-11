@@ -306,21 +306,36 @@ def check_pcb_layout(
     # ------------------------------------------------------------------
     # PCB-Q02: RF Antenna Keep-Out Zone compliance
     # ------------------------------------------------------------------
+    # Safety guard (mirrors pcb_router.py route_keepout_y): antenna_keepout_y MUST NEVER
+    # cut across actual populated component signal/power pads (e.g. ESP32-S3 upper pins)!
+    effective_keepout_y = antenna_keepout_y
+    real_pad_ys = [
+        float(p["y"])
+        for p in pads
+        if str(p.get("des", "")).strip() != ""
+        and str(p.get("num", "")).upper() != "NPTH"
+        and str(p.get("net", "")).strip() != ""
+    ]
+    if real_pad_ys:
+        max_real_pad_y = max(real_pad_ys)
+        if max_real_pad_y > antenna_keepout_y - 20.0:
+            effective_keepout_y = min(board_h - 15.0, max(antenna_keepout_y, max_real_pad_y + 25.0))
+
     for v in vias:
-        if float(v["y"]) > antenna_keepout_y + 1.0:
+        if float(v["y"]) > effective_keepout_y + 1.0:
             errors.append(
                 {
                     "code": "PCB-Q02",
                     "net": v.get("net"),
                     "pos": [v["x"], v["y"]],
-                    "message": f"Via on net '{v.get('net')}' at ({v['x']}, {v['y']}) intrudes into RF antenna keep-out (Y > {antenna_keepout_y}).",
+                    "message": f"Via on net '{v.get('net')}' at ({v['x']}, {v['y']}) intrudes into RF antenna keep-out (Y > {round(effective_keepout_y, 1)}).",
                 }
             )
     for t in tracks:
         net = str(t.get("net", ""))
         if net == "GND":
             # Allow top-row ESP32 GND pad escape just above keepout if strictly horizontal at pad Y, forbid general routing in antenna zone
-            if max(float(t["y1"]), float(t["y2"])) > antenna_keepout_y + 35.0:
+            if max(float(t["y1"]), float(t["y2"])) > effective_keepout_y + 35.0:
                 errors.append(
                     {
                         "code": "PCB-Q02",
@@ -330,26 +345,26 @@ def check_pcb_layout(
                     }
                 )
         else:
-            if max(float(t["y1"]), float(t["y2"])) > antenna_keepout_y + 5.0:
+            if max(float(t["y1"]), float(t["y2"])) > effective_keepout_y + 5.0:
                 errors.append(
                     {
                         "code": "PCB-Q02",
                         "net": net,
                         "segment": [t["x1"], t["y1"], t["x2"], t["y2"]],
-                        "message": f"Signal/Power track on '{net}' intrudes into RF antenna keep-out (Y > {antenna_keepout_y}).",
+                        "message": f"Signal/Power track on '{net}' intrudes into RF antenna keep-out (Y > {round(effective_keepout_y, 1)}).",
                     }
                 )
     for c in components:
         des = str(c.get("des", c.get("designator", "")))
         if des == "U1":
             continue
-        if float(c.get("y", 0.0)) > antenna_keepout_y:
+        if float(c.get("y", 0.0)) > effective_keepout_y:
             errors.append(
                 {
                     "code": "PCB-Q02",
                     "component": des,
                     "pos": [c.get("x"), c.get("y")],
-                    "message": f"Component {des} placed inside ESP32 RF antenna keep-out zone (Y > {antenna_keepout_y}).",
+                    "message": f"Component {des} placed inside ESP32 RF antenna keep-out zone (Y > {round(effective_keepout_y, 1)}).",
                 }
             )
 
@@ -421,6 +436,8 @@ def check_pcb_layout(
     # ------------------------------------------------------------------
     # PCB-Q06 / Q07 / Q08: Trace width, Espressif power trunk width & JLCPCB board-edge clearance
     # ------------------------------------------------------------------
+    layer_count_dfm = int(data.get("layer_count", data.get("layers", 2)) or 2)
+    min_track_w = 4.5 if layer_count_dfm >= 4 else 5.0  # JLCPCB 2L >= 5.0mil, 4L/6L fine-pitch >= 3.5mil (safe floor 4.5mil)
     power_nets = {"VBUS_5V", "+5V", "+3V3", "VCC"}
     edge_clearance_mil = 12.0  # JLCPCB recommended >= 0.3mm (12mil) copper-to-board-edge
     thin_power_trunk_count = 0
@@ -431,13 +448,13 @@ def check_pcb_layout(
         net = str(t.get("net", ""))
         x1, y1, x2, y2 = float(t["x1"]), float(t["y1"]), float(t["x2"]), float(t["y2"])
         seg_len = math.hypot(x2 - x1, y2 - y1)
-        if w < 5.5:
+        if w < min_track_w:
             errors.append(
                 {
                     "code": "PCB-Q06",
                     "net": net,
                     "width": w,
-                    "message": f"Track on '{net}' width {w}mil < 5.5mil minimum manufacturable width.",
+                    "message": f"Track on '{net}' width {w}mil < {min_track_w}mil minimum manufacturable width.",
                 }
             )
         # PCB-Q07: Main power trunk width (allow short <= 90mil fine-pitch USB1/IC pin fanout necks at 6~12mil)
@@ -1012,11 +1029,21 @@ def check_pcb_layout(
             yx, yy = float(comp.get("x", 0.0)), float(comp.get("y", 0.0))
             yrx = float(comp.get("width_mm", 3.2)) * MM_TO_MIL / 2.0
             yry = float(comp.get("height_mm", 2.5)) * MM_TO_MIL / 2.0
+            crystal_own_nets = {
+                str(p.get("net", "")).strip().upper()
+                for p in pads
+                if str(p.get("des", "")).strip().upper() == cdes and str(p.get("net", "")).strip()
+            }
             for tr in tracks:
                 if _norm_layer(tr.get("layer", "Top")) != "Top":
                     continue
-                tnet = str(tr.get("net", "")).upper()
-                if any(tok in tnet for tok in xtal_tokens) or tnet in ("", "GND"):
+                tnet = str(tr.get("net", "")).strip().upper()
+                if (
+                    tnet in ("", "GND")
+                    or tnet in crystal_own_nets
+                    or any(tok in tnet for tok in xtal_tokens)
+                    or tnet.endswith(("_XI", "_XO"))
+                ):
                     continue
                 mx = (float(tr["x1"]) + float(tr["x2"])) / 2.0
                 my = (float(tr["y1"]) + float(tr["y2"])) / 2.0
