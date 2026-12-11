@@ -856,6 +856,27 @@ def auto_place_pcb(
             if cnt_fp >= 20 and d_fp.upper().startswith("U"):
                 fine_pitch_ics.add(d_fp)
 
+    # Unpinch fine-pitch 4-sided ICs (e.g. W5500 LQFP-48) if cornered between TWO perpendicular edge connectors
+    # (e.g. MagJack J2 on left edge + Type-C USB1 on bottom edge) by shifting them inward toward open board interior!
+    for fp_ref in sorted(fine_pitch_ics):
+        if fp_ref not in comps or _is_edge_part(fp_ref, comps[fp_ref]):
+            continue
+        fx, fy = _get_xy_mm(comps[fp_ref])
+        near_lr = any(
+            comps[er].get("edge") in ("left", "right")
+            and math.hypot(fx - _get_xy_mm(comps[er])[0], fy - _get_xy_mm(comps[er])[1]) < 22.0
+            for er in snapped_edges
+        )
+        near_tb = any(
+            comps[er].get("edge") in ("top", "bottom")
+            and math.hypot(fx - _get_xy_mm(comps[er])[0], fy - _get_xy_mm(comps[er])[1]) < 20.0
+            for er in snapped_edges
+        )
+        if near_lr and near_tb:
+            tx_in = max(18.0, min(bw - 18.0, bw * 0.42 if fx < bw * 0.5 else bw * 0.58))
+            ty_in = max(18.0, min(ant_y_mm - 12.0, bh * 0.46 if fy < bh * 0.5 else bh * 0.54))
+            _set_xy_mm(comps[fp_ref], tx_in, ty_in)
+
     def _run_separation() -> None:
         for _ in range(max_iters):
             any_moved = False

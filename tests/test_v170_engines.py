@@ -650,9 +650,40 @@ class TestV171FieldBugFixes(unittest.TestCase):
             install_skill.install_to_target(repo_root, cop_dst, platform="copilot")
             dsh_md = (dsh_dst / "SKILL.md").read_text(encoding="utf-8")
             cop_md = (cop_dst / "SKILL.md").read_text(encoding="utf-8")
+            dsh_q = (dsh_dst / "references" / "quality-mode-rules.md").read_text(encoding="utf-8")
+            cop_q = (cop_dst / "references" / "quality-mode-rules.md").read_text(encoding="utf-8")
             self.assertIn("DSH (DeepSeek Harness)", dsh_md)
+            self.assertIn("DSH 严格走 5 步极速总控", dsh_md)
             self.assertIn("forge_run.py", dsh_md)
+            self.assertIn("DSH (DeepSeek Harness)", dsh_q)
+            self.assertIn("forge_run.py --stage sch", dsh_q)
             self.assertNotIn("DSH (DeepSeek Harness)", cop_md)
+            self.assertNotIn("DSH (DeepSeek Harness)", cop_q)
+
+            # 4. Fine-pitch 4-sided IC (W5500) pinched between J2 (left) & USB1 (bottom) shifts inward automatically
+            pinched_bp = {
+                "width_mm": 70.0,
+                "height_mm": 64.0,
+                "layers": 4,
+                "components": {
+                    "J2": {"x": 300.0, "y": 1100.0, "rot": 270, "edge": "left"},
+                    "USB1": {"x": 600.0, "y": 200.0, "rot": 0, "edge": "bottom"},
+                    "U4": {"x": 550.0, "y": 550.0, "rot": 0},
+                },
+            }
+            fake_w5500_pads = {
+                "pads": [
+                    {"des": "U4", "num": str(i + 1), "x": 550.0, "y": 550.0, "layer": 1, "size": ["OVAL", 10.6, 59.1]}
+                    for i in range(48)
+                ],
+                "components": [
+                    {"des": "U4", "x": 550.0, "y": 550.0, "pad_bbox_mil": [400.0, 400.0, 700.0, 700.0]},
+                    {"des": "J2", "x": 300.0, "y": 1100.0, "pad_bbox_mil": [50.0, 800.0, 600.0, 1400.0]},
+                    {"des": "USB1", "x": 600.0, "y": 200.0, "pad_bbox_mil": [420.0, 80.0, 780.0, 340.0]},
+                ],
+            }
+            unpinched, _ = pcb_placer.auto_place_pcb(pinched_bp, pads_data=fake_w5500_pads)
+            self.assertGreater(unpinched["components"]["U4"]["x"], 800.0, "W5500 should shift right away from J2/USB1 corner!")
 
 
 if __name__ == "__main__":

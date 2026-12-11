@@ -49,25 +49,59 @@ DSH_FAST_LANE_BANNER = """
 """
 
 
+DSH_QUALITY_RULES_OVERRIDE = """
+> [!IMPORTANT]
+> ## ⚡ DSH (DeepSeek Harness) 质量模式执行覆盖规则（必读！）
+> 1. **禁止拆碎跑 15 条零散命令**：原理图阶段直接运行 **`python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>`**；PCB 阶段直接运行 **`python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4>`**。
+> 2. **视觉精修严格限 1 轮**：看 1 眼 `schematic_page_*.png` / `pcb_2d_preview.png`，如确实有局部瑕疵，最多跑 **1 次** `move-group`（严禁迭代 2~5 轮、严禁手写 `*.py` 脚本、严禁重拆页）。
+> 3. **放行标准**：原理图只要 `electricalErcPassed: true`（仅剩 `ATTRMATCHCODE` 前缀提示）立刻进 PCB；PCB 跑完 `forge_run.py --stage pcb` 后立刻 `export-mfg` 并收尾补文档交付。
+
+"""
+
+
 def _apply_platform_overlay(platform: str, dst: Path) -> None:
-    """Inject platform-specific execution guardrails (e.g. DSH fast-lane anti-overthinking banner)."""
+    """Inject platform-specific execution guardrails (e.g. DSH fast-lane anti-overthinking overlay
+    across BOTH SKILL.md AND references/quality-mode-rules.md so zero conflicting rules remain)."""
     if platform != "dsh":
         return
     skill_md = dst / "SKILL.md"
-    if not skill_md.exists():
-        return
-    txt = skill_md.read_text(encoding="utf-8")
-    if "DSH (DeepSeek Harness)" in txt:
-        return
-    # Insert right after YAML frontmatter closing `---`
-    if txt.startswith("---"):
-        end_fm = txt.find("\n---", 3)
-        if end_fm != -1:
-            insert_at = end_fm + 4
-            txt = txt[:insert_at] + "\n" + DSH_FAST_LANE_BANNER.strip() + "\n" + txt[insert_at:]
-            skill_md.write_text(txt, encoding="utf-8")
-            return
-    skill_md.write_text(DSH_FAST_LANE_BANNER.lstrip() + txt, encoding="utf-8")
+    if skill_md.exists():
+        txt = skill_md.read_text(encoding="utf-8")
+        if "DSH (DeepSeek Harness)" not in txt:
+            if txt.startswith("---"):
+                end_fm = txt.find("\n---", 3)
+                if end_fm != -1:
+                    insert_at = end_fm + 4
+                    txt = txt[:insert_at] + "\n" + DSH_FAST_LANE_BANNER.strip() + "\n" + txt[insert_at:]
+                else:
+                    txt = DSH_FAST_LANE_BANNER.lstrip() + txt
+            else:
+                txt = DSH_FAST_LANE_BANNER.lstrip() + txt
+        # Replace Section 3's granular 15-step quality chain with DSH's 2-command forge_run.py route
+        # so DSH never sees conflicting instructions between the top banner and Section 3!
+        old_q_prefix = "- 选 **`🏆 quality`** →"
+        if old_q_prefix in txt:
+            lines = txt.splitlines()
+            new_lines = []
+            for ln in lines:
+                if ln.strip().startswith(old_q_prefix):
+                    new_lines.append(
+                        '  - 选 **`🏆 quality`** → **DSH 严格走 5 步极速总控**（禁止拆碎跑 15 条命令、禁止手写 `hardware/*.py`）：'
+                        '`parallel_prep.py` 独立无头建工程 → 写 1 份零坐标 `circuit.json`（优先 `"uses"` 积木块 + `"gpio"`）→ '
+                        '**`forge_run.py --stage sch`**（1 条命令跑完原理图 + 看图 1 眼，`electricalErcPassed: true` 立刻进 PCB）→ '
+                        '**`forge_run.py --stage pcb --layers <2|4>`**（1 条命令跑完 PCB + 自动缩板 + 丝印 + 看 2D 图 1 眼）→ '
+                        '`eda_bridge.py export-mfg` 导出制造包 → 一次性补齐 `.workflow/` 与 `docs/` 交付（默认仅硬件，不写固件）。'
+                    )
+                else:
+                    new_lines.append(ln)
+            txt = "\n".join(new_lines) + "\n"
+        skill_md.write_text(txt, encoding="utf-8")
+
+    q_rules = dst / "references" / "quality-mode-rules.md"
+    if q_rules.exists():
+        qtxt = q_rules.read_text(encoding="utf-8")
+        if "DSH (DeepSeek Harness)" not in qtxt:
+            q_rules.write_text(DSH_QUALITY_RULES_OVERRIDE.lstrip() + qtxt, encoding="utf-8")
 
 
 def _ignore_junk(dirpath: str, names: List[str]) -> List[str]:
