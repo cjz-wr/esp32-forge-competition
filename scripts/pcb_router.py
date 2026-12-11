@@ -594,6 +594,7 @@ def _route_pcb_single_pass(
     via_wide_halo: List[List[Set[str]]] = [[set() for _ in range(ny)] for _ in range(nx)]
     via_cells: Set[Tuple[int, int]] = set()
     via_owner: Dict[Tuple[int, int], str] = {}
+    via_buckets: Dict[Tuple[int, int], List[Tuple[str, float, float]]] = defaultdict(list)
     track_buckets: Dict[Tuple[int, int], List[Tuple[str, float, float, float, float, float]]] = defaultdict(list)
     tracks_out: List[Dict[str, Any]] = []
     vias_out: List[Dict[str, Any]] = []
@@ -681,8 +682,8 @@ def _route_pcb_single_pass(
                     if dist_m <= (14.5 if g_mil <= 10.5 else 16.0):
                         if not cell_allowed(TOP, nx_, ny_, net) or not cell_allowed(BOT, nx_, ny_, net):
                             return False
-        # Exact geometric clearance vs already-emitted off-grid foreign tracks (e.g. 1248.8mil W5500 fanout stems!)
-        # Guarantees >= 6.2mil Track-to-Via DRC for every 22mil via regardless of sub-grid pad coordinates!
+        # Exact geometric clearance vs already-emitted off-grid foreign tracks AND off-grid vias (e.g. W5500 cavity pre-stitch!)
+        # Guarantees >= 6.2mil Track-to-Via & >= 6.5mil Via-to-Via DRC regardless of sub-grid pad/via coordinates!
         vx_m, vy_m = gx * g_mil, gy * g_mil
         bx_m, by_m = int(vx_m // 50.0), int(vy_m // 50.0)
         for dbx in (-1, 0, 1):
@@ -691,6 +692,25 @@ def _route_pcb_single_pass(
                     if t_net == net:
                         continue
                     if seg_dist_to_rect(tx1, ty1, tx2, ty2, vx_m, vy_m, 0.0, 0.0) < via_r + tw * 0.5 + 6.05:
+                        return False
+                for (ev_net, evx, evy) in via_buckets.get((bx_m + dbx, by_m + dby), ()):
+                    req_vv = (via_od + 6.5) if ev_net != net else (via_od + 2.0)
+                    if math.hypot(vx_m - evx, vy_m - evy) < req_vv:
+                        return False
+        return True
+
+    def segment_clear_of_foreign_vias(x1: float, y1: float, x2: float, y2: float, net: str, trace_w: float) -> bool:
+        req = via_r + trace_w * 0.5 + 6.2
+        bx0 = int((min(x1, x2) - req - 5.0) // 50.0)
+        bx1 = int((max(x1, x2) + req + 5.0) // 50.0)
+        by0 = int((min(y1, y2) - req - 5.0) // 50.0)
+        by1 = int((max(y1, y2) + req + 5.0) // 50.0)
+        for bx in range(bx0, bx1 + 1):
+            for by in range(by0, by1 + 1):
+                for (ev_net, evx, evy) in via_buckets.get((bx, by), ()):
+                    if ev_net == net:
+                        continue
+                    if _point_to_seg_dist(evx, evy, x1, y1, x2, y2) < req:
                         return False
         return True
 
@@ -721,23 +741,36 @@ def _route_pcb_single_pass(
                 if 0 <= nx_ < nx and 0 <= ny_ < ny:
                     halo_owners[lay][nx_][ny_].add(net)
 
-    def mark_via_cell(gx: int, gy: int, net: str) -> None:
+    def mark_via_cell(gx: int, gy: int, net: str, exact_xy: Optional[Tuple[float, float]] = None) -> None:
+        vx, vy = exact_xy if exact_xy is not None else (gx * g_mil, gy * g_mil)
         via_cells.add((gx, gy))
         via_owner[(gx, gy)] = net
+        via_buckets[(int(vx // 50.0), int(vy // 50.0))].append((net, vx, vy))
         # On 10mil grid with 5.8mil signal traces & 22mil vias: (2,0)=20mil gives 20-11-2.9=6.1mil > 6.0mil DRC!
-        # So signal halo only needs 15.0mil (3x3 cells), while via_wide_halo uses wide_via_clr (24.5mil) for 13.5mil power!
-        sig_halo_r = 15.0 if g_mil <= 10.5 else 21.0
-        vr = max(2, int(math.ceil(wide_via_clr / g_mil)))
+        # For off-grid vias (e.g. hollow-cavity pre-stitch), compute TRUE Euclidean distance to (vx, vy) and inflate
+        # by +0.9mil midpoint margin so orthogonal grid tracks passing between grid nodes still keep >=6.3mil clearance!
+        is_offgrid = (abs(vx - gx * g_mil) > 0.25) or (abs(vy - gy * g_mil) > 0.25)
+        if is_offgrid:
+            sig_w_ref = 5.8 if g_mil <= 10.5 else 8.0
+            # Exact orthogonal-segment cover: any grid-aligned track passing closer than (via_r + sig_w_ref/2 + 6.3)
+            # has a grid vertex within hypot(req, g_mil/2) of (vx, vy), guaranteeing >=6.3mil DRC clearance!
+            sig_halo_r = math.hypot(via_r + sig_w_ref * 0.5 + 6.3, g_mil * 0.5)
+            wide_clr = math.hypot(wide_via_clr, g_mil * 0.5)
+            vr = max(2, int(math.ceil((max(sig_halo_r, wide_clr) + g_mil) / g_mil)))
+        else:
+            sig_halo_r = 15.0 if g_mil <= 10.5 else 21.0
+            wide_clr = wide_via_clr
+            vr = max(2, int(math.ceil(wide_clr / g_mil)))
         for dx in range(-vr, vr + 1):
             for dy in range(-vr, vr + 1):
-                dm = math.hypot(dx, dy) * g_mil
                 nx_, ny_ = gx + dx, gy + dy
                 if not (0 <= nx_ < nx and 0 <= ny_ < ny):
                     continue
+                dm = math.hypot(nx_ * g_mil - vx, ny_ * g_mil - vy) if is_offgrid else (math.hypot(dx, dy) * g_mil)
                 if dm <= sig_halo_r:
                     halo_owners[TOP][nx_][ny_].add(net)
                     halo_owners[BOT][nx_][ny_].add(net)
-                if dm <= wide_via_clr:
+                if dm <= wide_clr:
                     via_wide_halo[nx_][ny_].add(net)
 
     def mark_segment_cells(lay: int, x1: float, y1: float, x2: float, y2: float, net: str, wide: bool = False) -> None:
@@ -749,7 +782,7 @@ def _route_pcb_single_pass(
             if 0 <= gx < nx and 0 <= gy < ny:
                 mark_track_cell(lay, gx, gy, net, wide=wide)
 
-    def segment_clear_of_foreign_pads(x1: float, y1: float, x2: float, y2: float, lay: int, net: str, trace_w: float, skip_start_halo_mil: float = 0.0) -> bool:
+    def segment_clear_of_foreign_pads(x1: float, y1: float, x2: float, y2: float, lay: int, net: str, trace_w: float, skip_start_halo_mil: float = 0.0, check_halo: bool = True) -> bool:
         req = trace_w / 2.0 + (6.15 if trace_w <= 6.2 else 7.2)
         req_shell = trace_w / 2.0 + 14.0
         req_slot_same = trace_w / 2.0 + 15.0
@@ -786,6 +819,8 @@ def _route_pcb_single_pass(
                 continue
             if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < req:
                 return False
+        if not check_halo:
+            return True
         steps = max(1, int(math.hypot(x2 - x1, y2 - y1) / (g_mil * 0.5)) + 1)
         for i in range(steps + 1):
             t = i / steps
@@ -1101,6 +1136,9 @@ def _route_pcb_single_pass(
                         if not segment_clear_of_foreign_pads(s[0], s[1], s[2], s[3], TOP, ip["net"], s[5]):
                             stem_clear = False
                             break
+                        if not segment_clear_of_foreign_vias(s[0], s[1], s[2], s[3], ip["net"], s[5]):
+                            stem_clear = False
+                            break
                         steps_chk = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
                         for k_c in range(1, steps_chk + 1):
                             tt_c = k_c / steps_chk
@@ -1179,7 +1217,12 @@ def _route_pcb_single_pass(
                         # Try L-bend H then V, or V then H
                         skip_fh = (max(p["hw"], p["hh"]) + 4.0) if is_fine_pad else 0.0
                         for mid in ((tx, p["y"]), (p["x"], ty)):
-                            if segment_clear_of_foreign_pads(p["x"], p["y"], mid[0], mid[1], lay, net, w_try, skip_start_halo_mil=skip_fh) and segment_clear_of_foreign_pads(mid[0], mid[1], tx, ty, lay, net, w_try):
+                            if (
+                                segment_clear_of_foreign_pads(p["x"], p["y"], mid[0], mid[1], lay, net, w_try, skip_start_halo_mil=skip_fh)
+                                and segment_clear_of_foreign_pads(mid[0], mid[1], tx, ty, lay, net, w_try)
+                                and segment_clear_of_foreign_vias(p["x"], p["y"], mid[0], mid[1], net, w_try)
+                                and segment_clear_of_foreign_vias(mid[0], mid[1], tx, ty, net, w_try)
+                            ):
                                 segs = []
                                 if math.hypot(mid[0] - p["x"], mid[1] - p["y"]) > 0.1:
                                     segs.append((p["x"], p["y"], mid[0], mid[1], lay, w_try))
@@ -1219,7 +1262,12 @@ def _route_pcb_single_pass(
                     if not cell_allowed(lay, gx, gy, net, allow_keepout=True):
                         continue
                     for mid in ((p["x"], ty), (tx, p["y"])) if p["hh"] >= p["hw"] else ((tx, p["y"]), (p["x"], ty)):
-                        if segment_clear_of_foreign_pads(p["x"], p["y"], mid[0], mid[1], lay, net, w_try, skip_start_halo_mil=skip_fh) and segment_clear_of_foreign_pads(mid[0], mid[1], tx, ty, lay, net, w_try):
+                        if (
+                            segment_clear_of_foreign_pads(p["x"], p["y"], mid[0], mid[1], lay, net, w_try, skip_start_halo_mil=skip_fh)
+                            and segment_clear_of_foreign_pads(mid[0], mid[1], tx, ty, lay, net, w_try)
+                            and segment_clear_of_foreign_vias(p["x"], p["y"], mid[0], mid[1], net, w_try)
+                            and segment_clear_of_foreign_vias(mid[0], mid[1], tx, ty, net, w_try)
+                        ):
                             segs = []
                             if math.hypot(mid[0] - p["x"], mid[1] - p["y"]) > 0.1:
                                 segs.append((p["x"], p["y"], mid[0], mid[1], lay, w_try))
@@ -1532,48 +1580,56 @@ def _route_pcb_single_pass(
                                 continue
                             if tht_via_block[gx][gy]:
                                 continue
-                            # Check exact geometric clearance vs existing cavity vias (different net >= via_od+6.5, same net >= via_od+2.0)
+                            # Check exact geometric clearance vs ALL existing vias (both cavity vias and already-placed fanout vias!)
                             geo_ok = True
-                            for vnet, ovx, ovy in cavity_vias:
-                                d_vv = math.hypot(vx - ovx, vy - ovy)
-                                req_vv = (via_od + 6.5) if vnet != pnet else (via_od + 2.0)
-                                if d_vv < req_vv:
-                                    geo_ok = False
-                                    break
-                            if not geo_ok:
-                                continue
-                            # Check exact geometric clearance vs existing cavity tracks (different net >= via_r+w/2+6.3 for via, w+6.3 for seg-seg)
-                            for snet, sx1, sy1, sx2, sy2, sw in cavity_segs:
-                                if snet == pnet:
-                                    continue
-                                if _pt_seg_dist(vx, vy, sx1, sy1, sx2, sy2) < via_r + sw / 2.0 + 6.3:
-                                    geo_ok = False
-                                    break
-                                for (ax1, ay1, ax2, ay2) in segs_try:
-                                    if _segs_min_dist(ax1, ay1, ax2, ay2, sx1, sy1, sx2, sy2) < (stub_w + sw) / 2.0 + 6.3:
-                                        geo_ok = False
+                            bx_v, by_v = int(vx // 50.0), int(vy // 50.0)
+                            for dbx in (-1, 0, 1):
+                                for dby in (-1, 0, 1):
+                                    for vnet, ovx, ovy in via_buckets.get((bx_v + dbx, by_v + dby), ()):
+                                        d_vv = math.hypot(vx - ovx, vy - ovy)
+                                        req_vv = (via_od + 6.5) if vnet != pnet else (via_od + 2.0)
+                                        if d_vv < req_vv:
+                                            geo_ok = False
+                                            break
+                                    if not geo_ok:
                                         break
                                 if not geo_ok:
                                     break
                             if not geo_ok:
                                 continue
-                            # Also check our candidate stubs against existing foreign cavity vias!
-                            for vnet, ovx, ovy in cavity_vias:
-                                if vnet == pnet:
-                                    continue
-                                for (ax1, ay1, ax2, ay2) in segs_try:
-                                    if _pt_seg_dist(ovx, ovy, ax1, ay1, ax2, ay2) < via_r + stub_w / 2.0 + 6.3:
-                                        geo_ok = False
+                            # Check exact geometric clearance vs ALL already-emitted foreign tracks (both cavity stubs & IC fanout stems!)
+                            for dbx in (-1, 0, 1):
+                                for dby in (-1, 0, 1):
+                                    for snet, sx1, sy1, sx2, sy2, sw in track_buckets.get((bx_v + dbx, by_v + dby), ()):
+                                        if snet == pnet:
+                                            continue
+                                        if _pt_seg_dist(vx, vy, sx1, sy1, sx2, sy2) < via_r + sw / 2.0 + 6.4:
+                                            geo_ok = False
+                                            break
+                                        for (ax1, ay1, ax2, ay2) in segs_try:
+                                            if _segs_min_dist(ax1, ay1, ax2, ay2, sx1, sy1, sx2, sy2) < (stub_w + sw) / 2.0 + 6.4:
+                                                geo_ok = False
+                                                break
+                                        if not geo_ok:
+                                            break
+                                    if not geo_ok:
                                         break
                                 if not geo_ok:
                                     break
                             if not geo_ok:
                                 continue
-                            # Check foreign pads clearance along stub & via
+                            # Also check our candidate stubs against ALL existing foreign vias!
+                            for (ax1, ay1, ax2, ay2) in segs_try:
+                                if not segment_clear_of_foreign_vias(ax1, ay1, ax2, ay2, pnet, stub_w):
+                                    geo_ok = False
+                                    break
+                            if not geo_ok:
+                                continue
+                            # Check foreign pads clearance along stub & via (exact geometry vs vias/tracks already checked above -> check_halo=False!)
                             pad_tip_r = max(14.0, max(pp["hw"], pp["hh"]) + 4.0)
                             for idx_s, (ax1, ay1, ax2, ay2) in enumerate(segs_try):
                                 sk = pad_tip_r if idx_s == 0 else 0.0
-                                if not segment_clear_of_foreign_pads(ax1, ay1, ax2, ay2, TOP, pnet, stub_w, skip_start_halo_mil=sk):
+                                if not segment_clear_of_foreign_pads(ax1, ay1, ax2, ay2, TOP, pnet, stub_w, skip_start_halo_mil=sk, check_halo=False):
                                     geo_ok = False
                                     break
                             if not geo_ok:
@@ -1588,20 +1644,25 @@ def _route_pcb_single_pass(
                             if not geo_ok:
                                 continue
                             # Emit crisp exact-coordinate radial stub + cavity via!
+                            sig_w_guard = 5.8 if g_mil <= 10.5 else 8.0
+                            stub_halo_r = stub_w * 0.5 + sig_w_guard * 0.5 + 6.8
                             for (ax1, ay1, ax2, ay2) in segs_try:
                                 emit_seg(pnet, TOP, ax1, ay1, ax2, ay2, stub_w)
                                 cavity_segs.append((pnet, ax1, ay1, ax2, ay2, stub_w))
-                                steps_s = max(1, int(math.hypot(ax2 - ax1, ay2 - ay1) / (g_mil * 0.5)) + 1)
-                                for ks in range(steps_s + 1):
-                                    tt = ks / steps_s
-                                    sx = int(round((ax1 + (ax2 - ax1) * tt) / g_mil))
-                                    sy = int(round((ay1 + (ay2 - ay1) * tt) / g_mil))
-                                    if 0 <= sx < nx and 0 <= sy < ny:
-                                        track_owner[TOP][sx][sy] = pnet
-                                        halo_owners[TOP][sx][sy].add(pnet)
+                                sx0 = max(0, int(math.floor((min(ax1, ax2) - stub_halo_r) / g_mil)))
+                                sx1 = min(nx - 1, int(math.ceil((max(ax1, ax2) + stub_halo_r) / g_mil)))
+                                sy0 = max(0, int(math.floor((min(ay1, ay2) - stub_halo_r) / g_mil)))
+                                sy1 = min(ny - 1, int(math.ceil((max(ay1, ay2) + stub_halo_r) / g_mil)))
+                                for sx in range(sx0, sx1 + 1):
+                                    for sy in range(sy0, sy1 + 1):
+                                        d_st = _pt_seg_dist(sx * g_mil, sy * g_mil, ax1, ay1, ax2, ay2)
+                                        if d_st <= stub_halo_r:
+                                            halo_owners[TOP][sx][sy].add(pnet)
+                                        if d_st <= g_mil * 0.6:
+                                            track_owner[TOP][sx][sy] = pnet
                             vias_out.append({"net": pnet, "x": round(vx, 2), "y": round(vy, 2), "hole": 12, "diameter": via_od})
                             cavity_vias.append((pnet, vx, vy))
-                            mark_via_cell(gx, gy, pnet)
+                            mark_via_cell(gx, gy, pnet, exact_xy=(vx, vy))
                             if pnet == "GND":
                                 pre_stitched_gnd_idxs.add(pp["idx"])
                                 gnd_connected_nodes.add((TOP, gx, gy))

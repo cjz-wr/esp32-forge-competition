@@ -1105,6 +1105,119 @@ class TestV184QualityGateAndPinmap(unittest.TestCase):
         self.assertIn("zone_overflows", dz_js)
         self.assertIn("suggested_move_group", dz_js)
 
+    def test_v188_offgrid_cavity_via_exact_track_and_via_clearance(self) -> None:
+        import math
+        import pcb_router
+
+        # Place an off-grid hollow LQFP-48 center (x=1004.7, y=903.3) so cavity pre-stitch vias sit maximally off-grid (~5mil),
+        # AND route dense signal nets right across its perimeter — verify ZERO foreign Track-to-Via or Via-to-Via violations < 6.0mil!
+        pads = []
+        cx, cy, half = 1004.7, 903.3, 167.3
+        for idx in range(8):
+            off = -68.95 + idx * 19.7
+            b_net = "GND" if idx in (1, 5) else ("+3V3" if idx in (2, 4) else f"SIG_B{idx}")
+            pads.append({"des": "U4", "num": str(idx + 1), "net": b_net, "x": round(cx + off, 2), "y": round(cy - half, 2), "layer": 1, "size": ["OVAL", 10.6, 59.1]})
+            r_net = "GND" if idx in (1, 3) else ("+3V3" if idx in (2, 4) else f"SIG_R{idx}")
+            pads.append({"des": "U4", "num": str(idx + 9), "net": r_net, "x": round(cx + half, 2), "y": round(cy + off, 2), "layer": 1, "size": ["OVAL", 59.1, 10.6]})
+            t_net = "+3V3" if idx == 3 else ("GND" if idx == 4 else f"SIG_T{idx}")
+            pads.append({"des": "U4", "num": str(idx + 17), "net": t_net, "x": round(cx - off, 2), "y": round(cy + half, 2), "layer": 1, "size": ["OVAL", 10.6, 59.1]})
+            l_net = "+3V3" if idx in (2, 3, 4) else ("GND" if idx == 6 else f"SIG_L{idx}")
+            pads.append({"des": "U4", "num": str(idx + 25), "net": l_net, "x": round(cx - half, 2), "y": round(cy - off, 2), "layer": 1, "size": ["OVAL", 59.1, 10.6]})
+        # Connect multiple right-side & bottom-side signals across the board (mimicking W5500 SCLK/MOSI/MISO/CS)
+        for idx, sname in enumerate(["SIG_R0", "SIG_R5", "SIG_R6", "SIG_R7", "SIG_B0", "SIG_B3"]):
+            pads.append({"des": "U1", "num": str(idx + 1), "net": sname, "x": 1450.0, "y": 500.0 + idx * 70.0, "layer": 1, "size": ["RECT", 32, 36, 0]})
+        pads.extend([
+            {"des": "C1", "num": "1", "net": "+3V3", "x": 600.0, "y": 600.0, "layer": 1, "size": ["RECT", 32, 36, 0]},
+            {"des": "C1", "num": "2", "net": "GND", "x": 660.0, "y": 600.0, "layer": 1, "size": ["RECT", 32, 36, 0]},
+        ])
+        plan = pcb_router.route_pcb_from_pads(
+            pads, board_w=1800.0, board_h=1600.0, antenna_keepout_y=1520.0, grid_mil=10.0, layers=4, inner_power_net="+3V3"
+        )
+        self.assertTrue(plan["passed"], f"Off-grid hollow LQFP failed: {plan['failed_connections']}")
+        vias = plan["vias"]
+        tracks = plan["tracks"]
+        # Exhaustive geometric DRC check across ALL emitted vias & tracks (must have >= 6.0mil foreign clearance!)
+        for i in range(len(vias)):
+            vi = vias[i]
+            ri = vi["diameter"] * 0.5
+            for j in range(i + 1, len(vias)):
+                vj = vias[j]
+                if vi["net"] != vj["net"]:
+                    gap = math.hypot(vi["x"] - vj["x"], vi["y"] - vj["y"]) - ri - vj["diameter"] * 0.5
+                    self.assertGreaterEqual(gap, 6.0, f"Via-to-Via DRC violation ({gap:.2f}mil): {vi} vs {vj}")
+            for tr in tracks:
+                if tr["net"] == vi["net"]:
+                    continue
+                d_tv = pcb_router._point_to_seg_dist(vi["x"], vi["y"], tr["x1"], tr["y1"], tr["x2"], tr["y2"])
+                gap = d_tv - ri - tr["width"] * 0.5
+                self.assertGreaterEqual(gap, 6.0, f"Track-to-Via DRC violation ({gap:.2f}mil): via {vi} vs track {tr}")
+
+    def test_v188_diode_and_led_polarity_guard(self) -> None:
+        # 1. Reversed SS34 (C8678: 1=K, 2=A) with VBUS->1(K) and +5V->2(A) MUST fail compile!
+        bad_ss34 = {
+            "project_name": "Bad SS34 Polarity",
+            "layers": 4,
+            "groups": {"PWR": "电源"},
+            "parts": [
+                {"ref": "D1", "part": "ss34", "group": "PWR"},
+                {"ref": "R1", "part": "10k_0603", "group": "PWR"},
+            ],
+            "nets": {
+                "VBUS": [["D1", "1"]],
+                "+5V": [["D1", "2"], ["R1", "1"]],
+                "GND": [["R1", "2"]],
+            },
+        }
+        with self.assertRaises(ValueError) as ctx:
+            netlist_to_board.compile_circuit_to_blueprints(bad_ss34)
+        self.assertIn("Reversed power diode polarity on D1 (C8678)", str(ctx.exception))
+
+        # 2. Correct SS34 (VBUS->2(A), +5V->1(K)) MUST pass!
+        good_ss34 = json.loads(json.dumps(bad_ss34))
+        good_ss34["nets"]["VBUS"] = [["D1", "2"]]
+        good_ss34["nets"]["+5V"] = [["D1", "1"], ["R1", "1"]]
+        sch_bp, _ = netlist_to_board.compile_circuit_to_blueprints(good_ss34)
+        self.assertEqual(len(sch_bp["components"]), 2)
+
+        # 3. Shunt TVS (SMBJ24A C2448677: 1=C->VIN_24V, 2=A->GND) MUST NOT false-positive!
+        good_tvs = {
+            "project_name": "Good Shunt TVS",
+            "layers": 2,
+            "groups": {"PWR": "电源"},
+            "parts": [{"ref": "D1", "lcsc": "C2448677", "group": "PWR"}],
+            "nets": {"VIN_24V": [["D1", "1"]], "GND": [["D1", "2"]]},
+        }
+        sch_tvs, _ = netlist_to_board.compile_circuit_to_blueprints(good_tvs)
+        self.assertEqual(len(sch_tvs["components"]), 1)
+
+        # 4. Reversed LEDs: Green 0603 (C72043: 1=C, 2=A) with GND on pin 2 -> MUST fail!
+        bad_led_grn = {
+            "project_name": "Bad Green LED",
+            "layers": 2,
+            "groups": {"STATUS": "指示灯"},
+            "parts": [
+                {"ref": "LED1", "part": "led_green_0603", "group": "STATUS"},
+                {"ref": "R1", "part": "1k_0603", "group": "STATUS"},
+            ],
+            "nets": {
+                "+3V3": [["R1", "1"]],
+                "LED_A": [["R1", "2"], ["LED1", "1"]],
+                "GND": [["LED1", "2"]],
+            },
+        }
+        with self.assertRaises(ValueError) as ctx_lg:
+            netlist_to_board.compile_circuit_to_blueprints(bad_led_grn)
+        self.assertIn("Reversed LED polarity on LED1 (C72043)", str(ctx_lg.exception))
+
+        # 5. Reversed Red LED (C2286: 1=A, 2=K) with GND on pin 1 -> MUST fail!
+        bad_led_red = json.loads(json.dumps(bad_led_grn))
+        bad_led_red["parts"][0]["part"] = "led_red_0603"
+        bad_led_red["nets"]["LED_A"] = [["R1", "2"], ["LED1", "2"]]
+        bad_led_red["nets"]["GND"] = [["LED1", "1"]]
+        with self.assertRaises(ValueError) as ctx_lr:
+            netlist_to_board.compile_circuit_to_blueprints(bad_led_red)
+        self.assertIn("Reversed LED polarity on LED1 (C2286)", str(ctx_lr.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

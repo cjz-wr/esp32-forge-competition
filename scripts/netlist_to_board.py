@@ -382,6 +382,74 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             msg += f"\n  block_ref_map={json.dumps(block_ref_map, ensure_ascii=False)}"
         raise ValueError(msg)
 
+    # 0.01s Offline Diode & LED Polarity Guard (v1.8.8): LCSC symbols vary between parts!
+    # E.g. C8678 (SS34) is 1=K, 2=A whereas C22452 (SS54) is 1=A, 2=K; C72043 (Green LED) is 1=C, 2=A whereas C2286 (Red LED) is 1=A, 2=K!
+    # Resolve true Anode/Cathode pin numbers directly from cached symbol pins and catch reversed power OR-ing diodes & LEDs before EDA!
+    _ANODE_NAMES = {"A", "+", "ANODE"}
+    _CATHODE_NAMES = {"K", "C", "-", "CATHODE"}
+    _UPSTREAM_INPUT_RAILS = {
+        "VBUS", "VBUS_5V", "USB_5V", "USB_VBUS",
+        "VIN", "VIN_24V", "VIN_12V", "VIN_5V", "DC_IN", "PWR_IN",
+        "+24V", "24V", "+12V", "12V", "EXT_5V", "EXT_24V",
+    }
+    _DOWNSTREAM_POWER_RAILS = {
+        "+5V", "5V", "+3V3", "3V3", "3.3V", "VCC", "VDD",
+        "VSYS", "V_SYS", "5V_SYS", "PWR_5V", "VIN_PROT", "V_PROT", "V_IN_PROT", "VBAT", "+VBAT",
+    }
+    _LED_LCSC_IDS = {"C2286", "C72043", "C72041", "C72038", "C2293", "C2296", "C2297"}
+    pin_to_net: Dict[Tuple[str, str], str] = {}
+    for _n_pol, _pl_pol in (circuit.get("nets") or {}).items():
+        for _pr_pol in _pl_pol or []:
+            if len(_pr_pol) >= 2:
+                pin_to_net[(str(_pr_pol[0]).strip(), str(_pr_pol[1]).strip().upper())] = str(_n_pol).strip()
+    polarity_errors: List[str] = []
+    for _p in parts:
+        _cpins = get_cached_pins(_p["lcsc"]) or []
+        if len(_cpins) != 2:
+            continue
+        _anode_num: Optional[str] = None
+        _cathode_num: Optional[str] = None
+        for _cp in _cpins:
+            _pnum = str(_cp.get("num") or "").strip().upper()
+            _pname = str(_cp.get("name") or "").strip().upper()
+            if _pname in _ANODE_NAMES:
+                _anode_num = _pnum
+            elif _pname in _CATHODE_NAMES:
+                _cathode_num = _pnum
+        if not (_anode_num and _cathode_num):
+            continue
+        _ref = _p["ref"]
+        _a_net = pin_to_net.get((_ref, _anode_num))
+        _k_net = pin_to_net.get((_ref, _cathode_num))
+        if not _a_net or not _k_net or _a_net == _k_net:
+            continue
+        _is_led = _ref.upper().startswith("LED") or (_p["lcsc"] in _LED_LCSC_IDS)
+        if _is_led:
+            if _is_gnd_net(_a_net) and not _is_gnd_net(_k_net):
+                polarity_errors.append(
+                    f"Reversed LED polarity on {_ref} ({_p['lcsc']}): Anode (pin {_anode_num}) is wired to '{_a_net}' "
+                    f"and Cathode (pin {_cathode_num}) to '{_k_net}'. Swap pins {_anode_num} (A) and {_cathode_num} (K)!"
+                )
+            elif _is_power_net(_k_net) and not _is_power_net(_a_net):
+                polarity_errors.append(
+                    f"Reversed LED polarity on {_ref} ({_p['lcsc']}): Cathode (pin {_cathode_num}) is wired directly to power rail '{_k_net}' "
+                    f"while Anode (pin {_anode_num}) is on '{_a_net}' (LED can never forward-conduct). Swap pins {_anode_num} (A) and {_cathode_num} (K)!"
+                )
+        else:
+            # Never flag shunt TVS / clamp / buck catch diodes tied to GND
+            if _is_gnd_net(_a_net) or _is_gnd_net(_k_net):
+                continue
+            _ku = _k_net.upper()
+            _au = _a_net.upper()
+            if _ku in _UPSTREAM_INPUT_RAILS and _au in _DOWNSTREAM_POWER_RAILS:
+                polarity_errors.append(
+                    f"Reversed power diode polarity on {_ref} ({_p['lcsc']}): LCSC pin {_cathode_num} is Cathode (K) and pin {_anode_num} is Anode (A), "
+                    f"so upstream '{_k_net}' is wired to Cathode and downstream '{_a_net}' to Anode — this blocks input power and back-feeds! "
+                    f"Swap to pin {_anode_num} (A <- '{_k_net}') and pin {_cathode_num} (K -> '{_a_net}')."
+                )
+    if polarity_errors:
+        raise ValueError("Offline diode/LED polarity check failed before EDA placement:\n  - " + "\n  - ".join(polarity_errors))
+
     # =========================================================================
     # 1. AUTO-SCHEMATIC LAYOUT (A3 1655x1170, 10-grid, clean solid blue zones)
     # =========================================================================
