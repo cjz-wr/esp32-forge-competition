@@ -75,7 +75,7 @@
    - ② **实体零碰撞与安全留白**：严禁阻容塞进连接器/开关金属壳体内，严禁焊盘/器件外框相碰，M2.5 定位孔（`MH1~MH4`）周边 ≥3mm 无器件；
    - ③ **电气就近与飞线顺直**：去耦电容紧贴 IC 电源脚、晶振紧贴主控、限流电阻紧贴 LED、功率链单向顺流、飞线短直不长距离乱交叉；
    - ④ **阵列表现与板框紧凑**：LED/阻容阵列行列对齐、极性方向一致、板框饱满无超大死空白、天线净空区干净无器件。
-   - **3 秒快调闭环**：只要有任何一颗元件看着别扭，立刻改 `pcb_blueprint.json` 并跑 **`pcb_builder.py layout --skip-import`**（跳过网表重导，仅需 ~3 秒）+ 重拍 `--stage layout`，**迭代 2~3 轮直到摆件视觉无可挑剔，才允许运行 `pcb_router.py` 连线！**
+   - **3 秒快调闭环**：只要有任何一颗元件看着别扭（含隔离副边混放、接口偏位或拥堵），立刻用 `pcb_placer.py move-group` / 改 `pcb_blueprint.json` 并直接跑 **`pcb_builder.py layout --skip-import`**（跳过网表重导，仅需 ~3 秒，**严禁在手动微调后再跑 `pcb_placer.py auto` 把刚调好的坐标吸回覆盖！**）+ 重拍 `--stage layout`，**迭代 1~3 轮直到摆件视觉无可挑剔，才允许运行 `pcb_router.py` 连线！**
 3. **阶段 C · PCB 布线后双图 + 4 象限视觉终审（交付前必过！）**：
    - 跑完 `pcb_router.py` + `pcb_builder.py apply-route` 后，MUST 跑 `eda_bridge.py audit-live --kind pcb --stage routed` 查看 `pcb_preview.png` + `pcb_2d_preview.png` + **4 张 `pcb_2d_zoom_tl/tr/bl/br.png`**：
    - ① 所有位号丝印在板框内、正放（禁 180° 倒置）、零压焊盘/过孔/器件外框/互叠；
