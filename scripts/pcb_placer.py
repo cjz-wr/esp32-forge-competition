@@ -731,6 +731,63 @@ def auto_place_pcb(
             snapped_edges.append(r)
     _distribute_same_edge_connectors(bw, bh)
 
+    # Detect fine-pitch ICs & fine-pitch connectors using REAL nearest-neighbor SMD pad pitch (mm) from pcb_pads.json!
+    # Computed BEFORE Step 2 so decoupling caps & crystals immediately respect the fanout moat on try #1:
+    # - ultra_fine_ics: pitch <= 0.43mm & >= 12 fine pads (e.g. 0.35mm QFN-104, 0.40mm WQFN-20 ES8311) -> 3.6mm moat
+    # - fine_pitch_ics: pitch <= 0.58mm & >= 12 fine pads (e.g. 0.50mm LQFP-48 W5500, QFN-32) -> 2.6mm moat
+    # - fine_pitch_conns: USB-C or any edge connector (FPC/MIPI) with >= 10 fine SMD pads -> 3.6mm inward fanout apron!
+    ultra_fine_ics: set = set()
+    fine_pitch_ics: set = set()
+    fine_pitch_conns: set = set()
+    for r_u in refs:
+        if r_u.upper().startswith("USB"):
+            fine_pitch_conns.add(r_u)
+    if pads_data:
+        smd_pads_by_des: Dict[str, List[Tuple[float, float, float]]] = defaultdict(list)
+        for p in (pads_data.get("pads") or []):
+            if p.get("layer", 1) == 1 and p.get("des"):
+                sz = p.get("size")
+                min_s_mil = 99.0
+                if isinstance(sz, list) and len(sz) >= 3:
+                    try:
+                        min_s_mil = min(float(sz[1]), float(sz[2]))
+                    except Exception:
+                        min_s_mil = 99.0
+                smd_pads_by_des[str(p["des"])].append(
+                    (float(p.get("x", 0.0)) * MIL_TO_MM, float(p.get("y", 0.0)) * MIL_TO_MM, min_s_mil)
+                )
+        for d_fp, plist_fp in smd_pads_by_des.items():
+            fine_pts = [(px, py) for px, py, ms in plist_fp if ms <= 22.0]
+            if len(fine_pts) < 10:
+                continue
+            # Compute median nearest-neighbor pitch across fine SMD pads (robust against thermal EP or mounting tabs!)
+            nn_dists: List[float] = []
+            for idx_a, (ax, ay) in enumerate(fine_pts):
+                best_nn = 99.0
+                for idx_b, (bx, by) in enumerate(fine_pts):
+                    if idx_a == idx_b:
+                        continue
+                    d_ab = math.hypot(ax - bx, ay - by)
+                    if 0.15 < d_ab < best_nn:
+                        best_nn = d_ab
+                if best_nn < 99.0:
+                    nn_dists.append(best_nn)
+            du_fp = d_fp.upper()
+            if not nn_dists:
+                if du_fp.startswith("U") and sum(1 for _, _, ms in plist_fp if ms <= 18.0) >= 20:
+                    fine_pitch_ics.add(d_fp)
+                continue
+            nn_dists.sort()
+            med_pitch = nn_dists[len(nn_dists) // 2]
+            if du_fp.startswith("U") and len(fine_pts) >= 12:
+                if med_pitch <= 0.43:
+                    ultra_fine_ics.add(d_fp)
+                    fine_pitch_ics.add(d_fp)
+                elif med_pitch <= 0.58 or sum(1 for _, _, ms in plist_fp if ms <= 18.0) >= 20:
+                    fine_pitch_ics.add(d_fp)
+            elif (du_fp.startswith(("USB", "J", "CN", "CON", "FPC")) or (d_fp in comps and _is_edge_part(d_fp, comps[d_fp]))) and med_pitch <= 1.05:
+                fine_pitch_conns.add(d_fp)
+
     # 2. Pin-Aware semantic & decoupling placement using REAL IC pad coordinates
     pulled_caps: List[str] = []
     series_aligned: List[str] = []
@@ -781,7 +838,8 @@ def auto_place_pcb(
                         vx, vy = cx - ox, cy - oy
                         vn = math.hypot(vx, vy) or 1.0
                     ux, uy = vx / vn, vy / vn
-                    standoff = (e_c["left"] + e_c["right"]) * 0.5 + min_gap_mm + 0.9
+                    moat_extra = 2.4 if best_ic in ultra_fine_ics else (1.4 if best_ic in fine_pitch_ics else 0.0)
+                    standoff = (e_c["left"] + e_c["right"]) * 0.5 + min_gap_mm + 0.9 + moat_extra
                     rot = 0 if abs(ux) >= abs(uy) else 90
                     _set_xy_mm(comps[r], px + ux * standoff, py + uy * standoff, rot=rot if pin_aware else None)
                     pulled_caps.append(r)
@@ -806,7 +864,8 @@ def auto_place_pcb(
                     py = sum(p[1] for p in ic_pad_pts) / len(ic_pad_pts)
                     vx, vy = px - ox, py - oy
                     vn = math.hypot(vx, vy) or 1.0
-                    standoff = max(envs[r]["left"], envs[r]["bottom"]) + min_gap_mm + 1.2
+                    moat_extra_x = 1.8 if host_ic in ultra_fine_ics else (0.9 if host_ic in fine_pitch_ics else 0.0)
+                    standoff = max(envs[r]["left"], envs[r]["bottom"]) + min_gap_mm + 1.2 + moat_extra_x
                     _set_xy_mm(comps[r], px + (vx / vn) * standoff, py + (vy / vn) * standoff)
                     crystals_placed.append(r)
 
@@ -874,26 +933,8 @@ def auto_place_pcb(
                 cy += (vy / vn) * push
         _set_xy_mm(comps[r], cx, cy)
 
-    # Detect fine-pitch multi-pin ICs (>= 20 fine SMD pads, e.g. LQFP-48 W5500, QFN-32/48) so separation reserves
-    # a 2.2mm (~87mil) fanout corridor around all 4 sides (decoupling caps & connectors never suffocate 0.5mm pins!)
-    fine_pitch_ics: set = set()
-    if pads_data:
-        fp_counts: Dict[str, int] = defaultdict(int)
-        for p in (pads_data.get("pads") or []):
-            if p.get("layer", 1) == 1 and p.get("des"):
-                sz = p.get("size")
-                if isinstance(sz, list) and len(sz) >= 3:
-                    try:
-                        if min(float(sz[1]), float(sz[2])) <= 18.0:
-                            fp_counts[str(p["des"])] += 1
-                    except Exception:
-                        pass
-        for d_fp, cnt_fp in fp_counts.items():
-            if cnt_fp >= 20 and d_fp.upper().startswith("U"):
-                fine_pitch_ics.add(d_fp)
-
-    # Unpinch fine-pitch 4-sided ICs (e.g. W5500 LQFP-48) if cornered between TWO perpendicular edge connectors
-    # (e.g. MagJack J2 on left edge + Type-C USB1 on bottom edge) by shifting them inward toward open board interior!
+    # Unpinch fine-pitch 4-sided ICs (e.g. W5500 LQFP-48, ESP32-P4 QFN-104) if cornered between TWO perpendicular
+    # edge connectors (e.g. MagJack J2 on left edge + Type-C USB1 on bottom edge) by shifting them inward!
     for fp_ref in sorted(fine_pitch_ics):
         if fp_ref not in comps or _is_edge_part(fp_ref, comps[fp_ref]):
             continue
@@ -913,6 +954,23 @@ def auto_place_pcb(
             ty_in = max(18.0, min(ant_y_mm - 12.0, bh * 0.46 if fy < bh * 0.5 else bh * 0.54))
             _set_xy_mm(comps[fp_ref], tx_in, ty_in)
 
+    def _in_connector_fanout_apron(conn_ref: str, b_conn: Tuple[float, float, float, float], b_other: Tuple[float, float, float, float]) -> bool:
+        """Return True if `b_other` sits directly on the board-inward signal fanout face of edge connector `conn_ref`."""
+        ed = str(comps[conn_ref].get("edge") or "").lower()
+        if not ed:
+            cx_c, cy_c = _get_xy_mm(comps[conn_ref])
+            dists = {"left": cx_c, "right": bw - cx_c, "bottom": cy_c, "top": bh - cy_c}
+            ed = min(dists, key=dists.get)
+        if ed == "bottom":
+            return b_other[1] >= b_conn[1] and not (b_other[2] < b_conn[0] - 1.0 or b_other[0] > b_conn[2] + 1.0)
+        if ed == "top":
+            return b_other[3] <= b_conn[3] and not (b_other[2] < b_conn[0] - 1.0 or b_other[0] > b_conn[2] + 1.0)
+        if ed == "left":
+            return b_other[0] >= b_conn[0] and not (b_other[3] < b_conn[1] - 1.0 or b_other[1] > b_conn[3] + 1.0)
+        if ed == "right":
+            return b_other[2] <= b_conn[2] and not (b_other[3] < b_conn[1] - 1.0 or b_other[1] > b_conn[3] + 1.0)
+        return False
+
     def _run_separation() -> None:
         for it in range(max_iters):
             any_moved = False
@@ -926,16 +984,21 @@ def auto_place_pcb(
                     b2 = _comp_box_mm(comps[r2], envs[r2])
                     gx = max(b2[0] - b1[2], b1[0] - b2[2])
                     gy = max(b2[1] - b1[3], b1[1] - b2[3])
-                    # Fine-pitch 4-sided ICs (W5500 LQFP-48) need 3.8mm (~150mil) clearance from edge connectors
-                    # (USB1 / MagJack J2) so opposing fanout rows NEVER collide, and 2.2mm from passives;
-                    # 16-pin USB-C connectors also need 2.8mm clearance from interior passives (e.g. VBUS cap C4)
-                    # so symmetric USB fanout arms (CC1/CC2/DP/DN) never get blocked on Round 1!
-                    if (r1 in fine_pitch_ics and _is_edge_part(r2, comps[r2])) or (r2 in fine_pitch_ics and _is_edge_part(r1, comps[r1])):
+                    # Tiered fine-pitch fanout moats & connector inward fanout apron:
+                    # - Ultra-fine ICs (0.35-0.43mm QFN-104/WQFN-20): 4.8mm from edge conns, 3.6mm from passives
+                    # - Fine-pitch ICs (0.50mm LQFP-48 W5500):        3.8mm from edge conns, 2.6mm from passives
+                    # - Fine-pitch conns (USB-C / 15P FPC):           3.6mm on board-inward signal face, 2.8mm on sides
+                    if (r1 in ultra_fine_ics and _is_edge_part(r2, comps[r2])) or (r2 in ultra_fine_ics and _is_edge_part(r1, comps[r1])):
+                        req_gap = max(min_gap_mm, 4.8)
+                    elif (r1 in fine_pitch_ics and _is_edge_part(r2, comps[r2])) or (r2 in fine_pitch_ics and _is_edge_part(r1, comps[r1])):
                         req_gap = max(min_gap_mm, 3.8)
+                    elif r1 in ultra_fine_ics or r2 in ultra_fine_ics:
+                        req_gap = max(min_gap_mm, 3.6)
                     elif r1 in fine_pitch_ics or r2 in fine_pitch_ics:
-                        req_gap = max(min_gap_mm, 2.2)
-                    elif (r1.upper().startswith("USB") and not _is_edge_part(r2, comps[r2])) or (r2.upper().startswith("USB") and not _is_edge_part(r1, comps[r1])):
-                        req_gap = max(min_gap_mm, 2.8)
+                        req_gap = max(min_gap_mm, 2.6)
+                    elif (r1 in fine_pitch_conns and not _is_edge_part(r2, comps[r2])) or (r2 in fine_pitch_conns and not _is_edge_part(r1, comps[r1])):
+                        c_r, c_b, o_b = (r1, b1, b2) if r1 in fine_pitch_conns else (r2, b2, b1)
+                        req_gap = max(min_gap_mm, 3.6 if _in_connector_fanout_apron(c_r, c_b, o_b) else 2.8)
                     else:
                         req_gap = min_gap_mm
                     if gx < req_gap and gy < req_gap:

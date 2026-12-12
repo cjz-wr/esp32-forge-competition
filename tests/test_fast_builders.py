@@ -804,6 +804,61 @@ class TestFastBuilders(unittest.TestCase):
         j5_x = placed_bp["components"]["J5"]["x_mm"]
         self.assertLess(abs(u8_x - j5_x), 22.0, f"RF connector J5 blasted too far from U8: {j5_x} vs {u8_x}")
 
+    def test_pcb_placer_fine_pitch_fanout_moat_and_connector_apron(self) -> None:
+        import math
+        from pcb_placer import auto_place_pcb, MM_TO_MIL
+
+        # Build synthetic 0.40mm WQFN-20 IC (U5) + 15P 1.0mm FPC (J2) + close blocking passives (C1, C2)
+        u5_x, u5_y = 40.0, 40.0
+        pads = []
+        # 5 pads per side at 0.40mm pitch (15.75mil) -> med_pitch = 0.40mm <= 0.43mm (ultra_fine_ics!)
+        for k in range(5):
+            off_mm = (k - 2) * 0.40
+            pads.append({"des": "U5", "num": str(k + 1), "net": "+3V3" if k == 0 else f"S{k}", "x": (u5_x - 1.5) * MM_TO_MIL, "y": (u5_y + off_mm) * MM_TO_MIL, "layer": 1, "size": ["RECT", 18, 9]})
+            pads.append({"des": "U5", "num": str(k + 6), "net": f"T{k}", "x": (u5_x + 1.5) * MM_TO_MIL, "y": (u5_y + off_mm) * MM_TO_MIL, "layer": 1, "size": ["RECT", 18, 9]})
+            pads.append({"des": "U5", "num": str(k + 11), "net": f"B{k}", "x": (u5_x + off_mm) * MM_TO_MIL, "y": (u5_y - 1.5) * MM_TO_MIL, "layer": 1, "size": ["RECT", 9, 18]})
+            pads.append({"des": "U5", "num": str(k + 16), "net": f"U{k}", "x": (u5_x + off_mm) * MM_TO_MIL, "y": (u5_y + 1.5) * MM_TO_MIL, "layer": 1, "size": ["RECT", 9, 18]})
+        # 15P 1.0mm FPC connector on left edge
+        j2_x, j2_y = 3.0, 40.0
+        for k in range(15):
+            pads.append({"des": "J2", "num": str(k + 1), "net": f"DSI_{k}", "x": (j2_x + 1.0) * MM_TO_MIL, "y": (j2_y + (k - 7) * 1.0) * MM_TO_MIL, "layer": 1, "size": ["RECT", 32, 16]})
+        # Blocking passive right next to U5 and right in front of J2's inward right face
+        pads.extend([
+            {"des": "C1", "num": "1", "net": "+3V3", "x": (u5_x - 3.2) * MM_TO_MIL, "y": u5_y * MM_TO_MIL, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "C1", "num": "2", "net": "GND", "x": (u5_x - 4.6) * MM_TO_MIL, "y": u5_y * MM_TO_MIL, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "C2", "num": "1", "net": "DSI_0", "x": (j2_x + 4.0) * MM_TO_MIL, "y": j2_y * MM_TO_MIL, "layer": 1, "size": ["RECT", 30, 30]},
+        ])
+        pads_data = {
+            "board_w": 80.0 * MM_TO_MIL,
+            "board_h": 80.0 * MM_TO_MIL,
+            "pads": pads,
+            "components": [
+                {"des": "U5", "x": u5_x * MM_TO_MIL, "y": u5_y * MM_TO_MIL, "pad_bbox_mil": [(u5_x - 1.8) * MM_TO_MIL, (u5_y - 1.8) * MM_TO_MIL, (u5_x + 1.8) * MM_TO_MIL, (u5_y + 1.8) * MM_TO_MIL]},
+                {"des": "J2", "x": j2_x * MM_TO_MIL, "y": j2_y * MM_TO_MIL, "pad_bbox_mil": [(j2_x - 1.5) * MM_TO_MIL, (j2_y - 7.5) * MM_TO_MIL, (j2_x + 1.8) * MM_TO_MIL, (j2_y + 7.5) * MM_TO_MIL]},
+                {"des": "C1", "x": (u5_x - 3.9) * MM_TO_MIL, "y": u5_y * MM_TO_MIL, "pad_bbox_mil": [(u5_x - 4.9) * MM_TO_MIL, (u5_y - 0.6) * MM_TO_MIL, (u5_x - 2.9) * MM_TO_MIL, (u5_y + 0.6) * MM_TO_MIL]},
+                {"des": "C2", "x": (j2_x + 4.0) * MM_TO_MIL, "y": j2_y * MM_TO_MIL, "pad_bbox_mil": [(j2_x + 3.0) * MM_TO_MIL, (j2_y - 0.6) * MM_TO_MIL, (j2_x + 5.0) * MM_TO_MIL, (j2_y + 0.6) * MM_TO_MIL]},
+            ],
+        }
+        bp_in = {
+            "width_mm": 80.0,
+            "height_mm": 80.0,
+            "layers": 6,
+            "components": {
+                "U5": {"x_mm": u5_x, "y_mm": u5_y, "rot": 0},
+                "J2": {"x_mm": j2_x, "y_mm": j2_y, "rot": 0, "edge": "left"},
+                "C1": {"x_mm": u5_x - 3.9, "y_mm": u5_y, "rot": 0},
+                "C2": {"x_mm": j2_x + 4.0, "y_mm": j2_y, "rot": 0},
+            },
+        }
+        bp_out, _ = auto_place_pcb(bp_in, pads_data=pads_data)
+        # C1 must be pushed outside U5's 3.6mm ultra-fine fanout moat (>= 1.8+0.25 + 1.0+0.25 + 3.6 = 6.9mm center-to-center)
+        d_u5_c1 = math.hypot(bp_out["components"]["C1"]["x_mm"] - bp_out["components"]["U5"]["x_mm"], bp_out["components"]["C1"]["y_mm"] - bp_out["components"]["U5"]["y_mm"])
+        self.assertGreaterEqual(d_u5_c1, 6.4, f"C1 still suffocating 0.40mm QFN U5: d={d_u5_c1:.2f}mm")
+        # C2 must be pushed clear of J2's 3.6mm board-inward right fanout apron
+        j2_right = bp_out["components"]["J2"]["x_mm"] + 2.05
+        c2_left = bp_out["components"]["C2"]["x_mm"] - 1.25
+        self.assertGreaterEqual(c2_left - j2_right, 3.4, f"C2 still blocking J2 inward fanout apron: gap={c2_left - j2_right:.2f}mm")
+
 
 if __name__ == "__main__":
     unittest.main()
