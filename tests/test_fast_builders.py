@@ -711,6 +711,50 @@ class TestFastBuilders(unittest.TestCase):
             self.assertFalse(rep_fw["passed"])
             self.assertEqual([e["code"] for e in rep_fw["blocking_fixes"]], ["GATE-FW"])
 
+    def test_6layer_dual_rail_inner_planes_and_fast_apply_batching(self) -> None:
+        pads6 = [
+            {"des": "U1", "num": "1", "net": "+3V3", "x": 700.0, "y": 800.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C1", "num": "1", "net": "+3V3", "x": 860.0, "y": 800.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U2", "num": "1", "net": "+3V3", "x": 1500.0, "y": 800.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C2", "num": "1", "net": "+3V3", "x": 1660.0, "y": 800.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U3", "num": "1", "net": "+5V", "x": 700.0, "y": 1100.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C3", "num": "1", "net": "+5V", "x": 860.0, "y": 1100.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U4", "num": "1", "net": "+5V", "x": 1500.0, "y": 1100.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U1", "num": "2", "net": "GND", "x": 700.0, "y": 660.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U3", "num": "2", "net": "GND", "x": 700.0, "y": 960.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U1", "num": "3", "net": "MIPI_CLK", "x": 700.0, "y": 900.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U2", "num": "3", "net": "MIPI_CLK", "x": 1500.0, "y": 900.0, "layer": 1, "size": ["RECT", 36, 36]},
+        ]
+        plan6 = route_pcb_from_pads(pads6, board_w=2952.8, board_h=2165.4, antenna_keepout_y=1800.0, layers=6)
+        self.assertTrue(plan6["passed"], plan6)
+        self.assertEqual(plan6["layers"], 6)
+        self.assertEqual(plan6["inner_power_nets"], ["+3V3", "+5V"])
+        self.assertEqual(
+            plan6["inner_planes"],
+            [
+                {"layer": 15, "net": "GND"},
+                {"layer": 16, "net": "+3V3"},
+                {"layer": 17, "net": "+5V"},
+                {"layer": 18, "net": "GND"},
+            ],
+        )
+        via_nets = {v["net"] for v in plan6["vias"]}
+        self.assertIn("+3V3", via_nets)
+        self.assertIn("+5V", via_nets)
+        self.assertIn("GND", via_nets)
+        # Verify both power rails were stitched via inner planes rather than routed as long 20mil surface buses!
+        self.assertTrue(all(t["width"] < 15.0 for t in plan6["tracks"] if t["net"] in ("+3V3", "+5V")))
+
+        lay6 = build_layout_js(
+            {"width_mm": 75, "height_mm": 55, "layers": 6, "components": {"U1": {"x_mm": 35, "y_mm": 25, "rot": 0}}}
+        )
+        self.assertIn("getCurrentDocumentInfo", lay6)
+        self.assertIn("setTheNumberOfCopperLayers(6)", lay6)
+        apply6 = build_apply_route_js(plan6)
+        self.assertIn("getCurrentDocumentInfo", apply6)
+        self.assertIn("const BATCH = 8;", apply6)
+        self.assertIn("Promise.all", apply6)
+
 
 if __name__ == "__main__":
     unittest.main()

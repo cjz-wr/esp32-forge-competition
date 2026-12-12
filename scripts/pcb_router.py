@@ -306,56 +306,71 @@ def _attach_stackup_meta(
     plan["board_w"] = board_w
     plan["board_h"] = board_h
     if eff_layers >= 4:
-        pwr_net = str(inner_power_net or "auto").strip()
-        if pwr_net.lower() == "auto":
-            rail_counts: Dict[str, int] = defaultdict(int)
-            for p in pads:
-                n = str(p.get("net") or "").strip()
-                nu = n.upper()
-                if n and nu not in ("GND", "AGND", "DGND", "PGND") and _is_power_rail(n):
-                    rail_counts[n] += 1
-            preferred = [k for k in rail_counts if any(tok in k.upper() for tok in ("3V3", "3.3V", "VDD_3V3", "VCC_3V3"))]
-            if preferred:
-                pwr_net = max(preferred, key=lambda k: rail_counts[k])
-            elif rail_counts:
-                top_rail, top_cnt = max(rail_counts.items(), key=lambda kv: kv[1])
-                pwr_net = top_rail if top_cnt >= 4 else "GND"
-            else:
-                pwr_net = "GND"
+        pwr_nets = _resolve_inner_power_nets(pads, layers=eff_layers, inner_power_net=inner_power_net)
+        pwr1 = pwr_nets[0] if pwr_nets else "GND"
         inner_planes: List[Dict[str, Any]] = [
             {"layer": 15, "net": "GND"},
-            {"layer": 16, "net": pwr_net},
+            {"layer": 16, "net": pwr1},
         ]
         if eff_layers == 6:
+            pwr2 = pwr_nets[1] if len(pwr_nets) >= 2 else pwr1
             inner_planes.extend([
-                {"layer": 17, "net": pwr_net},
+                {"layer": 17, "net": pwr2},
                 {"layer": 18, "net": "GND"},
             ])
-        plan["inner_power_net"] = pwr_net
+        plan["inner_power_net"] = pwr1
+        plan["inner_power_nets"] = list(pwr_nets)
         plan["inner_planes"] = inner_planes
     return plan
 
 
-def _resolve_inner_power_net(pads: List[Dict[str, Any]], layers: int, inner_power_net: str = "auto") -> Optional[str]:
+def _resolve_inner_power_nets(pads: List[Dict[str, Any]], layers: int, inner_power_net: str = "auto") -> List[str]:
     eff_layers = layers if layers in (2, 4, 6) else 2
     if eff_layers < 4:
-        return None
-    pwr_net = str(inner_power_net or "auto").strip()
-    if pwr_net.lower() != "auto" and pwr_net:
-        return pwr_net if pwr_net.upper() != "GND" else None
+        return []
     rail_counts: Dict[str, int] = defaultdict(int)
     for p in pads:
         n = str(p.get("net") or "").strip()
         nu = n.upper()
         if n and nu not in ("GND", "AGND", "DGND", "PGND") and _is_power_rail(n):
             rail_counts[n] += 1
-    preferred = [k for k in rail_counts if any(tok in k.upper() for tok in ("3V3", "3.3V", "VDD_3V3", "VCC_3V3"))]
-    if preferred:
-        return max(preferred, key=lambda k: rail_counts[k])
-    if rail_counts:
-        top_rail, top_cnt = max(rail_counts.items(), key=lambda kv: kv[1])
-        return top_rail if top_cnt >= 4 else None
-    return None
+
+    pwr_spec = str(inner_power_net or "auto").strip()
+    primary: Optional[str] = None
+    explicit_list: List[str] = []
+    if pwr_spec.lower() != "auto" and pwr_spec:
+        for tok in pwr_spec.split(","):
+            t = tok.strip()
+            if t and t.upper() != "GND" and t not in explicit_list:
+                explicit_list.append(t)
+        if explicit_list:
+            primary = explicit_list[0]
+    else:
+        preferred = [k for k in rail_counts if any(tok in k.upper() for tok in ("3V3", "3.3V", "VDD_3V3", "VCC_3V3"))]
+        if preferred:
+            primary = max(preferred, key=lambda k: rail_counts[k])
+        elif rail_counts:
+            top_rail, top_cnt = max(rail_counts.items(), key=lambda kv: kv[1])
+            primary = top_rail if top_cnt >= 4 else None
+
+    if not primary:
+        return []
+    if eff_layers == 4:
+        return [primary]
+
+    # 6-layer dual-rail inner power planes: L15=GND, L16=primary (+3V3), L17=secondary (+5V/VBUS/VCC_4V/+1V8), L18=GND
+    if len(explicit_list) >= 2:
+        return [primary, explicit_list[1]]
+    others = [(k, cnt) for k, cnt in rail_counts.items() if k != primary and cnt >= 3]
+    if others:
+        others.sort(key=lambda kv: (-kv[1], kv[0]))
+        return [primary, others[0][0]]
+    return [primary]
+
+
+def _resolve_inner_power_net(pads: List[Dict[str, Any]], layers: int, inner_power_net: str = "auto") -> Optional[str]:
+    nets_list = _resolve_inner_power_nets(pads, layers=layers, inner_power_net=inner_power_net)
+    return nets_list[0] if nets_list else None
 
 
 def route_pcb_from_pads(
@@ -371,7 +386,7 @@ def route_pcb_from_pads(
 ) -> Dict[str, Any]:
     best_plan: Optional[Dict[str, Any]] = None
     best_args: Optional[Tuple[float, List[str], Set[str]]] = None
-    plane_pwr = _resolve_inner_power_net(pads, layers=layers, inner_power_net=inner_power_net)
+    plane_pwrs = _resolve_inner_power_nets(pads, layers=layers, inner_power_net=inner_power_net)
     # Detect fine-pitch multi-pin ICs (e.g. 0.4/0.5mm LQFP-48 W5500, QFN) so we skip doomed 20mil passes!
     fine_smd_cnt = 0
     for p in pads:
@@ -402,7 +417,7 @@ def route_pcb_from_pads(
                 grid_mil=g_step,
                 power_width_mil=power_width_mil,
                 finalize_polish=False,
-                plane_power_net=plane_pwr,
+                plane_power_nets=plane_pwrs,
             )
             if best_plan is None or len(plan["failed_connections"]) < len(best_plan["failed_connections"]):
                 best_plan = plan
@@ -419,7 +434,7 @@ def route_pcb_from_pads(
                         grid_mil=g_step,
                         power_width_mil=power_width_mil,
                         finalize_polish=True,
-                        plane_power_net=plane_pwr,
+                        plane_power_nets=plane_pwrs,
                     ),
                     pads,
                     board_w,
@@ -427,14 +442,14 @@ def route_pcb_from_pads(
                     layers=layers,
                     inner_power_net=inner_power_net,
                 )
-            # Rip-up-and-reroute: promote failed signal nets AND failed plane-stitch pads (+3V3 & GND)!
+            # Rip-up-and-reroute: promote failed signal nets AND failed plane-stitch pads (inner power rails & GND)!
             new_promoted = []
             new_plane_pads = set(priority_plane_pads)
             for fc in plan["failed_connections"]:
                 parts_fc = fc.split(":", 1)
                 net_name = parts_fc[0].strip()
                 pad_tag = parts_fc[1].strip() if len(parts_fc) > 1 else ""
-                if pad_tag and (net_name == "GND" or (plane_pwr and net_name == plane_pwr)):
+                if pad_tag and (net_name == "GND" or net_name in plane_pwrs):
                     new_plane_pads.add(f"{net_name}:{pad_tag}")
                 elif net_name and net_name not in new_promoted:
                     new_promoted.append(net_name)
@@ -457,7 +472,7 @@ def route_pcb_from_pads(
             grid_mil=best_args[0],
             power_width_mil=power_width_mil,
             finalize_polish=True,
-            plane_power_net=plane_pwr,
+            plane_power_nets=plane_pwrs,
         ),
         pads,
         board_w,
@@ -469,7 +484,10 @@ def route_pcb_from_pads(
 
 def _is_power_rail(net: str) -> bool:
     u = net.upper()
-    return u in {"VBUS_5V", "VBUS", "+5V", "5V", "+3V3", "3V3", "3.3V", "VBAT", "BAT_P"} or u.startswith(("VDD_", "VCC_", "+3V3_", "+5V_"))
+    return u in {
+        "VBUS_5V", "VBUS", "+5V", "5V", "+3V3", "3V3", "3.3V",
+        "+1V8", "1V8", "1.8V", "+4V", "4V", "VBAT", "VBAT_4V", "BAT_P",
+    } or u.startswith(("VDD_", "VCC_", "+3V3_", "+5V_", "+1V8_", "+4V_", "VBAT_"))
 
 
 def _is_crystal_net(net: str) -> bool:
@@ -488,6 +506,7 @@ def _route_pcb_single_pass(
     power_width_mil: float = 20.0,
     finalize_polish: bool = True,
     plane_power_net: Optional[str] = None,
+    plane_power_nets: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     g_mil = float(grid_mil)
     nx = int(board_w // g_mil) + 1
@@ -1378,16 +1397,26 @@ def _route_pcb_single_pass(
         "TFT_SCK", "TFT_MOSI", "TFT_RST", "TFT_DC", "TFT_CS", "TFT_BLK",
         "CHIP_EN", "BOOT_IO0",
     ]
-    # Reserve Inner2 plane power net (+3V3 on 4/6L boards) for post-signal via-stitching (just like GND -> Inner1!)
-    # so 20mil surface power buses NEVER clog signal channels and +3V3 vias never block fine-pitch IC fanout!
-    skip_surface_pwr = plane_power_net if (plane_power_net and plane_power_net in nets and len(nets[plane_power_net]) >= 2) else None
-    power_order = [n for n in sorted(nets.keys()) if _is_power_rail(n) and n != skip_surface_pwr]
+    # Reserve Inner2/Inner3 plane power nets (+3V3 on 4L; +3V3 & 2nd rail e.g. +5V/VCC_4V/+1V8 on 6L)
+    # for post-signal via-stitching (just like GND -> Inner1/Inner4!) so thick surface power buses NEVER
+    # clog signal channels and power vias never block fine-pitch IC fanout!
+    raw_plane_pwrs: List[str] = []
+    if plane_power_nets:
+        raw_plane_pwrs.extend(plane_power_nets)
+    elif plane_power_net:
+        raw_plane_pwrs.append(plane_power_net)
+    skip_surface_pwrs: List[str] = [
+        pn for pn in dict.fromkeys(raw_plane_pwrs)
+        if pn and pn != "GND" and pn in nets and len(nets[pn]) >= 2
+    ]
+    skip_surface_pwr_set: Set[str] = set(skip_surface_pwrs)
+    power_order = [n for n in sorted(nets.keys()) if _is_power_rail(n) and n not in skip_surface_pwr_set]
     other_nets = [
         n for n in sorted(nets.keys())
-        if n not in crystal_nets and n not in preferred_order and n not in power_order and n != "GND" and n != skip_surface_pwr
+        if n not in crystal_nets and n not in preferred_order and n not in power_order and n != "GND" and n not in skip_surface_pwr_set
     ]
     base_order = crystal_nets + [n for n in preferred_order if n in nets and n not in crystal_nets] + other_nets + power_order
-    promo = [n for n in (promoted_nets or []) if n in nets and n != "GND" and n != skip_surface_pwr]
+    promo = [n for n in (promoted_nets or []) if n in nets and n != "GND" and n not in skip_surface_pwr_set]
     route_order = promo + [n for n in base_order if n not in promo]
 
     # Precompute hollow centers & interior boxes of large 4-sided fine-pitch ICs (e.g. W5500 LQFP-48) so GND/+3V3 pads
@@ -1489,21 +1518,19 @@ def _route_pcb_single_pass(
     # Rip-up-promoted plane-stitch pads stitch AFTER `promo` signal nets and BEFORE `rest_order` nets!
     # That way promoted signal nets (e.g. ETH_CS, ETH_TXN) route first, then tight plane pads (U4.16/U4.19/R15.2)
     # lock their short vias, and the remaining non-conflicting nets route cleanly around both!
-    pwr_connected_nodes: Set[Tuple[int, int, int]] = set()
+    pwr_connected_map: Dict[str, Set[Tuple[int, int, int]]] = {pn: set() for pn in skip_surface_pwrs}
     pre_stitched_pwr_idxs: Set[int] = set()
     pre_stitched_gnd_idxs: Set[int] = set()
     gnd_connected_nodes: Set[Tuple[int, int, int]] = set()
 
     # Exact-geometry staggered hollow-cavity pre-stitch for 4-sided fine-pitch ICs (e.g. W5500 LQFP-48):
-    # Alternating 19.7mil-pitch GND/+3V3 pads drop straight 5.2mil inward stubs into two staggered rings
+    # Alternating 19.7mil-pitch GND/power pads drop straight 5.2mil inward stubs into two staggered rings
     # (56mil / 88mil / 120mil inside the 260x260mil empty cavity), guaranteeing >= 7.1mil stub-to-via and
     # >= 17.6mil via-to-via DRC clearance while leaving 100% of the IC's outer perimeter free for signals!
     def _pre_stitch_hollow_ic_plane_pads() -> None:
         if not ic_hollow_boxes:
             return
-        plane_targets: List[str] = ["GND"]
-        if skip_surface_pwr:
-            plane_targets.append(skip_surface_pwr)
+        plane_targets: List[str] = ["GND"] + list(skip_surface_pwrs)
         cavity_vias: List[Tuple[str, float, float]] = []
         cavity_segs: List[Tuple[str, float, float, float, float, float]] = []
 
@@ -1669,8 +1696,8 @@ def _route_pcb_single_pass(
                                 gnd_connected_nodes.add((BOT, gx, gy))
                             else:
                                 pre_stitched_pwr_idxs.add(pp["idx"])
-                                pwr_connected_nodes.add((TOP, gx, gy))
-                                pwr_connected_nodes.add((BOT, gx, gy))
+                                pwr_connected_map[pnet].add((TOP, gx, gy))
+                                pwr_connected_map[pnet].add((BOT, gx, gy))
                             placed_ok = True
                             break
                         if placed_ok:
@@ -1681,12 +1708,13 @@ def _route_pcb_single_pass(
     def _stitch_priority_plane_pads() -> None:
         if not priority_plane_pads:
             return
-        if skip_surface_pwr:
-            for pp in nets[skip_surface_pwr]:
-                tag = f"{skip_surface_pwr}:{pp['des']}.{pp['num']}"
+        for pnet in skip_surface_pwrs:
+            pnodes = pwr_connected_map[pnet]
+            for pp in nets[pnet]:
+                tag = f"{pnet}:{pp['des']}.{pp['num']}"
                 if (tag in priority_plane_pads or f"{pp['des']}.{pp['num']}" in priority_plane_pads) and BOT not in pp["layers"]:
                     in_hollow = str(pp["des"]) in ic_hollow_centers
-                    if _stitch_plane_pad_inward_or_nearby(pp, skip_surface_pwr, pwr_connected_nodes, inside_hollow_only=in_hollow) or _stitch_plane_pad_inward_or_nearby(pp, skip_surface_pwr, pwr_connected_nodes, inside_hollow_only=False):
+                    if _stitch_plane_pad_inward_or_nearby(pp, pnet, pnodes, inside_hollow_only=in_hollow) or _stitch_plane_pad_inward_or_nearby(pp, pnet, pnodes, inside_hollow_only=False):
                         pre_stitched_pwr_idxs.add(pp["idx"])
         for gp in nets.get("GND", []):
             tag_g = f"GND:{gp['des']}.{gp['num']}"
@@ -1829,21 +1857,22 @@ def _route_pcb_single_pass(
                 connected_nodes.add((TOP, rx, ry))
                 connected_nodes.add((BOT, rx, ry))
 
-    # 4/6-Layer Inner2 Power Plane Via-Stitching for all remaining external +3V3 SMD pads (after signals!)
-    if skip_surface_pwr:
+    # 4/6-Layer Inner Power Plane Via-Stitching for all remaining external SMD power pads (after signals!)
+    for pnet in skip_surface_pwrs:
+        pwr_nodes = pwr_connected_map[pnet]
         pwr_need_fallback: List[Dict[str, Any]] = []
-        for pp in nets[skip_surface_pwr]:
+        for pp in nets[pnet]:
             if pp["idx"] in pre_stitched_pwr_idxs:
                 continue
             if TOP in pp["layers"] and BOT in pp["layers"]:
                 pgx, pgy = int(round(pp["x"] / g_mil)), int(round(pp["y"] / g_mil))
-                pwr_connected_nodes.add((TOP, pgx, pgy))
-                pwr_connected_nodes.add((BOT, pgx, pgy))
-                continue  # THT pad already connects directly to Inner2 plane
-            if not _stitch_plane_pad_inward_or_nearby(pp, skip_surface_pwr, pwr_connected_nodes):
+                pwr_nodes.add((TOP, pgx, pgy))
+                pwr_nodes.add((BOT, pgx, pgy))
+                continue  # THT pad already connects directly to inner power plane
+            if not _stitch_plane_pad_inward_or_nearby(pp, pnet, pwr_nodes):
                 pwr_need_fallback.append(pp)
-        # Fallback: connect any remaining tight +3V3 SMD pad via A* to EITHER an already-stitched +3V3 node
-        # OR any open `via_allowed` cell within 260mil (dropping a fresh +3V3 via straight into Inner2!)
+        # Fallback: connect any remaining tight SMD power pad via A* to EITHER an already-stitched node
+        # OR any open `via_allowed` cell within 260mil (dropping a fresh via straight into its inner plane!)
         for pp in pwr_need_fallback:
             pgx0, pgy0 = int(round(pp["x"] / g_mil)), int(round(pp["y"] / g_mil))
             open_via_targets: Set[Tuple[int, int, int]] = set()
@@ -1852,54 +1881,54 @@ def _route_pcb_single_pass(
                 for dy in range(-r_lim, r_lim + 1):
                     if dx * dx + dy * dy <= r_lim * r_lim:
                         gx_v, gy_v = pgx0 + dx, pgy0 + dy
-                        if via_allowed(gx_v, gy_v, skip_surface_pwr, tight_plane_stitch=True):
+                        if via_allowed(gx_v, gy_v, pnet, tight_plane_stitch=True):
                             open_via_targets.add((TOP, gx_v, gy_v))
                             open_via_targets.add((BOT, gx_v, gy_v))
-            combined_targets = pwr_connected_nodes | open_via_targets
+            combined_targets = pwr_nodes | open_via_targets
             if not combined_targets:
-                failed_connections.append(f"{skip_surface_pwr}: {pp['des']}.{pp['num']}")
+                failed_connections.append(f"{pnet}: {pp['des']}.{pp['num']}")
                 continue
             esc_w_p = 5.2 if min(pp["hw"], pp["hh"]) <= 8.5 else (5.8 if g_mil <= 10.5 else 6.0)
             stitch_run_w = 5.8 if g_mil <= 10.5 else 8.0
-            esc_cands = find_escape_candidates(pp, skip_surface_pwr, esc_w_p, max_cands=8)
+            esc_cands = find_escape_candidates(pp, pnet, esc_w_p, max_cands=8)
             if not esc_cands:
-                esc_cands = [find_escape_node(pp, skip_surface_pwr, esc_w_p)]
+                esc_cands = [find_escape_node(pp, pnet, esc_w_p)]
             path_p = None
             segs_e: List[Tuple[float, float, float, float, int, float]] = []
             for lay_e, gx_e, gy_e, segs_try in esc_cands:
-                path_try = astar((lay_e, gx_e, gy_e), combined_targets, skip_surface_pwr)
+                path_try = astar((lay_e, gx_e, gy_e), combined_targets, pnet)
                 if path_try:
                     path_p = path_try
                     segs_e = segs_try
                     break
             if not path_p:
-                failed_connections.append(f"{skip_surface_pwr}: {pp['des']}.{pp['num']}")
+                failed_connections.append(f"{pnet}: {pp['des']}.{pp['num']}")
                 continue
             for s in segs_e:
-                emit_seg(skip_surface_pwr, s[4], s[0], s[1], s[2], s[3], s[5])
-                mark_segment_cells(s[4], s[0], s[1], s[2], s[3], skip_surface_pwr, wide=False)
+                emit_seg(pnet, s[4], s[0], s[1], s[2], s[3], s[5])
+                mark_segment_cells(s[4], s[0], s[1], s[2], s[3], pnet, wide=False)
             seg_start = path_p[0]
             prev = path_p[0]
             for i in range(1, len(path_p)):
                 cur = path_p[i]
                 if cur[0] != prev[0]:
-                    emit_seg(skip_surface_pwr, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, stitch_run_w)
-                    vias_out.append({"net": skip_surface_pwr, "x": prev[1] * g_mil, "y": prev[2] * g_mil, "hole": 12, "diameter": via_od})
-                    mark_via_cell(prev[1], prev[2], skip_surface_pwr)
+                    emit_seg(pnet, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, stitch_run_w)
+                    vias_out.append({"net": pnet, "x": prev[1] * g_mil, "y": prev[2] * g_mil, "hole": 12, "diameter": via_od})
+                    mark_via_cell(prev[1], prev[2], pnet)
                     seg_start = cur
                 elif i >= 2 and path_p[i - 2][0] == prev[0]:
                     if (prev[1] - path_p[i - 2][1], prev[2] - path_p[i - 2][2]) != (cur[1] - prev[1], cur[2] - prev[2]):
-                        emit_seg(skip_surface_pwr, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, stitch_run_w)
+                        emit_seg(pnet, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, stitch_run_w)
                         seg_start = prev
-                mark_track_cell(cur[0], cur[1], cur[2], skip_surface_pwr, wide=False)
-                pwr_connected_nodes.add(cur)
+                mark_track_cell(cur[0], cur[1], cur[2], pnet, wide=False)
+                pwr_nodes.add(cur)
                 prev = cur
-            emit_seg(skip_surface_pwr, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, stitch_run_w)
-            if prev not in pwr_connected_nodes or prev in open_via_targets:
-                vias_out.append({"net": skip_surface_pwr, "x": prev[1] * g_mil, "y": prev[2] * g_mil, "hole": 12, "diameter": via_od})
-                mark_via_cell(prev[1], prev[2], skip_surface_pwr)
-                pwr_connected_nodes.add((TOP, prev[1], prev[2]))
-                pwr_connected_nodes.add((BOT, prev[1], prev[2]))
+            emit_seg(pnet, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, stitch_run_w)
+            if prev not in pwr_nodes or prev in open_via_targets:
+                vias_out.append({"net": pnet, "x": prev[1] * g_mil, "y": prev[2] * g_mil, "hole": 12, "diameter": via_od})
+                mark_via_cell(prev[1], prev[2], pnet)
+                pwr_nodes.add((TOP, prev[1], prev[2]))
+                pwr_nodes.add((BOT, prev[1], prev[2]))
 
     # GND Stitching (runs on EVERY pass so any boxed-in GND SMD pad is caught & rip-up-promoted to priority_plane_pads!):
     # Connect clustered same-component SMD GND pads (e.g. QFN/ESP32 3x3 thermal pad array) on TOP so no via island is isolated
