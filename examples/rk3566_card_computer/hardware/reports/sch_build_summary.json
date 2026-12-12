@@ -1,0 +1,276 @@
+{
+  "session": "73d1b276-f0ed-4531-b6b6-f0b29d2dcaf9",
+  "pages": {
+    "P1_Power_PMIC_Debug": {
+      "page": "P1_Power_PMIC_Debug",
+      "placed_count": 77,
+      "wires": 611,
+      "flags": 97,
+      "labels": 195,
+      "nc": 52,
+      "unresolved": [],
+      "collisions": [],
+      "zone_overflows": [
+        {
+          "zone": "5V Type-C 供电/OTG + 3.3V_SYS & 0.6V_DDR Buck",
+          "ref": "C_0V6_IN",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 8,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": 10
+          }
+        },
+        {
+          "zone": "5V Type-C 供电/OTG + 3.3V_SYS & 0.6V_DDR Buck",
+          "ref": "C_0V6_O1",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 8,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": 10
+          }
+        },
+        {
+          "zone": "5V Type-C 供电/OTG + 3.3V_SYS & 0.6V_DDR Buck",
+          "ref": "C_0V6_O2",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 8,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": 10
+          }
+        },
+        {
+          "zone": "RK809-5 PMIC (5 Buck + 9 LDO) + RK860-0 VDD_CPU",
+          "ref": "C_LDO2",
+          "overflow": {
+            "left": 0,
+            "right": 22,
+            "bottom": 0,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": -30,
+            "dy": 0
+          }
+        },
+        {
+          "zone": "RK809-5 PMIC (5 Buck + 9 LDO) + RK860-0 VDD_CPU",
+          "ref": "C_LDO7",
+          "overflow": {
+            "left": 0,
+            "right": 22,
+            "bottom": 0,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": -30,
+            "dy": 0
+          }
+        },
+        {
+          "zone": "RK809-5 PMIC (5 Buck + 9 LDO) + RK860-0 VDD_CPU",
+          "ref": "U_CPU_BUCK",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 8,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": 10
+          }
+        },
+        {
+          "zone": "RK809-5 PMIC (5 Buck + 9 LDO) + RK860-0 VDD_CPU",
+          "ref": "C_CPU_IN",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 18,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": 20
+          }
+        },
+        {
+          "zone": "RK809-5 PMIC (5 Buck + 9 LDO) + RK860-0 VDD_CPU",
+          "ref": "R_EXTEN",
+          "overflow": {
+            "left": 0,
+            "right": 22,
+            "bottom": 0,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": -30,
+            "dy": 0
+          }
+        },
+        {
+          "zone": "RK809-5 PMIC (5 Buck + 9 LDO) + RK860-0 VDD_CPU",
+          "ref": "R_I2C0_S",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 48,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": 50
+          }
+        },
+        {
+          "zone": "RK809-5 PMIC (5 Buck + 9 LDO) + RK860-0 VDD_CPU",
+          "ref": "R_I2C0_D",
+          "overflow": {
+            "left": 0,
+            "right": 22,
+            "bottom": 48,
+            "top": 0
+          },
+          "suggested_move_group": {
+            "dx": -30,
+            "dy": 50
+          }
+        },
+        {
+          "zone": "CH343P 1.5Mbps UART2 调试串口 + 电源/复位/烧录键",
+          "ref": "USB_DBG1",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 0,
+            "top": 85
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": -90
+          }
+        },
+        {
+          "zone": "CH343P 1.5Mbps UART2 调试串口 + 电源/复位/烧录键",
+          "ref": "R_DCC1",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 0,
+            "top": 60
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": -60
+          }
+        },
+        {
+          "zone": "CH343P 1.5Mbps UART2 调试串口 + 电源/复位/烧录键",
+          "ref": "U_UART",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 0,
+            "top": 85
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": -90
+          }
+        },
+        {
+          "zone": "CH343P 1.5Mbps UART2 调试串口 + 电源/复位/烧录键",
+          "ref": "SW_PWR",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 0,
+            "top": 20
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": -20
+          }
+        },
+        {
+          "zone": "CH343P 1.5Mbps UART2 调试串口 + 电源/复位/烧录键",
+          "ref": "SW_RST",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 0,
+            "top": 20
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": -20
+          }
+        },
+        {
+          "zone": "CH343P 1.5Mbps UART2 调试串口 + 电源/复位/烧录键",
+          "ref": "SW_REC",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 0,
+            "top": 20
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": -20
+          }
+        },
+        {
+          "zone": "CH343P 1.5Mbps UART2 调试串口 + 电源/复位/烧录键",
+          "ref": "R_INT",
+          "overflow": {
+            "left": 0,
+            "right": 0,
+            "bottom": 0,
+            "top": 10
+          },
+          "suggested_move_group": {
+            "dx": 0,
+            "dy": -10
+          }
+        },
+        {
+          "zone": "RK3566 核心供电 (Bank1/2) + PMU / 24MHz 晶振 (Bank4)",
+          "ref": "U1",
+          "overflow": {
+            "left": 17,
+            "right": 17,
+            "bottom": 0,
+            "top": 110
+          },
+          "suggested_move_group": {
+            "dx": 20,
+            "dy": -110
+          }
+        }
+      ]
+    }
+  },
+  "global_erc": {
+    "ercPassed": true,
+    "ercCount": 0,
+    "ercSample": [],
+    "totalComponents": 125,
+    "u1PinCount": 565
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "kind": "pcb",
+  "drcPassed": false,
+  "drcCount": 1084,
+  "drcDetails": [
+    {
+      "name": "Clearance Error",
+      "count": 5,
+      "samples": [
+        {
+          "net": "TH Pad to TH Pad",
+          "type": "Clearance Error",
+          "obj1": "(I2C2_SDA): J_EXP2_7",
+          "obj2": ": e1"
+        },
+        {
+          "net": "TH Pad to TH Pad",
+          "type": "Clearance Error",
+          "obj1": "(GND): J_EXP2_8",
+          "obj2": ": e1"
+        },
+        {
+          "net": "Hole to Hole",
+          "type": "Clearance Error",
+          "obj1": "(GND): J_EXP2_8",
+          "obj2": ": e1"
+        },
+        {
+          "net": "Hole to TH Pad",
+          "type": "Clearance Error",
+          "obj1": "(GND): J_EXP2_8",
+          "obj2": ": e1"
+        },
+        {
+          "net": "Hole to TH Pad",
+          "type": "Clearance Error",
+          "obj1": "(GND): J_EXP2_8",
+          "obj2": ": e1"
+        }
+      ]
+    },
+    {
+      "name": "Connection Error",
+      "count": 1079,
+      "samples": [
+        {
+          "net": "GND",
+          "type": "Connection Error",
+          "obj1": "(GND): U_PMIC_62",
+          "obj2": ""
+        },
+        {
+          "net": "GND",
+          "type": "Connection Error",
+          "obj1": "(GND): U_PMIC_63",
+          "obj2": ""
+        },
+        {
+          "net": "GND",
+          "type": "Connection Error",
+          "obj1": "(GND): U_CPU_BUCK_B2",
+          "obj2": ""
+        },
+        {
+          "net": "GND",
+          "type": "Connection Error",
+          "obj1": "(GND): U_CPU_BUCK_B3",
+          "obj2": ""
+        },
+        {
+          "net": "GND",
+          "type": "Connection Error",
+          "obj1": "(GND): U_CPU_BUCK_C2",
+          "obj2": ""
+        },
+        {
+          "net": "GND",
+          "type": "Connection Error",
+          "obj1": "(GND): U_CPU_BUCK_C3",
+          "obj2": ""
+        },
+        {
+          "net": "GND",
+          "type": "Connection Error",
+          "obj1": "(GND): U_CPU_BUCK_C1",
+          "obj2": ""
+        },
+        {
+          "net": "GND",
+          "type": "Connection Error",
+          "obj1": "(GND): U1_A1",
+          "obj2": ""
+        }
+      ]
+    }
+  ],
+  "siPiAudit": {
+    "gndPlaneViolations": [],
+    "xtalMetrics": {},
+    "diffPairSkew": {},
+    "powerPlanes": []
+  }
+}

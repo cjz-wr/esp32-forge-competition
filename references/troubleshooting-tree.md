@@ -71,6 +71,8 @@ ESP32-Forge 决策树
 | **SCH-ERC-05** | **`UNCONNECTED`** / 单端网络 | ① 芯片闲置引脚未标非连接标志（No Connect）；② 多页原理图跨页网络名拼写不一致（如 `ETH_RST` vs `W5500_RST`）；③ 网络名含中文/空格（专业版仅允许 ASCII 字母/数字/下划线） | 闲置脚跑 `sch_builder.py wire --auto-nc` 一键标 `NC`；跨页网核对 ASCII 精确一致 |
 | **SCH-ERC-06** | **`ATTRMATCHCODE`** / **`NETOBJECTONGRID`** | ① 位号前缀与器件库默认属性不同（`ATTRMATCHCODE`）；② 0603 LED 等立创符号引脚自带半格点坐标触发 `NETOBJECTONGRID` 提示；③ 跨页位号重复 | 只要 `electricalErcPassed: true`（仅剩 `ATTRMATCHCODE` / `NETOBJECTONGRID` 提示且无 error），**直接放行进 PCB 严禁返工**；新建器件保持标准短位号（`U/R/C/L/D/LED/J/JP/SW/Y`） |
 | **SCH-ERC-07** | 原理图 PNG 打不开 / 报非图片 | 多页原理图（≥2 页）下 `getPngFile()` 返回的是 ZIP 压缩包（`PK\x03\x04`） | 始终用 `eda_bridge.py audit-live --kind sch`（已自动识别 ZIP 并解出 `schematic_page_1..N.png`） |
+| **SCH-ERC-08** | 移动原理图元件后导线拉扯短路 / 幽灵线删不干净 | ① 嵌套数组 `create([[x1,y1,x2,y2]])` 会生成 `getAll()` 查不到的幽灵线；② 带线移件会触发橡皮筋拉扯并遗留旧 `NetFlag` | **先删后移再连**：用 `sch_builder.py`（`v1.8.9+` 已内置 `getAllPrimitiveId()` 全清 + 一维平铺 `create([x1,y1,x2,y2])` + 同页防卡死）；整页精修走 `reposition --clear-wires`（先删线→批移/转→一次性 `wire` 重连→`draw-zones`），3~10 秒零短路收工 |
+| **SCH-ERC-09** | `openDocument` / `waitForDocumentReady` 卡死超时，或截图 10KB 白屏 | 对已激活标签页重复 `openDocument` / 无上限 `waitForDocumentReady` 会永久挂起；后台窗口 `getCurrentRenderedAreaImage()` 易出白屏 | 切页前先判 `getCurrentDocumentInfo()` 同页跳过 + `1.5s` `Promise.race` 限流；原理图截图优先调用 `eda.sch_Document.renderRegion({ schematicName, pageName, region, width: 2400, height: 1500, format: 'png' })`（`eda_bridge.py` 已内置，1.5s 直出高清 PNG） |
 
 ---
 
@@ -83,6 +85,7 @@ ESP32-Forge 决策树
 | **PCB-LAY-03** | 接口缩进板内 / 开口朝板内 | 未用真实 `pad_bbox_mil` 贴齐板边或旋转角未朝外 | `pcb_placer.py snap-edge --ref J1 --edge bottom --overhang-mm 0.6 --rot 0` |
 | **PCB-LAY-04** | 电容离电源脚太远 / 电阻散乱导致微调 4~5 轮 | 大模型手算毫米坐标而非输出语义角色 | 在 `circuit.json` 标 `role`（`decouple/crystal/series/guard/pull_array/power_loop`）+ 跑 **`pcb_placer.py auto`**（Pin-Aware 读真实焊盘一步吸附） |
 | **PCB-LAY-05** | 定位孔 `MH1~MH4` 排成一字或挡件 | 手工覆写了 `mounting_holes` | 信任自动生成的 4 角 `mh_inset=140mil` 定位孔；`pcb_placer.py auto` 自动避开螺丝帽禁区 |
+| **PCB-LAY-06** | 连接器 PTH 固定槽孔贴板边（`< 0.5mm` 破孔风险）或改板框无效 | ① 未在布线前检查焊盘/槽孔到板边距离；② 误用 `pcb_PrimitiveLine` 画 Layer 11 板框；③ `importChanges` 将未匹配 UUID 的元件踢到板外 | ① **布线前**审计全板焊盘/槽孔距板边推荐 `≥ 1.0 mm`（严禁 `< 0.5 mm`，仅接口金属前唇探出）；② Layer 11 板框必须用 `eda.pcb_PrimitivePolyline.create('', 11, polygon, 10, false)`；③ `importChanges` 前先快照元件坐标与丝印，若被踢出立即自动归位 |
 
 ---
 

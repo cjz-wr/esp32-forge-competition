@@ -295,16 +295,23 @@ for (const c of (allComps || [])) {
   if (disp.length > 14) longNames.push({ ref: des, display_name: disp, len: disp.length });
 }
 let activePageIdx = 1;
+let activeSchName = 'Schematic1';
+let activePageName = '';
 try {
   const pi = await eda.dmt_Schematic.getCurrentSchematicPageInfo();
   const sz = pi && pi.titleBlock && pi.titleBlock.Size;
   const szTxt = typeof sz === 'object' ? String((sz && sz.value) || '') : String(sz || '');
   if (szTxt.toUpperCase().includes('A3')) sheetSize = 'A3';
+  if (pi && pi.name) activePageName = String(pi.name);
   const boards = (await eda.dmt_Board.getAllBoardsInfo().catch(() => [])) || [];
+  if (boards[0] && boards[0].schematic && boards[0].schematic.name) activeSchName = String(boards[0].schematic.name);
   const pages = (boards[0] && boards[0].schematic && Array.isArray(boards[0].schematic.page)) ? boards[0].schematic.page : [];
   if (pi && pi.uuid && pages.length) {
     const found = pages.findIndex(p => p && p.uuid === pi.uuid);
-    if (found >= 0) activePageIdx = found + 1;
+    if (found >= 0) {
+      activePageIdx = found + 1;
+      if (!activePageName && pages[found] && pages[found].name) activePageName = String(pages[found].name);
+    }
   }
 } catch (e) {}
 const rawRects = await eda.sch_PrimitiveRectangle.getAll().catch(() => []);
@@ -339,10 +346,54 @@ if (sheetSize !== 'A3') {
     if (cx > 1160 || cy > 830) { sheetSize = 'A3'; break; }
   }
 }
-const img = await eda.sch_ManufactureData.getPngFile('schematic_preview.png');
-const buf = new Uint8Array(await img.arrayBuffer());
+let pngBuf = null;
+// Prefer fast background-safe vector->PNG eda.sch_Document.renderRegion(..., format:'png') when available!
+try {
+  if (activePageName && eda.sch_Document && typeof eda.sch_Document.renderRegion === 'function') {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const z of zones) {
+      minX = Math.min(minX, z.x0); minY = Math.min(minY, z.y0);
+      maxX = Math.max(maxX, z.x1); maxY = Math.max(maxY, z.y1);
+    }
+    const pageComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => [])) || [];
+    for (const c of pageComps) {
+      if (!c) continue;
+      const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '').toLowerCase();
+      if (ct.includes('sheet')) continue;
+      const cx = Number(c.getState_X ? c.getState_X() : 0);
+      const cy = Number(c.getState_Y ? c.getState_Y() : 0);
+      minX = Math.min(minX, cx - 120); minY = Math.min(minY, cy - 120);
+      maxX = Math.max(maxX, cx + 120); maxY = Math.max(maxY, cy + 120);
+    }
+    if (!Number.isFinite(minX) || maxX <= minX) {
+      minX = -40; minY = -40;
+      maxX = sheetSize === 'A3' ? 1680 : 1200;
+      maxY = sheetSize === 'A3' ? 1200 : 860;
+    } else {
+      minX = Math.floor(minX - 60); minY = Math.floor(minY - 60);
+      maxX = Math.ceil(maxX + 60); maxY = Math.ceil(maxY + 60);
+    }
+    const rr = await eda.sch_Document.renderRegion({
+      schematicName: activeSchName,
+      pageName: activePageName,
+      region: { minX, minY, maxX, maxY },
+      width: 2400,
+      height: 1500,
+      format: 'png',
+    }).catch(() => null);
+    const val = rr && (rr.value || (rr.data && rr.data.value) || rr);
+    if (val && typeof val.arrayBuffer === 'function') {
+      const b = new Uint8Array(await val.arrayBuffer());
+      if (b.length > 15000 && b[0] === 0x89 && b[1] === 0x50) pngBuf = b;
+    }
+  }
+} catch (e) {}
+if (!pngBuf) {
+  const img = await eda.sch_ManufactureData.getPngFile('schematic_preview.png');
+  pngBuf = new Uint8Array(await img.arrayBuffer());
+}
 let bin = '';
-for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+for (let i = 0; i < pngBuf.length; i += 0x8000) bin += String.fromCharCode(...pngBuf.subarray(i, i + 0x8000));
 const nonCosmeticErc = (ercDetails || []).filter(g => {
   const rule = String((g && g.rule) || '').toUpperCase();
   const typ = String((g && g.type) || '').toLowerCase();
@@ -366,15 +417,16 @@ return {
 """.strip()
 
 BUILTIN_AUDIT_PCB_JS = """
-const waitReadyBounded = (tid, ms = 3500) => Promise.race([
+const waitReadyBounded = (tid, ms = 1800) => Promise.race([
   eda.dmt_EditorControl.waitForDocumentReady(tid).catch(() => {}),
   new Promise(r => setTimeout(r, ms)),
 ]);
 const pcbs = await eda.dmt_Pcb.getAllPcbsInfo().catch(() => []);
-let tabId;
-if (pcbs && pcbs.length) {
+const curDoc = await eda.dmt_SelectControl.getCurrentDocumentInfo().catch(() => null);
+let tabId = (curDoc && curDoc.documentType === 3) ? curDoc.tabId : undefined;
+if (!tabId && pcbs && pcbs.length) {
   tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid).catch(() => undefined);
-  if (tabId) await waitReadyBounded(tabId, 3500);
+  if (tabId) await waitReadyBounded(tabId, 2000);
 }
 const drcPassed = await eda.pcb_Drc.check(true, false, false);
 const drcDetails = await eda.pcb_Drc.check(true, false, true);

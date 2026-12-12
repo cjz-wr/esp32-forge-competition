@@ -1,0 +1,468 @@
+{
+  "before": {
+    "DDR_CK_A": {
+      "min": 23.24,
+      "max": 28.69,
+      "span": 5.45,
+      "lens": {
+        "DDR_CK_P_A": 28.69,
+        "DDR_CK_N_A": 23.24
+      }
+    },
+    "DDR_CK_B": {
+      "min": 26.61,
+      "max": 29.05,
+      "span": 2.44,
+      "lens": {
+        "DDR_CK_P_B": 29.05,
+        "DDR_CK_N_B": 26.61
+      }
+    },
+    "DDR_BYTE0_A": {
+      "min": 14.06,
+      "max": 25.13,
+      "span": 11.07,
+      "lens": {
+        "DDR_DQS0P_A": 25.13,
+        "DDR_DQS0N_A": 15.59,
+        "DDR_DM0_A": 23.13,
+        "DDR_DQ0_A": 19.92,
+        "DDR_DQ1_A": 17.43,
+        "DDR_DQ2_A": 14.77,
+        "DDR_DQ3_A": 14.06,
+        "DDR_DQ4_A": 18.38,
+        "DDR_DQ5_A": 21.34,
+        "DDR_DQ6_A": 23.67,
+        "DDR_DQ7_A": 24.75
+      }
+    },
+    "DDR_BYTE1_A": {
+      "min": 27.1,
+      "max": 42.66,
+      "span": 15.56,
+      "lens": {
+        "DDR_DQS1P_A": 31.05,
+        "DDR_DQS1N_A": 33.21,
+        "DDR_DM1_A": 30.38,
+        "DDR_DQ8_A": 33.95,
+        "DDR_DQ9_A": 32.31,
+        "DDR_DQ10_A": 35.73,
+        "DDR_DQ11_A": 36.53,
+        "DDR_DQ12_A": 27.1,
+        "DDR_DQ13_A": 42.66,
+        "DDR_DQ14_A": 30.65,
+        "DDR_DQ15_A": 40.09
+      }
+    },
+    "DDR_BYTE0_B": {
+      "min": 13.26,
+      "max": 76.26,
+      "span": 63.0,
+      "lens": {
+        "DDR_DQS0P_B": 21.55,
+        "DDR_DQS0N_B": 20.78,
+        "DDR_DM0_B": 18.15,
+        "DDR_DQ0_B": 18.49,
+        "DDR_DQ1_B": 16.06,
+        "DDR_DQ2_B": 15.45,
+        "DDR_DQ3_B": 13.26,
+        "DDR_DQ4_B": 14.04,
+        "DDR_DQ5_B": 43.59,
+        "DDR_DQ6_B": 76.26,
+        "DDR_DQ7_B": 18.81
+      }
+    },
+    "DDR_BYTE1_B": {
+      "min": 24.65,
+      "max": 39.83,
+      "span": 15.18,
+      "lens": {
+        "DDR_DQS1P_B": 26.39,
+        "DDR_DQS1N_B": 34.78,
+        "DDR_DM1_B": 26.58,
+        "DDR_DQ8_B": 31.32,
+        "DDR_DQ9_B": 24.65,
+        "DDR_DQ10_B": 27.69,
+        "DDR_DQ11_B": 28.05,
+        "DDR_DQ12_B": 39.83,
+        "DDR_DQ13_B": 28.96,
+        "DDR_DQ14_B": 37.85,
+        "DDR_DQ15_B": 25.77
+      }
+    },
+    "DDR_CA_A": {
+      "min": 13.4,
+      "max": 39.18,
+      "span": 25.78,
+      "lens": {
+        "DDR_CA0_A": 14.19,
+        "DDR_CA1_A": 14.6,
+        "DDR_CA2_A": 39.18,
+        "DDR_CA3_A": 36.36,
+        "DDR_CA4_A": 32.7,
+        "DDR_CA5_A": 38.06,
+        "DDR_CS0_A": 13.4,
+        "DDR_CKE0_A": 13.81
+      }
+    },
+    "DDR_CA_B": {
+      "min": 11.8,
+      "max": 46.17,
+      "span": 34.37,
+      "lens": {
+        "DDR_CA0_B": 11.8,
+        "DDR_CA1_B": 13.03,
+        "DDR_CA2_B": 46.17,
+        "DDR_CA3_B": 36.63,
+        "DDR_CA4_B": 38.38,
+        "DDR_CA5_B": 23.19,
+        "DDR_CS0_B": 35.48,
+        "DDR_CKE0_B": 24.2
+      }
+    },
+    "RGMII_TX": {
+      "min": 16.11,
+      "max": 19.75,
+      "span": 3.64,
+      "lens": {
+        "ETH_TXCLK": 16.5,
+        "ETH_TXEN": 19.75,
+        "ETH_TXD0": 17.9,
+        "ETH_TXD1": 16.67,
+        "ETH_TXD2": 16.11,
+        "ETH_TXD3": 18.13
+      }
+    },
+    "RGMII_RX": {
+      "min": 19.36,
+      "max": 37.01,
+      "span": 17.65,
+      "lens": {
+        "ETH_RXCLK": 37.01,
+        "ETH_RXDV": 29.51,
+        "ETH_RXD0": 33.57,
+        "ETH_RXD1": 24.23,
+        "ETH_RXD2": 19.36,
+        "ETH_RXD3": 20.98
+      }
+    },
+    "USB_OTG0": {
+      "min": 62.66,
+      "max": 62.78,
+      "span": 0.12,
+      "lens": {
+        "USB_OTG0_DP": 62.66,
+        "USB_OTG0_DM": 62.78
+      }
+    },
+    "USB_HOST": {
+      "min": 24.7,
+      "max": 25.33,
+      "span": 0.63,
+      "lens": {
+        "USB_HOST_DP": 24.7,
+        "USB_HOST_DM": 25.33
+      }
+    },
+    "USB_DBG": {
+      "min": 20.98,
+      "max": 21.74,
+      "span": 0.76,
+      "lens": {
+        "DBG_DP": 21.74,
+        "DBG_DM": 20.98
+      }
+    },
+    "USB1": {
+      "min": 30.62,
+      "max": 32.22,
+      "span": 1.6,
+      "lens": {
+        "USB1_DP": 32.22,
+        "USB1_DM": 30.62
+      }
+    },
+    "USB2": {
+      "min": 28.81,
+      "max": 29.65,
+      "span": 0.84,
+      "lens": {
+        "USB2_DP": 29.65,
+        "USB2_DM": 28.81
+      }
+    },
+    "USB3": {
+      "min": 32.27,
+      "max": 34.54,
+      "span": 2.27,
+      "lens": {
+        "USB3_DP": 32.27,
+        "USB3_DM": 34.54
+      }
+    },
+    "USB4": {
+      "min": 25.62,
+      "max": 28.64,
+      "span": 3.02,
+      "lens": {
+        "USB4_DP": 25.62,
+        "USB4_DM": 28.64
+      }
+    }
+  },
+  "after": {
+    "DDR_CK_A": {
+      "before_span": 5.45,
+      "after_min": 23.89,
+      "after_max": 28.69,
+      "after_span": 4.8,
+      "pair_skew": 4.8,
+      "lens": {
+        "DDR_CK_P_A": 28.69,
+        "DDR_CK_N_A": 23.89
+      }
+    },
+    "DDR_CK_B": {
+      "before_span": 2.44,
+      "after_min": 28.03,
+      "after_max": 29.05,
+      "after_span": 1.02,
+      "pair_skew": 1.02,
+      "lens": {
+        "DDR_CK_P_B": 29.05,
+        "DDR_CK_N_B": 28.03
+      }
+    },
+    "DDR_BYTE0_A": {
+      "before_span": 11.07,
+      "after_min": 15.32,
+      "after_max": 25.15,
+      "after_span": 9.83,
+      "pair_skew": 5.18,
+      "lens": {
+        "DDR_DQS0P_A": 25.13,
+        "DDR_DQS0N_A": 19.95,
+        "DDR_DM0_A": 24.62,
+        "DDR_DQ0_A": 23.08,
+        "DDR_DQ1_A": 23.06,
+        "DDR_DQ2_A": 15.32,
+        "DDR_DQ3_A": 19.13,
+        "DDR_DQ4_A": 20.02,
+        "DDR_DQ5_A": 25.13,
+        "DDR_DQ6_A": 25.15,
+        "DDR_DQ7_A": 25.13
+      }
+    },
+    "DDR_BYTE1_A": {
+      "before_span": 15.56,
+      "after_min": 29.6,
+      "after_max": 42.66,
+      "after_span": 13.06,
+      "pair_skew": 4.32,
+      "lens": {
+        "DDR_DQS1P_A": 32.31,
+        "DDR_DQS1N_A": 36.63,
+        "DDR_DM1_A": 34.34,
+        "DDR_DQ8_A": 42.66,
+        "DDR_DQ9_A": 34.22,
+        "DDR_DQ10_A": 40.11,
+        "DDR_DQ11_A": 42.66,
+        "DDR_DQ12_A": 29.6,
+        "DDR_DQ13_A": 42.66,
+        "DDR_DQ14_A": 42.66,
+        "DDR_DQ15_A": 42.66
+      }
+    },
+    "DDR_BYTE0_B": {
+      "before_span": 63.0,
+      "after_min": 13.26,
+      "after_max": 76.26,
+      "after_span": 63.0,
+      "pair_skew": 2.34,
+      "lens": {
+        "DDR_DQS0P_B": 24.51,
+        "DDR_DQS0N_B": 22.17,
+        "DDR_DM0_B": 18.47,
+        "DDR_DQ0_B": 21.4,
+        "DDR_DQ1_B": 26.31,
+        "DDR_DQ2_B": 18.73,
+        "DDR_DQ3_B": 13.26,
+        "DDR_DQ4_B": 15.13,
+        "DDR_DQ5_B": 66.63,
+        "DDR_DQ6_B": 76.26,
+        "DDR_DQ7_B": 20.23
+      }
+    },
+    "DDR_BYTE1_B": {
+      "before_span": 15.18,
+      "after_min": 27.39,
+      "after_max": 39.83,
+      "after_span": 12.44,
+      "pair_skew": 12.03,
+      "lens": {
+        "DDR_DQS1P_B": 27.8,
+        "DDR_DQS1N_B": 39.83,
+        "DDR_DM1_B": 33.27,
+        "DDR_DQ8_B": 32.17,
+        "DDR_DQ9_B": 27.39,
+        "DDR_DQ10_B": 31.72,
+        "DDR_DQ11_B": 30.32,
+        "DDR_DQ12_B": 39.83,
+        "DDR_DQ13_B": 39.83,
+        "DDR_DQ14_B": 39.62,
+        "DDR_DQ15_B": 27.89
+      }
+    },
+    "DDR_CA_A": {
+      "before_span": 25.78,
+      "after_min": 14.13,
+      "after_max": 39.18,
+      "after_span": 25.05,
+      "pair_skew": null,
+      "lens": {
+        "DDR_CA0_A": 19.05,
+        "DDR_CA1_A": 16.34,
+        "DDR_CA2_A": 39.18,
+        "DDR_CA3_A": 36.36,
+        "DDR_CA4_A": 32.7,
+        "DDR_CA5_A": 38.06,
+        "DDR_CS0_A": 16.62,
+        "DDR_CKE0_A": 14.13
+      }
+    },
+    "DDR_CA_B": {
+      "before_span": 34.37,
+      "after_min": 12.13,
+      "after_max": 46.17,
+      "after_span": 34.04,
+      "pair_skew": null,
+      "lens": {
+        "DDR_CA0_B": 12.13,
+        "DDR_CA1_B": 15.92,
+        "DDR_CA2_B": 46.17,
+        "DDR_CA3_B": 36.63,
+        "DDR_CA4_B": 38.38,
+        "DDR_CA5_B": 24.28,
+        "DDR_CS0_B": 35.48,
+        "DDR_CKE0_B": 27.92
+      }
+    },
+    "RGMII_TX": {
+      "before_span": 3.64,
+      "after_min": 19.52,
+      "after_max": 19.75,
+      "after_span": 0.23,
+      "pair_skew": null,
+      "lens": {
+        "ETH_TXCLK": 19.52,
+        "ETH_TXEN": 19.75,
+        "ETH_TXD0": 19.67,
+        "ETH_TXD1": 19.75,
+        "ETH_TXD2": 19.75,
+        "ETH_TXD3": 19.75
+      }
+    },
+    "RGMII_RX": {
+      "before_span": 17.65,
+      "after_min": 25.07,
+      "after_max": 37.01,
+      "after_span": 11.94,
+      "pair_skew": null,
+      "lens": {
+        "ETH_RXCLK": 37.01,
+        "ETH_RXDV": 37.01,
+        "ETH_RXD0": 37.01,
+        "ETH_RXD1": 35.08,
+        "ETH_RXD2": 25.07,
+        "ETH_RXD3": 26.45
+      }
+    },
+    "USB_OTG0": {
+      "before_span": 0.12,
+      "after_min": 62.66,
+      "after_max": 62.78,
+      "after_span": 0.12,
+      "pair_skew": 0.12,
+      "lens": {
+        "USB_OTG0_DP": 62.66,
+        "USB_OTG0_DM": 62.78
+      }
+    },
+    "USB_HOST": {
+      "before_span": 0.63,
+      "after_min": 25.33,
+      "after_max": 25.33,
+      "after_span": 0.0,
+      "pair_skew": 0.0,
+      "lens": {
+        "USB_HOST_DP": 25.33,
+        "USB_HOST_DM": 25.33
+      }
+    },
+    "USB_DBG": {
+      "before_span": 0.76,
+      "after_min": 21.73,
+      "after_max": 21.74,
+      "after_span": 0.01,
+      "pair_skew": 0.01,
+      "lens": {
+        "DBG_DP": 21.74,
+        "DBG_DM": 21.73
+      }
+    },
+    "USB1": {
+      "before_span": 1.6,
+      "after_min": 32.21,
+      "after_max": 32.22,
+      "after_span": 0.01,
+      "pair_skew": 0.01,
+      "lens": {
+        "USB1_DP": 32.22,
+        "USB1_DM": 32.21
+      }
+    },
+    "USB2": {
+      "before_span": 0.84,
+      "after_min": 29.65,
+      "after_max": 29.65,
+      "after_span": 0.0,
+      "pair_skew": 0.0,
+      "lens": {
+        "USB2_DP": 29.65,
+        "USB2_DM": 29.65
+      }
+    },
+    "USB3": {
+      "before_span": 2.27,
+      "after_min": 34.54,
+      "after_max": 34.54,
+      "after_span": 0.0,
+      "pair_skew": 0.0,
+      "lens": {
+        "USB3_DP": 34.54,
+        "USB3_DM": 34.54
+      }
+    },
+    "USB4": {
+      "before_span": 3.02,
+      "after_min": 28.64,
+      "after_max": 28.64,
+      "after_span": 0.0,
+      "pair_skew": 0.0,
+      "lens": {
+        "USB4_DP": 28.64,
+        "USB4_DM": 28.64
+      }
+    }
+  },
+  "eda_result": {
+    "drcPassed": true,
+    "summary": {},
+    "openNets": [],
+    "clrItems": [],
+    "eqCreated": 8,
+    "lines": 8391,
+    "vias": 1479,
+    "pours": 13
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "drcPassed": false,
+  "byType": {
+    "Connection Error": 2
+  },
+  "subCounts": {
+    "Connection Error": {
+      "DDR_DM0_B": 2
+    }
+  },
+  "totalLines": 6202,
+  "totalVias": 1482,
+  "totalPours": 13
+}

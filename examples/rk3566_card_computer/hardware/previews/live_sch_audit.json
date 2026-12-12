@@ -1,0 +1,123 @@
+{
+  "kind": "sch",
+  "sheetSize": "A3",
+  "activePageIndex": 1,
+  "zones": [
+    {
+      "title": "5V Type-C 供电/OTG + 3.3V_SYS & 0.6V_DDR Buck",
+      "x0": 30,
+      "y0": 410,
+      "x1": 510,
+      "y1": 1140
+    },
+    {
+      "title": "RK809-5 PMIC (5 Buck + 9 LDO) + RK860-0 VDD_CPU",
+      "x0": 530,
+      "y0": 350,
+      "x1": 1110,
+      "y1": 1140
+    },
+    {
+      "title": "CH343P 1.5Mbps UART2 调试串口 + 电源/复位/烧录键",
+      "x0": 30,
+      "y0": 130,
+      "x1": 1130,
+      "y1": 330
+    },
+    {
+      "title": "RK3566 核心供电 (Bank1/2) + PMU / 24MHz 晶振 (Bank4)",
+      "x0": 1150,
+      "y0": 200,
+      "x1": 1625,
+      "y1": 1140
+    }
+  ],
+  "longNames": [
+    {
+      "ref": "L_3V3",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "L_0V6",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "L_LOG",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "L_GPU",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "L_DDR",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "L_NPU",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "L_1V8",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "L_CPU",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "U_DRAM",
+      "display_name": "MT53E512M32D1ZW-046 AAT:B",
+      "len": 25
+    },
+    {
+      "ref": "U_EMMC",
+      "display_name": "KLMAG1JETD-B041",
+      "len": 15
+    },
+    {
+      "ref": "L_PHY",
+      "display_name": "MWSA0402S-2R2MT",
+      "len": 15
+    },
+    {
+      "ref": "USB_A1",
+      "display_name": "EAST-USB226X1021 双层USB 2.0(黑色)+3.0(兰色)",
+      "len": 38
+    },
+    {
+      "ref": "USB_A2",
+      "display_name": "EAST-USB226X1021 双层USB 2.0(黑色)+3.0(兰色)",
+      "len": 38
+    },
+    {
+      "ref": "LED_RUN",
+      "display_name": "19-217/GHC-YR1S2/3T",
+      "len": 19
+    },
+    {
+      "ref": "LED_PWR",
+      "display_name": "19-217/GHC-YR1S2/3T",
+      "len": 19
+    }
+  ],
+  "ercPassed": true,
+  "electricalErcPassed": true,
+  "ercCount": 0,
+  "electricalErcCount": 0,
+  "ercDetails": [],
+  "overlaps": {
+    "pageUuid": "fcb8236d4c82e9bb",
+    "checkedCount": 77,
+    "overlaps": [],
+    "uncheckedComponents": []
+  }
+}

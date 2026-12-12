@@ -1,0 +1,508 @@
+{
+  "ruleOk": false,
+  "pOk": 10,
+  "pErrs": [],
+  "drcPassed": false,
+  "byType": {
+    "Clearance Error": 2318,
+    "Physical Error": 6038,
+    "Connection Error": 1728
+  },
+  "subCounts": {
+    "Clearance Error": {
+      "Track to Track": 208,
+      "SMD Pad to Track": 275,
+      "Track to Via": 1008,
+      "Hole to Track": 470,
+      "SMD Pad to Via": 65,
+      "Hole to SMD Pad": 14,
+      "Copper Region(Filled) to Via": 33,
+      "Copper Region(Filled) to Hole": 30,
+      "Slot Region to Track": 13,
+      "Hole to Hole": 145,
+      "Via to Via": 42,
+      "Hole to Via": 14,
+      "Slot Region to Via": 1
+    },
+    "Physical Error": {
+      "Track": 4656,
+      "Via Diameter": 1382
+    },
+    "Connection Error": {
+      "GND": 16,
+      "VCC0V6_DDR": 32,
+      "VCC_1V8": 87,
+      "SW_3V3": 5,
+      "BT_3V3": 3,
+      "X24M_IN": 7,
+      "X24M_OUT": 7,
+      "X32K_IN": 8,
+      "X32K_OUT": 4,
+      "VDD_CPU": 8,
+      "VCC_DDR": 4,
+      "ETH_XIN": 5,
+      "ETH_XOUT": 6,
+      "VCC_3V3": 2,
+      "EMMC_VDDI": 7,
+      "ETH_CT": 2,
+      "VDD_GPU": 14,
+      "HUB_3V3": 3,
+      "VDDA0V9_IMAGE": 13,
+      "VCCA1V8_IMAGE": 26,
+      "VDDA_0V9": 13,
+      "VDDA0V9_PMU": 5,
+      "VCC3V3_PMU": 11,
+      "VDD_LOGIC": 12,
+      "VDD_NPU": 12,
+      "PM_1P8D": 2,
+      "PHY_1V05": 13,
+      "VCC3V3_SD": 8,
+      "CH343_V3": 5,
+      "PM_VDC": 9,
+      "PM_VREF": 5,
+      "ETH_MDI0_P": 5,
+      "ETH_MDI0_N": 7,
+      "ETH_MDI1_P": 7,
+      "ETH_MDI2_P": 2,
+      "ETH_MDI2_N": 2,
+      "ETH_MDI1_N": 2,
+      "ETH_MDI3_P": 7,
+      "ETH_LED1": 10,
+      "ETH_LED0": 5,
+      "ETH_MDI3_N": 2,
+      "UART1_TX": 9,
+      "UART1_RX": 10,
+      "BT_REG_ON": 9,
+      "CLK32K_IN": 16,
+      "I2C2_SCL": 7,
+      "HDMITX_SCL": 5,
+      "HDMITX_SDA": 5,
+      "HDMITX_CEC": 9,
+      "HDMI_TX_HPDIN": 9,
+      "WIFI_REG_ON": 5,
+      "I2C2_SDA": 9,
+      "TF_D2": 12,
+      "TF_D3": 10,
+      "TF_CMD": 13,
+      "TF_CLK": 7,
+      "TF_D0": 11,
+      "TF_D1": 9,
+      "PM_SW5": 4,
+      "CPU_LX": 3,
+      "PM_SW3": 5,
+      "PM_SW2": 5,
+      "PM_SW1": 6,
+      "PM_SW4": 4,
+      "PHY_LX": 3,
+      "EN_3V3": 3,
+      "PM_BATDIV": 5,
+      "PWR_CC1": 3,
+      "PWR_CC2": 3,
+      "DBG_CC2": 3,
+      "PM_FB3": 4,
+      "EMMC_CMD": 8,
+      "EMMC_DS": 14,
+      "EMMC_RSTn": 12,
+      "PMIC_EXT_EN": 17,
+      "HDMI_TX_REXT": 15,
+      "I2C0_SDA": 14,
+      "I2C0_SCL": 12,
+      "PMIC_INT_L": 9,
+      "ETH_LED2": 4,
+      "LED_RUN_GPIO": 15,
+      "ETH_MDIO": 7,
+      "SARADC_VIN0": 8,
+      "SYS_RESETn": 22,
+      "PMIC_SLEEP": 13,
+      "USB_OTG0_VBUSDET": 11,
+      "DDR_ZQ_DRAM": 7,
+      "DDR_RZQ_SOC": 8,
+      "PMIC_PWRON": 3,
+      "DDR_CA5_A": 13,
+      "DDR_CKE0_B": 6,
+      "DDR_CA4_B": 5,
+      "DDR_DQ3_B": 8,
+      "DDR_DQ2_B": 8,
+      "DDR_DQ7_B": 4,
+      "DDR_DQ5_B": 12,
+      "DDR_DM1_B": 12,
+      "DDR_CA4_A": 13,
+      "DDR_CA3_A": 11,
+      "DDR_CS0_B": 8,
+      "DDR_CA2_B": 22,
+      "DDR_DM0_B": 14,
+      "DDR_DQ6_B": 15,
+      "DDR_CA2_A": 5,
+      "DDR_RESET_N": 8,
+      "DDR_DQ14_B": 9,
+      "VCCIO_ACODEC": 13,
+      "DDR_DQ7_A": 4,
+      "DDR_DM0_A": 12,
+      "DDR_DQ13_A": 4,
+      "VCCIO_SD": 13,
+      "DDR_CA3_B": 9,
+      "DDR_DQ14_A": 10,
+      "ETH_TXCLK": 4,
+      "ETH_RSTn": 6,
+      "UART2_TX": 9,
+      "ETH_TXD1": 6,
+      "ETH_RXCLK": 9,
+      "UART2_RX": 4,
+      "DDR_CK_P_A": 7,
+      "DDR_CK_P_B": 6,
+      "DDR_CA0_B": 4,
+      "DDR_ODT_CA_B": 7,
+      "DDR_DQS0N_B": 3,
+      "DDR_DQS0P_B": 3,
+      "DDR_DQ12_B": 13,
+      "DDR_DQS1P_B": 10,
+      "DDR_DQ9_B": 8,
+      "DDR_DQ10_B": 6,
+      "EMMC_CLK": 7,
+      "EMMC_D5": 8,
+      "EMMC_D0": 3,
+      "EMMC_D7": 8,
+      "DDR_CS0_A": 6,
+      "DDR_CKE0_A": 4,
+      "DDR_CK_N_A": 12,
+      "DDR_CK_N_B": 10,
+      "DDR_CA5_B": 3,
+      "DDR_CA1_B": 8,
+      "DDR_DQ1_B": 10,
+      "DDR_DQ0_B": 7,
+      "DDR_DQ4_B": 6,
+      "DDR_DQ13_B": 10,
+      "DDR_DQ15_B": 12,
+      "DDR_DQS1N_B": 15,
+      "DDR_DQ8_B": 9,
+      "DDR_DQ11_B": 11,
+      "EMMC_D1": 9,
+      "EMMC_D3": 9,
+      "EMMC_D6": 8,
+      "EMMC_D2": 6,
+      "EMMC_D4": 8,
+      "DDR_CA1_A": 6,
+      "DDR_CA0_A": 8,
+      "DDR_DQ3_A": 4,
+      "DDR_ODT_CA_A": 12,
+      "DDR_DQ2_A": 6,
+      "DDR_DQ1_A": 11,
+      "DDR_DQ0_A": 10,
+      "DDR_DQS0N_A": 4,
+      "DDR_DQS0P_A": 10,
+      "DDR_DQ5_A": 4,
+      "DDR_DQ6_A": 8,
+      "DDR_DQ12_A": 6,
+      "DDR_DQ4_A": 10,
+      "DDR_DQS1P_A": 8,
+      "DDR_DQS1N_A": 14,
+      "DDR_DQ8_A": 9,
+      "DDR_DQ9_A": 3,
+      "DDR_DQ10_A": 5,
+      "USB_OTG0_DP": 12,
+      "USB_OTG0_DM": 12,
+      "DDR_DQ11_A": 6,
+      "ETH_TXEN": 3,
+      "ETH_RXDV": 9,
+      "ETH_RXD0": 13,
+      "ETH_RXD3": 10,
+      "ETH_TXD3": 10,
+      "ETH_MCLKINOUT": 4,
+      "ETH_RXD1": 9,
+      "ETH_INTn": 4,
+      "ETH_RXD2": 6,
+      "ETH_TXD2": 4,
+      "DDR_DM1_A": 4,
+      "DDR_DQ15_A": 10,
+      "USB_HOST_DP": 4,
+      "USB_HOST_DM": 4,
+      "VCCA1V8_PMU": 12,
+      "ETH_MDC": 6,
+      "ETH_TXD0": 7,
+      "USB1_DM": 6,
+      "USB1_DP": 6,
+      "USB2_DM": 6,
+      "USB2_DP": 6,
+      "USB3_DM": 6,
+      "USB3_DP": 6,
+      "USB4_DM": 5,
+      "USB4_DP": 5,
+      "DBG_DM": 5,
+      "DBG_DP": 6,
+      "DBG_VBUS": 7,
+      "VCCA_1V8": 28,
+      "SDMMC0_DET": 9
+    }
+  },
+  "samples": {
+    "Clearance Error": [
+      {
+        "sub": "Track to Track",
+        "layer": "Top Layer",
+        "o1": "(PM_SW5): e1626",
+        "o2": "(PMIC_PWRON): e2248",
+        "param": {
+          "minDistance": "3.9mil",
+          "shouldBe": ">= 4mil",
+          "obj1": "Object 1",
+          "obj2": "object 2",
+          "type": "ClearanceError"
+        },
+        "pos": {
+          "x": 232.4,
+          "y": 107.2
+        }
+      },
+      {
+        "sub": "SMD Pad to Track",
+        "layer": "Top Layer",
+        "o1": "(GND): e58",
+        "o2": "(PMIC_EXT_EN): U_CPU_BUCK_A2",
+        "param": {
+          "minDistance": "5.4mil",
+          "shouldBe": ">= 6mil",
+          "obj1": "Object 1",
+          "obj2": "object 2",
+          "type": "ClearanceError"
+        },
+        "pos": {
+          "x": 174.6805560301234,
+          "y": 110.61755603012344
+        }
+      },
+      {
+        "sub": "Track to Via",
+        "layer": "Top Layer",
+        "o1": "(DDR_DQ12_A): e4651",
+        "o2": "(GND): e4",
+        "param": {
+          "minDistance": "5.7mil",
+          "shouldBe": ">= 6mil",
+          "obj1": "Object 1",
+          "obj2": "object 2",
+          "type": "ClearanceError"
+        },
+        "pos": {
+          "x": 141.375,
+          "y": 232.68
+        }
+      },
+      {
+        "sub": "Hole to Track",
+        "layer": "Top Layer",
+        "o1": "(VCC_3V3): e4060",
+        "o2": "(GND): e111",
+        "param": {
+          "minDistance": "6.2mil",
+          "shouldBe": ">= 6.9mil",
+          "obj1": "Object 1",
+          "obj2": "object 2",
+          "type": "ClearanceError"
+        },
+        "pos": {
+          "x": 162.81,
+          "y": 182.78249999999997
+        }
+      },
+      {
+        "sub": "SMD Pad to Via",
+        "layer": "Top Layer",
+        "o1": "(PHY_LX): U_PHY_30",
+        "o2": "(VCC_3V3): e459",
+        "param": {
+          "minDistance": "5.9mil",
+          "shouldBe": ">= 6mil",
+          "obj1": "Object 1",
+          "obj2": "object 2",
+          "type": "ClearanceError"
+        },
+        "pos": {
+          "x": 101.60335,
+          "y": 137.6
+        }
+      },
+      {
+        "sub": "Hole to SMD Pad",
+        "layer": "Top Layer",
+        "o1": "(PM_SW5): U_PMIC_53",
+        "o2": "(VCC3V3_SYS): e482",
+        "param": {
+          "minDistance": "6.6mil",
+          "shouldBe": ">= 6.9mil",
+          "obj1": "Object 1",
+          "obj2": "object 2",
+          "type": "ClearanceError"
+        },
+        "pos": {
+          "x": 231.02285,
+          "y": 105.6
+        }
+      },
+      {
+        "sub": "Copper Region(Filled) to Via",
+        "layer": "Inner1",
+        "o1": "(GND): e1e1",
+        "o2": "-",
+        "param": {
+          "minDistance": "0mil",
+          "shouldBe": ">= 10mil",
+          "obj1": "Object 1",
+          "obj2": "object 2",
+          "type": "ClearanceError"
+        },
+        "pos": {
+          "x": 219.24409999999997,
+          "y": 95.937
+        }
+      },
+      {
+        "sub": "Copper Region(Filled) to Hole",
+        "layer": "Inner1",
+        "o1": "(GND): e1e1",
+        "o2": "-",
+        "param": {
+          "minDistance": "0mil",
+          "shouldBe": ">= 10mil",
+          "obj1": "Object 1",
+          "obj2": "object 2",
+          "type": "ClearanceError"
+        },
+        "pos": {
+          "x": 218.65355,
+          "y": 95.937
+        }
+      }
+    ],
+    "Physical Error": [
+      {
+        "sub": "Track",
+        "layer": "Top Layer",
+        "o1": "(VDD_CPU): e0",
+        "param": {
+          "width": "3.6mil",
+          "shouldBe": "5mil ~ 100mil",
+          "obj1": "Object 1",
+          "type": "TrackError"
+        },
+        "pos": {
+          "x": 183.28,
+          "y": 180.79500000000002
+        }
+      },
+      {
+        "sub": "Via Diameter",
+        "o1": "(GND): e0",
+        "param": {
+          "outerDiameter": "10mil",
+          "outerShouldBe": "19.7mil ~ 393.7mil",
+          "innerDiameter": "5.9mil",
+          "innerShouldBe": "11.8mil ~ 248mil",
+          "obj1": "object 1",
+          "type": "RadiusError"
+        },
+        "pos": {
+          "x": 137.13,
+          "y": 238.98000000000002
+        }
+      }
+    ],
+    "Connection Error": [
+      {
+        "sub": "GND",
+        "o1": "(GND): e502",
+        "param": {
+          "obj1": "Object 1",
+          "type": "ConnectError"
+        },
+        "pos": {
+          "x": 180.6,
+          "y": 191.8
+        }
+      },
+      {
+        "sub": "VCC0V6_DDR",
+        "o1": "(VCC0V6_DDR): e742",
+        "param": {
+          "obj1": "Object 1",
+          "type": "ConnectError"
+        },
+        "pos": {
+          "x": 134.60000000000002,
+          "y": 246.48000000000002
+        }
+      },
+      {
+        "sub": "VCC_1V8",
+        "o1": "(VCC_1V8): e3751",
+        "param": {
+          "obj1": "Object 1",
+          "type": "ConnectError"
+        },
+        "pos": {
+          "x": 124.8,
+          "y": 268
+        }
+      },
+      {
+        "sub": "SW_3V3",
+        "o1": "(SW_3V3): e1634",
+        "param": {
+          "obj1": "Object 1",
+          "type": "ConnectError"
+        },
+        "pos": {
+          "x": 138.39999999999998,
+          "y": 76
+        }
+      },
+      {
+        "sub": "BT_3V3",
+        "o1": "(BT_3V3): e1536",
+        "param": {
+          "obj1": "Object 1",
+          "type": "ConnectError"
+        },
+        "pos": {
+          "x": 114.4,
+          "y": 71.2
+        }
+      },
+      {
+        "sub": "X24M_IN",
+        "o1": "(X24M_IN): e2159",
+        "param": {
+          "obj1": "Object 1",
+          "type": "ConnectError"
+        },
+        "pos": {
+          "x": 217.2,
+          "y": 143.2
+        }
+      },
+      {
+        "sub": "X24M_OUT",
+        "o1": "(X24M_OUT): e4026",
+        "param": {
+          "obj1": "Object 1",
+          "type": "ConnectError"
+        },
+        "pos": {
+          "x": 238.4,
+          "y": 137.2
+        }
+      },
+      {
+        "sub": "X32K_IN",
+        "o1": "(X32K_IN): e2741",
+        "param": {
+          "obj1": "Object 1",
+          "type": "ConnectError"
+        },
+        "pos": {
+          "x": 239.6,
+          "y": 104
+        }
+      }
+    ]
+  }
+}

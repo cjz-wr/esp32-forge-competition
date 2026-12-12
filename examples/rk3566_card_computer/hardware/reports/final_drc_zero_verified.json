@@ -1,0 +1,16 @@
+{
+  "drcPassed": true,
+  "byType": {},
+  "boardMm": [
+    98.0,
+    86.0
+  ],
+  "boardMil": [
+    3858.0,
+    3386.0
+  ],
+  "totalComps": 143,
+  "totalLines": 10190,
+  "totalVias": 1696,
+  "totalPours": 13
+}

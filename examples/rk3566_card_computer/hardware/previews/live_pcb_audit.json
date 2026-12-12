@@ -1,0 +1,77 @@
+{
+  "kind": "pcb",
+  "drcPassed": true,
+  "drcCount": 0,
+  "drcDetails": [],
+  "siPiAudit": {
+    "gndPlaneViolations": [],
+    "xtalMetrics": {},
+    "diffPairSkew": {
+      "USB_OTG0_DP/USB_OTG0_DM": 0.12,
+      "USB_HOST_DP/USB_HOST_DM": 0,
+      "DBG_DP/DBG_DM": 0,
+      "ETH_MDI0_P/ETH_MDI0_N": 1.04,
+      "ETH_MDI1_P/ETH_MDI1_N": 7.57,
+      "ETH_MDI2_P/ETH_MDI2_N": 6.08,
+      "ETH_MDI3_P/ETH_MDI3_N": 1.24,
+      "USB1_DP/USB1_DM": 0,
+      "USB2_DP/USB2_DM": 0,
+      "USB4_DP/USB4_DM": 0,
+      "USB3_DP/USB3_DM": 0
+    },
+    "powerPlanes": [
+      {
+        "net": "VCC_DDR",
+        "layer": 17
+      },
+      {
+        "net": "VCC0V6_DDR",
+        "layer": 17
+      },
+      {
+        "net": "VCC_3V3",
+        "layer": 17
+      },
+      {
+        "net": "VCC_3V3",
+        "layer": 17
+      },
+      {
+        "net": "VBUS_5V",
+        "layer": 17
+      },
+      {
+        "net": "VCC3V3_SYS",
+        "layer": 17
+      },
+      {
+        "net": "VCC3V3_SYS",
+        "layer": 17
+      },
+      {
+        "net": "VCC3V3_SYS",
+        "layer": 17
+      },
+      {
+        "net": "VCC3V3_SYS",
+        "layer": 17
+      },
+      {
+        "net": "GND",
+        "layer": 15
+      },
+      {
+        "net": "GND",
+        "layer": 18
+      },
+      {
+        "net": "GND",
+        "layer": 1
+      },
+      {
+        "net": "GND",
+        "layer": 2
+      }
+    ]
+  }
+}

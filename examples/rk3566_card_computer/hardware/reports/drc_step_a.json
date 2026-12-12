@@ -1,0 +1,131 @@
+{
+  "ruleOk": true,
+  "fpViaCount": 9,
+  "fpModOk": 0,
+  "fpViaCoords": [],
+  "dupPmicDel": 1,
+  "badTracks": [
+    {
+      "id": "3d32b1adff59c46d",
+      "net": "PM_VDC",
+      "L": 2,
+      "x1": 2176,
+      "y1": 1080,
+      "x2": 2176,
+      "y2": 816
+    },
+    {
+      "id": "33992971c9f4766d",
+      "net": "PM_SW3",
+      "L": 2,
+      "x1": 2208,
+      "y1": 784,
+      "x2": 2208,
+      "y2": 1112
+    },
+    {
+      "id": "fabb78ff888bd537",
+      "net": "PMIC_EXT_EN",
+      "L": 2,
+      "x1": 2220,
+      "y1": 988,
+      "x2": 2220,
+      "y2": 936
+    },
+    {
+      "id": "4af475b779da9f50",
+      "net": "VCCIO_ACODEC",
+      "L": 2,
+      "x1": 2256,
+      "y1": 792,
+      "x2": 2256,
+      "y2": 1064
+    },
+    {
+      "id": "2d43b229226693da",
+      "net": "PMIC_EXT_EN",
+      "L": 2,
+      "x1": 2232,
+      "y1": 916,
+      "x2": 2216,
+      "y2": 900
+    },
+    {
+      "id": "fa55dd8f3bec6a4a",
+      "net": "PMIC_EXT_EN",
+      "L": 2,
+      "x1": 2220,
+      "y1": 936,
+      "x2": 2232,
+      "y2": 924
+    },
+    {
+      "id": "3aa058391048a802",
+      "net": "PMIC_EXT_EN",
+      "L": 2,
+      "x1": 2232,
+      "y1": 924,
+      "x2": 2232,
+      "y2": 916
+    },
+    {
+      "id": "ecf82ccc5f074a6c",
+      "net": "PMIC_EXT_EN",
+      "L": 2,
+      "x1": 2216,
+      "y1": 900,
+      "x2": 2216,
+      "y2": 792
+    },
+    {
+      "id": "990b087b9eb6a81e",
+      "net": "DBG_VBUS",
+      "L": 1,
+      "x1": 1632,
+      "y1": 160,
+      "x2": 1592,
+      "y2": 160
+    }
+  ],
+  "drcPassed": false,
+  "byType": {
+    "Clearance Error": 105,
+    "Connection Error": 94
+  },
+  "subCounts": {
+    "Clearance Error": {
+      "Track to Via": 15,
+      "Hole to Track": 8,
+      "SMD Pad to Via": 9,
+      "Copper Region(Filled) to Via": 33,
+      "Copper Region(Filled) to Hole": 30,
+      "Slot Region to Track": 1,
+      "Hole to Hole": 9
+    },
+    "Connection Error": {
+      "VCC0V6_DDR": 32,
+      "VDD_CPU": 6,
+      "VCC_3V3": 2,
+      "VDDA0V9_IMAGE": 8,
+      "VDDA0V9_PMU": 3,
+      "VCC3V3_PMU": 9,
+      "PM_1P8D": 2,
+      "DDR_CKE0_B": 2,
+      "DDR_CA4_B": 2,
+      "DDR_DQ7_B": 2,
+      "DDR_CA2_A": 2,
+      "DDR_DQ13_A": 2,
+      "UART2_RX": 2,
+      "DDR_CA0_B": 2,
+      "DDR_DQS0N_B": 2,
+      "DDR_DQS0P_B": 2,
+      "DDR_DQ10_B": 2,
+      "DDR_CA5_B": 2,
+      "DDR_DQS0N_A": 2,
+      "DDR_DQ5_A": 2,
+      "DDR_DQ9_A": 2,
+      "DDR_DQ10_A": 2,
+      "DDR_DM1_A": 2
+    }
+  }
+}

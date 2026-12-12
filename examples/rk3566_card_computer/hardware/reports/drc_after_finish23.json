@@ -1,0 +1,26 @@
+{
+  "drcPassed": false,
+  "byType": {
+    "Clearance Error": 29,
+    "Connection Error": 14
+  },
+  "subCounts": {
+    "Clearance Error": {
+      "Track to Via": 13,
+      "Hole to Track": 13,
+      "Copper Region(Filled) to Via": 3
+    },
+    "Connection Error": {
+      "DDR_CA0_B": 2,
+      "DDR_DQS0P_B": 2,
+      "DDR_DQ10_B": 2,
+      "DDR_DQS0N_A": 2,
+      "DDR_DQ5_A": 2,
+      "DDR_DQ9_A": 2,
+      "DDR_DQ10_A": 2
+    }
+  },
+  "totalLines": 5581,
+  "totalVias": 1475,
+  "totalPours": 13
+}
