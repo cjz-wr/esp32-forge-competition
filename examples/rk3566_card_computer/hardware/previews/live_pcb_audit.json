@@ -1,8 +1,21 @@
 {
   "kind": "pcb",
-  "drcPassed": true,
-  "drcCount": 0,
-  "drcDetails": [],
+  "drcPassed": false,
+  "drcCount": 1,
+  "drcDetails": [
+    {
+      "name": "Netlist Error",
+      "count": 1,
+      "samples": [
+        {
+          "net": "Netlist Error",
+          "type": "Netlist Error",
+          "obj1": "Schematic Netlist",
+          "obj2": "PCB Netlist"
+        }
+      ]
+    }
+  ],
   "siPiAudit": {
     "gndPlaneViolations": [],
     "xtalMetrics": {},

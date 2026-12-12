@@ -2005,7 +2005,7 @@ def _route_pcb_single_pass(
             "failed_connections": failed_connections,
             "tracks": tracks_out,
             "vias": vias_out,
-            "gnd_pour_rect": ["R", 20, route_keepout_y, board_w - 40, route_keepout_y - 20, 0, 80],
+            "gnd_pour_rect": ["R", 20, route_keepout_y, board_w - 40, route_keepout_y - 20, 0, 98],
         }
 
     # Espressif RF Counterpoise GND Stitching: place clean GND vias along the antenna keep-out boundary
@@ -2032,7 +2032,7 @@ def _route_pcb_single_pass(
         "failed_connections": failed_connections,
         "tracks": tracks_smoothed,
         "vias": vias_out,
-        "gnd_pour_rect": ["R", 20, route_keepout_y, board_w - 40, route_keepout_y - 20, 0, 80],
+        "gnd_pour_rect": ["R", 20, route_keepout_y, board_w - 40, route_keepout_y - 20, 0, 98],
     }
 
 
