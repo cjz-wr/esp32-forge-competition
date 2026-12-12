@@ -755,6 +755,55 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("const BATCH = 8;", apply6)
         self.assertIn("Promise.all", apply6)
 
+    def test_multipage_draw_zones_dominant_title_and_rf_edge_coupling(self) -> None:
+        from sch_builder import build_draw_zones_js
+        from sch_placer import split_schematic_pages
+        from pcb_placer import auto_place_pcb
+
+        # 1) draw-zones must resolve pageIndex from blueprint and verify active page via getCurrentSchematicPageInfo()
+        dz_js = build_draw_zones_js(
+            {"sheet_size": "A3", "page_index": 6, "components": [{"ref": "J4", "x": 100, "y": 900}], "zones": [{"title": "TF", "refs": ["J4"]}]}
+        )
+        self.assertIn('"pageIndex": 6', dz_js)
+        self.assertIn("getCurrentSchematicPageInfo", dz_js)
+        self.assertIn("openDocument(targetPageUuid)", dz_js)
+
+        # 2) split-pages must name each page after its dominant cluster, never a 2-part spillover fragment
+        comps = [{"ref": f"P{i}", "lcsc": "C14663", "x": 100, "y": 100} for i in range(1, 25)] + [
+            {"ref": f"D{i}", "lcsc": "C14663", "x": 500, "y": 100} for i in range(1, 9)
+        ]
+        bp_multi = {
+            "sheet_size": "A3",
+            "components": comps,
+            "zones": [
+                {"title": "电源 Type-C 5V / 3V3", "refs": [f"P{i}" for i in range(1, 25)]},
+                {"title": "15P MIPI-DSI 屏显接口", "refs": [f"D{i}" for i in range(1, 9)]},
+            ],
+            "wires": [],
+            "cross_labels": [],
+            "power_rails": [],
+            "gnd_pins": [],
+        }
+        pages, _ = split_schematic_pages(bp_multi, max_per_page=22)
+        self.assertEqual(len(pages), 2)
+        # Page 2 has 2 spillover power parts + 8 MIPI parts -> title MUST be MIPI, not Power!
+        self.assertIn("MIPI", pages[1]["page_name"])
+
+        # 3) pcb_placer must keep `near`-coupled same-edge RF connector (J5) tightly adjacent to U8 (never 55mm apart!)
+        pcb_bp = {
+            "width_mm": 92.0,
+            "height_mm": 88.0,
+            "layers": 6,
+            "components": {
+                "U8": {"x_mm": 68.0, "y_mm": 78.0, "rot": 0, "edge": "top"},
+                "J5": {"x_mm": 12.0, "y_mm": 84.0, "rot": 0, "edge": "top", "near": "U8"},
+            },
+        }
+        placed_bp, _ = auto_place_pcb(pcb_bp, pads_data=None)
+        u8_x = placed_bp["components"]["U8"]["x_mm"]
+        j5_x = placed_bp["components"]["J5"]["x_mm"]
+        self.assertLess(abs(u8_x - j5_x), 22.0, f"RF connector J5 blasted too far from U8: {j5_x} vs {u8_x}")
+
 
 if __name__ == "__main__":
     unittest.main()

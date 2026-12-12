@@ -205,7 +205,7 @@ def run_sch_stage(
 
         r_dz = _run_step(
             f"p{idx}_draw_zones",
-            [py, str(SCRIPT_DIR / "sch_builder.py"), "draw-zones", "--blueprint", str(bp_path), "--session", session, "--out", str(bp_path)],
+            [py, str(SCRIPT_DIR / "sch_builder.py"), "draw-zones", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--out", str(bp_path)],
             timeout_s=90,
         )
         if not r_dz["ok"]:

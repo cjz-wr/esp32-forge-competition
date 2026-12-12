@@ -22,6 +22,7 @@ import argparse
 import copy
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -740,11 +741,16 @@ def split_schematic_pages(
         tb_page = copy.deepcopy(tb_base)
         tb_page["Size"] = "A3"
         tb_page["Sheet"] = f"{pi}/{len(page_buckets)}"
+        dominant_title = max(
+            bucket,
+            key=lambda item: (sum(_comp_visual_weight(c) for c in item[1]), len(item[1])),
+        )[0]
+        clean_title = re.sub(r"\s*\(\d+\)\s*$", "", str(dominant_title)).strip() or str(dominant_title)
         pages.append(
             {
                 "sheet_size": "A3",
                 "page_index": pi,
-                "page_name": f"P{pi}_{bucket[0][0][:18]}",
+                "page_name": f"P{pi}_{clean_title[:18]}",
                 "clear_existing_components": True,
                 "components": p_comps,
                 "zones": p_zones,

@@ -661,6 +661,7 @@ def auto_place_pcb(
             if ed in ("left", "right", "top", "bottom"):
                 by_edge[ed].append(r_e)
         corner_pad = 7.5
+        net_to_comps_edge, comp_to_nets_edge = _extract_net_graph(pads_data) if pads_data else ({}, {})
         for ed, members in by_edge.items():
             if len(members) < 2:
                 continue
@@ -671,9 +672,29 @@ def auto_place_pcb(
                 (envs[r_e]["left"] + envs[r_e]["right"]) if is_h else (envs[r_e]["bottom"] + envs[r_e]["top"])
                 for r_e in members
             ]
+            # Keep RF/antenna or `near`-coupled same-edge connectors (e.g. U.FL J5 + 4G module U8 on top edge)
+            # tightly grouped (<= 4.5mm gap) instead of blasting them to opposite corners of the board!
+            member_set = set(members)
+            has_coupled_pair = False
+            for r_e in members:
+                nh = str(comps[r_e].get("near") or "").strip()
+                if nh and nh in member_set and nh != r_e:
+                    has_coupled_pair = True
+                    break
+                for n_sig in comp_to_nets_edge.get(r_e, set()):
+                    nu = n_sig.upper()
+                    if any(tok in nu for tok in ("ANT", "RF", "LTE", "GPS", "WIFI", "BT_ANT")):
+                        if any(o != r_e and o in member_set for o in net_to_comps_edge.get(n_sig, set())):
+                            has_coupled_pair = True
+                            break
+                if has_coupled_pair:
+                    break
             usable = max(10.0, span - 2.0 * corner_pad)
             total_sz = sum(sizes)
-            gap = max(2.2, (usable - total_sz) / max(1, len(members) - 1)) if usable > total_sz else 1.5
+            if has_coupled_pair:
+                gap = min(4.5, max(2.2, (usable - total_sz) / max(1, len(members) - 1))) if usable > total_sz else 1.5
+            else:
+                gap = max(2.2, (usable - total_sz) / max(1, len(members) - 1)) if usable > total_sz else 1.5
             actual_total = total_sz + gap * max(0, len(members) - 1)
             cursor = max(4.5, (span - actual_total) * 0.5)
             for r_e, sz in zip(members, sizes):
