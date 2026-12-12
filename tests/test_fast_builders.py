@@ -901,6 +901,17 @@ class TestFastBuilders(unittest.TestCase):
         self.assertEqual(empty_res["queried"], 0)
         self.assertEqual(empty_res["items"], [])
 
+        # 4) 6-layer pcb_builder automatically syncs JLCEDA DRC Track/Pad/Via rules to 4mil (0.102mm) + 0.15/0.28mm min via;
+        #    4-layer boards leave default rules untouched!
+        lay6_js = build_layout_js({"width_mm": 80, "height_mm": 70, "layers": 6, "components": {"U1": {"x_mm": 40, "y_mm": 35, "rot": 0}}})
+        lay4_js = build_layout_js({"width_mm": 80, "height_mm": 70, "layers": 4, "components": {"U1": {"x_mm": 40, "y_mm": 35, "rot": 0}}})
+        ap6_js = build_apply_route_js({"layers": 6, "vias": [], "tracks": []})
+        self.assertIn("overwriteCurrentRuleConfiguration", lay6_js)
+        self.assertIn("0.102", lay6_js)
+        self.assertIn("viaInnerdiameterMin", lay6_js)
+        self.assertIn("overwriteCurrentRuleConfiguration", ap6_js)
+        self.assertNotIn("overwriteCurrentRuleConfiguration", lay4_js)
+
 
 if __name__ == "__main__":
     unittest.main()
