@@ -195,19 +195,16 @@ def run_sch_stage(
         if not r_rp["ok"]:
             return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_reposition", "detail": r_rp, "timings": timings}
 
-        r_wr = _run_step(
-            f"p{idx}_wire",
-            [py, str(SCRIPT_DIR / "sch_builder.py"), "wire", "--blueprint", str(bp_path), "--pins", str(pins_path), "--session", session, "--no-zones", "--auto-nc"],
-            timeout_s=150,
-        )
+        # Skip redundant full-project ERC on intermediate pages 1..N-1 (step 4 `audit-live` runs authoritative global ERC!)
+        wire_cmd = [py, str(SCRIPT_DIR / "sch_builder.py"), "wire", "--blueprint", str(bp_path), "--pins", str(pins_path), "--session", session, "--no-zones", "--auto-nc", "--skip-erc"]
+        r_wr = _run_step(f"p{idx}_wire", wire_cmd, timeout_s=150)
         if not r_wr["ok"]:
             return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_wire", "detail": r_wr, "timings": timings}
 
-        r_dz = _run_step(
-            f"p{idx}_draw_zones",
-            [py, str(SCRIPT_DIR / "sch_builder.py"), "draw-zones", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--out", str(bp_path)],
-            timeout_s=90,
-        )
+        dz_cmd = [py, str(SCRIPT_DIR / "sch_builder.py"), "draw-zones", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--out", str(bp_path)]
+        if idx < len(page_files):
+            dz_cmd.append("--skip-erc")
+        r_dz = _run_step(f"p{idx}_draw_zones", dz_cmd, timeout_s=90)
         if not r_dz["ok"]:
             return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_draw_zones", "detail": r_dz, "timings": timings}
 

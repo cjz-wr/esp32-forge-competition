@@ -111,11 +111,13 @@ metadata:
 
 ### 3.2 高频命令精确参数速查（免跑 `--help` / `rg`，拿来即用！）
 ```bash
-# 1. Phase 1 并行备料 + 自动启独立无头 EDA 工程（绝不碰用户 GUI）
+# 1. Phase 1 并行备料 + 0.5 秒立创数据手册快查 + 自动启独立无头 EDA 工程（绝不碰用户 GUI）
 python <S>/scripts/parallel_prep.py --name "<板名>" --blocks esp32s3_core w5500_magjack rs485_iso --parts C2686274 --out hardware/prep_report.json
+#    遇到陌生主控/电源/编解码/4G 芯片，先 0.5 秒批量查立创官方电压域、封装与 PDF 手册直链（严禁凭记忆猜电压！）：
+python <S>/scripts/eda_bridge.py lcsc-info --lcsc C311983 C962342
 # 2. 【推荐极速 2 条命令全链路（防多轮碎片思考，严禁手写任何 hardware/*.py 辅助脚本！）】
 python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>
-python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers 4
+python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers 4  # 6 层板传 --layers 6（自动启用双电源内电层 + 4mil/8-14mil 小过孔 + 盘中孔）
 # 3. 仅当视觉检查发现局部微调需要时，使用 3 秒单步微调命令（无需重跑全链路）：
 python <S>/scripts/sch_builder.py move-group --blueprint hardware/pages/page_1.json --session <UUID> --group "<功能>" --dx 40 --dy 0 --pins-out hardware/pages/pins_1.json
 python <S>/scripts/pcb_placer.py move-group --blueprint hardware/pcb_blueprint.json --refs U4,C20 --dx-mm 4 --dy-mm 0 --out hardware/pcb_blueprint.json
@@ -137,7 +139,7 @@ python <S>/scripts/troubleshoot_tree.py query --code SHOWDANDLING FLAGTONET
 | `scripts/subcircuits.py` | **10 个已实测参数化积木块引擎**：`esp32s3_core / esp32c3_core / typec_5v_cc / tp4056_dw01_lipo / buck_24v_5v / ldo_5v_3v3 / w5500_magjack / rs485_iso / rs485_noniso / spi_display_hdr`，支持 `"uses"` 一行展开、**主控永远确定性锁定 `U1`**、`gpio` 直连简写与 PCB 语义角色 |
 | `scripts/parallel_prep.py` | **全平台多线程 Phase 1 并发预热**：1 条命令同时跑通独立无头建工程 + 积木块校验 + `inspect-parts` 符号自省（单代理平台如 DSH 同样享并发提速） |
 | `scripts/pcb_silkscreen.py` | **2D 位图占用栅格自动丝印重排引擎（AI 零手调丝印）**：顶/底层独立 5mil 位图避焊盘/过孔/安装孔/元件本体/白色丝印框/固定大字 + 阶梯缩字号 + 局部拆移重排（已内嵌于 `apply-route`） |
-| `scripts/eda_bridge.py` | CLI 探测、`session-bind`、**`create-project --new-session` 自动启独立无头会话建工程**、**`inspect-parts` 符号引脚自省**、`search-parts`、`export-mfg`、`env-info`/`snapshot-*`/`audit-live` |
+| `scripts/eda_bridge.py` | CLI 探测、`session-bind`、**`lcsc-info`（0.5 秒免 Key 批量查立创型号/电压/封装/官方 PDF 数据手册直链）**、**`create-project --new-session` 自动启独立无头会话建工程**、**`inspect-parts` 符号引脚自省**、`search-parts`、`export-mfg`、`env-info`/`snapshot-*`/`audit-live` |
 | `scripts/netlist_to_board.py` | **零坐标网表一键编译器**：内置 130+ 立创实测件字典（`catalog`）+ 自动展开 `uses` 积木块 + **0.05 秒离线引脚硬校验（杜绝接错位号/脚号浪费云端摆件时间）** + 用真实 `footprint_mm` 按层数算紧致初板，输出 `block_ref_map` 与 `sch/pcb_blueprint.json` |
 | `scripts/pcb_placer.py` | **Pin-Aware 引脚级 PCB 摆件 + `--shrink-wrap` 自动紧缩裁板引擎**：读真实焊盘做电容贴电源脚旋正/晶振贴 XI-XO/串联电阻居中顺向/上拉电阻列队 + 自动裁掉大空板 + `snap-edge`/`move-group`/`align`/`ring` + 面积利用率红绿灯 `score` |
 | `scripts/fast_pipeline.py` | **三速渐进编排器**：`--mode turbo`（2~4 分钟零文书直出 2D PCB）、`--mode speed`（均衡提速）、`--mode quality-upgrade`（原地无损升级 45 条全检/视觉/固件/5 件套） |
@@ -145,7 +147,7 @@ python <S>/scripts/troubleshoot_tree.py query --code SHOWDANDLING FLAGTONET
 | `scripts/sch_placer.py` | **弱模型防心算原理图摆件与自动分页引擎**：`auto` 按真实 `pins.json` 符号外框自动推开拥挤件+引脚对齐+10 格吸附；`align`/`distribute` 对齐/等距分布；**`split-pages` 在器件 `>48` 颗时自动按功能区拆多张 A3 图纸并生成跨页同名网络标** |
 | `scripts/sch_autofix.py` | 0.2 秒原理图离线体检与自动修复（`--auto-fit` 自动把器件吸附 10 格、撑大蓝框防越界、自动升 A3） |
 | `scripts/pcb_builder.py` | 零手写 JS PCB 编译器（`layout` 同步网表/板框/定位孔 `MH1~MH4`/摆件/模块角标，支持 **`--layers 4/6`** 自动切换多层叠构；`apply-route` 写入走线/过孔/表层与 **`Inner1(L15)=GND` + `Inner2(L16)=PWR` 内电层避天线覆铜** + **`auto_silkscreen` 自动避焊盘位号** + 原生 DRC） |
-| `scripts/pcb_router.py` | 确定性 **2/4/6 层** 45° A* 路由器（去耦短回路优先、`20mil` 主电源、晶振顶层 0 过孔、拆线重布 + `12mil` 自动降级、**按几何识别任意 `J*/USB*/CN*` 细间距 Type-C 扇出**、4 层内层 GND 零割裂 + 自动识别主电源内电层、天线边界 GND 缝合孔） |
+| `scripts/pcb_router.py` | 确定性 **2/4/6 层** 45° A* 路由器（去耦短回路优先、晶振顶层 0 过孔、拆线重布 + 救援限流早停；**6 层模式自动启用双电源内电层 `L16/L17` + 嘉立创免费 `4 mil` 线宽 / `8-14 mil` 小过孔 / `6-12 mil` 盘中孔 VIP + 3 环紧致交错扇出**；4 层内层 GND 零割裂 + 主电源内电层） |
 | `scripts/quick_scaffold.py` / `quick_inspect.py` / `run_gate.py` | 1 秒 ESP32 脚手架起盘 / 1 秒 8 门禁体检导航 / 分阶段门禁总控（`pre-eda` / `post-sch` / `post-pcb` / `pre-delivery`） |
 | `scripts/validate_esp32_rules.py` | ESP32 17 条硬规则校验（`R001~R017`：引脚/电源/CC/强电/10×10cm/自动烧录/模块 3D 尺寸） |
 | `scripts/schematic_layout_checker.py` / `pcb_layout_checker.py` / `silkscreen_checker.py` / `check_jlcpcb_dfm.py` | 质量优先模式全量确定性检查器（`SCH-L01~L10`、`PCB-Q01~Q13` 含高速 SI/PI、`S001~S005` 丝印自动避让、嘉立创 DFM 总检） |

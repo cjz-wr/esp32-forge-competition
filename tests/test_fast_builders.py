@@ -859,6 +859,48 @@ class TestFastBuilders(unittest.TestCase):
         c2_left = bp_out["components"]["C2"]["x_mm"] - 1.25
         self.assertGreaterEqual(c2_left - j2_right, 3.4, f"C2 still blocking J2 inward fanout apron: gap={c2_left - j2_right:.2f}mm")
 
+    def test_6layer_jlc_precision_vias_and_skip_erc_flags(self) -> None:
+        from sch_builder import build_wire_js, build_draw_zones_js
+        from eda_bridge import fetch_lcsc_datasheet_info
+
+        # 1) 6L router emits 8/14mil (0.20/0.35mm) vias and 6/12mil Via-in-Pad on 0.40mm fine-pitch IC plane pads
+        pads_6l = []
+        # 16 fine-pitch pads (0.40mm = 15.75mil pitch) around U1 so fine_ic_groups & 6L VIP activate!
+        for k in range(4):
+            off = (k - 1.5) * 16.0
+            pads_6l.append({"des": "U1", "num": str(k + 1), "net": "+3V3" if k == 0 else f"S{k}", "x": 1000.0 + off, "y": 900.0, "layer": 1, "size": ["RECT", 8, 22]})
+            pads_6l.append({"des": "U1", "num": str(k + 5), "net": "GND" if k == 0 else f"T{k}", "x": 1000.0 + off, "y": 1020.0, "layer": 1, "size": ["RECT", 8, 22]})
+            pads_6l.append({"des": "U1", "num": str(k + 9), "net": "+5V" if k == 0 else f"L{k}", "x": 940.0, "y": 960.0 + off, "layer": 1, "size": ["RECT", 22, 8]})
+            pads_6l.append({"des": "U1", "num": str(k + 13), "net": f"R{k}", "x": 1060.0, "y": 960.0 + off, "layer": 1, "size": ["RECT", 22, 8]})
+        # Destination pads for +3V3, +5V, GND, S1
+        pads_6l.extend([
+            {"des": "C1", "num": "1", "net": "+3V3", "x": 1400.0, "y": 900.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C2", "num": "1", "net": "+3V3", "x": 1520.0, "y": 900.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C3", "num": "1", "net": "+5V", "x": 1400.0, "y": 1040.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C4", "num": "1", "net": "+5V", "x": 1520.0, "y": 1040.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C5", "num": "1", "net": "+5V", "x": 1640.0, "y": 1040.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "R1", "num": "1", "net": "S1", "x": 1400.0, "y": 780.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "C1", "num": "2", "net": "GND", "x": 1400.0, "y": 820.0, "layer": 1, "size": ["RECT", 36, 36]},
+        ])
+        plan6 = route_pcb_from_pads(pads_6l, board_w=2600.0, board_h=2000.0, antenna_keepout_y=1800.0, layers=6)
+        self.assertTrue(plan6["passed"], plan6)
+        via_sizes = {(v["hole"], v["diameter"]) for v in plan6["vias"]}
+        self.assertTrue((6, 12) in via_sizes or (8, 14) in via_sizes, f"Expected 6L compact vias, got {via_sizes}")
+        self.assertNotIn((12, 22), via_sizes)
+
+        # 2) Multi-sheet intermediate --skip-erc flags in wire & draw-zones
+        w_js = build_wire_js({"wires": [], "flags": [], "labels": [], "zones": [], "notes": []}, skip_erc=True)
+        self.assertIn('"skip_erc": true', w_js)
+        self.assertIn("ercSkipped: true", w_js)
+        dz_js = build_draw_zones_js({"sheet_size": "A3", "page_index": 2, "components": [], "zones": []}, skip_erc=True)
+        self.assertIn('"skip_erc": true', dz_js)
+        self.assertIn("ercSkipped: true", dz_js)
+
+        # 3) Empty lcsc-info call returns clean structured dict without crashing
+        empty_res = fetch_lcsc_datasheet_info([])
+        self.assertEqual(empty_res["queried"], 0)
+        self.assertEqual(empty_res["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

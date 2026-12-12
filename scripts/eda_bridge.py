@@ -1445,6 +1445,82 @@ def inspect_eprj3(project_path: Path) -> Dict[str, Any]:
     }
 
 
+def fetch_lcsc_datasheet_info(lcsc_ids: List[str], timeout: int = 10) -> Dict[str, Any]:
+    """Zero-dependency parallel 0.5s LCSC datasheet & electrical parameter lookup via wmsc.lcsc.com."""
+    import concurrent.futures
+    import urllib.request
+
+    cleaned: List[str] = []
+    for raw in lcsc_ids:
+        for tok in str(raw or "").replace(",", " ").split():
+            c = tok.strip().upper()
+            if c and c not in cleaned:
+                cleaned.append(c)
+
+    def _fetch_one(code: str) -> Dict[str, Any]:
+        url = f"https://wmsc.lcsc.com/ftps/wm/product/detail?productCode={code}"
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ESP32-Forge/1.9"},
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            r = data.get("result")
+            if not isinstance(r, dict) or not r.get("productCode"):
+                return {
+                    "lcsc": code,
+                    "found": False,
+                    "error": "Not indexed on LCSC global API (may be CN-only szlcsc part); use `eda_bridge.py search-parts` + `inspect-parts`.",
+                }
+            params: Dict[str, str] = {}
+            for pv in (r.get("paramVOList") or []):
+                if isinstance(pv, dict):
+                    k = str(pv.get("paramNameEn") or pv.get("paramName") or "").strip()
+                    v = str(pv.get("paramValueEn") or pv.get("paramValue") or "").strip()
+                    if k and v:
+                        params[k] = v
+            pkg = str(r.get("encapStandard") or "").strip()
+            model = str(r.get("productModel") or "").strip()
+            warnings: List[str] = []
+            pkg_u = pkg.upper()
+            if any(tok in pkg_u for tok in ("0.35", "0.4", "QFN-104", "BGA", "WLCSP", "CSP")):
+                warnings.append(
+                    f"Ultra-fine package '{pkg}': use 6-layer JLCPCB process (4mil trace / 8-14mil Via-in-Pad) or prefer 1.27mm module."
+                )
+            if "ESP32-P4" in model.upper():
+                warnings.append(
+                    "ESP32-P4 bare chip: VDD_HP requires external ~1.15V DCDC (via EN_DCDC/FB_DCDC) and VDD_MIPI_DPHY requires 2.25-2.75V (typ 2.5V); NEVER tie either to +3V3!"
+                )
+            return {
+                "lcsc": str(r.get("productCode") or code),
+                "found": True,
+                "model": model,
+                "brand": str(r.get("brandNameEn") or r.get("brandName") or "").strip(),
+                "package": pkg,
+                "stock": r.get("stockNumber"),
+                "datasheet_pdf": str(r.get("pdfUrl") or "").strip(),
+                "product_url": f"https://www.lcsc.com/product-detail/{code}.html",
+                "description": str(r.get("productIntroEn") or r.get("productDescEn") or "").strip()[:280],
+                "params": params,
+                "warnings": warnings,
+            }
+        except Exception as exc:
+            return {"lcsc": code, "found": False, "error": str(exc)}
+
+    results: List[Dict[str, Any]] = []
+    if cleaned:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(cleaned))) as ex:
+            results = list(ex.map(_fetch_one, cleaned))
+    found_cnt = sum(1 for item in results if item.get("found"))
+    return {
+        "ok": found_cnt > 0,
+        "queried": len(cleaned),
+        "found_count": found_cnt,
+        "items": results,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="JLCEDA Pro / EasyEDA Pro CLI Bridge")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1507,6 +1583,10 @@ def main() -> int:
     p_ip.add_argument("--no-net", action="store_true", help="Offline mode (local SQLite cache only)")
     p_ip.add_argument("--refresh", action="store_true", help="Force refresh from network even if cached")
     p_ip.add_argument("--db", help="Optional override SQLite cache path")
+
+    p_li = sub.add_parser("lcsc-info", help="Fast ~0.5s parallel LCSC datasheet PDF URL + electrical parameters lookup (no API key, no EDA session needed)")
+    p_li.add_argument("--lcsc", nargs="+", required=True, help="One or more LCSC C-numbers (e.g. C2913202 C311983 C962342)")
+    p_li.add_argument("--timeout", type=int, default=10, help="Per-request HTTP timeout in seconds (default: 10)")
 
     p_sb = sub.add_parser("session-bind", help="Safely bind to a dedicated EDA session by project name/path (prevents multi-project session hijacking)")
     p_sb.add_argument("--match", required=True, help="Substring of target project title or .eprj3 path")
@@ -1774,6 +1854,10 @@ def main() -> int:
             refresh=args.refresh,
             db_path=args.db,
         )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+    if args.cmd == "lcsc-info":
+        res = fetch_lcsc_datasheet_info(args.lcsc, timeout=args.timeout)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
     if args.cmd == "session-bind":
