@@ -1132,6 +1132,72 @@ def _crop_decoded_png(
     return {"path": str(out_path), "width": cw, "height": ch, "px_box": [cx0, cy0, cx1, cy1]}
 
 
+def flatten_png_to_white(raw_bytes: bytes, *, auto_trim_pad: int = 0) -> bytes:
+    """Composite any transparent RGBA schematic PNG onto a pure white (#FFFFFF) opaque RGB canvas
+    so schematics stay 100% legible in GitHub Dark Mode and every Markdown viewer (zero external deps)."""
+    if not raw_bytes or raw_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        return raw_bytes
+    decoded = _decode_png_rgba(raw_bytes)
+    if not decoded:
+        return raw_bytes
+    w, h, bpp, rows = decoded
+    if bpp != 4:
+        return raw_bytes
+    # Fast check: see if any pixel is transparent (alpha < 255)
+    has_alpha = any(rows[y][x * 4 + 3] < 255 for y in range(0, h, max(1, h // 64)) for x in range(0, w, max(1, w // 64)))
+    if not has_alpha and auto_trim_pad <= 0:
+        return raw_bytes
+    rgb_rows: List[bytes] = []
+    min_x, min_y, max_x, max_y = w, h, -1, -1
+    for y in range(h):
+        src = rows[y]
+        dst = bytearray(w * 3)
+        for x in range(w):
+            si = x * 4
+            a = src[si + 3]
+            if a == 0:
+                di = x * 3
+                dst[di] = 255
+                dst[di + 1] = 255
+                dst[di + 2] = 255
+            elif a == 255:
+                r, g, b = src[si], src[si + 1], src[si + 2]
+                di = x * 3
+                dst[di] = r
+                dst[di + 1] = g
+                dst[di + 2] = b
+                if auto_trim_pad > 0 and (r < 250 or g < 250 or b < 250):
+                    if x < min_x: min_x = x
+                    if x > max_x: max_x = x
+                    if y < min_y: min_y = y
+                    if y > max_y: max_y = y
+            else:
+                inv = 255 - a
+                r = (src[si] * a + 255 * inv + 127) // 255
+                g = (src[si + 1] * a + 255 * inv + 127) // 255
+                b = (src[si + 2] * a + 255 * inv + 127) // 255
+                di = x * 3
+                dst[di] = r
+                dst[di + 1] = g
+                dst[di + 2] = b
+                if auto_trim_pad > 0 and (r < 250 or g < 250 or b < 250):
+                    if x < min_x: min_x = x
+                    if x > max_x: max_x = x
+                    if y < min_y: min_y = y
+                    if y > max_y: max_y = y
+        rgb_rows.append(bytes(dst))
+    if auto_trim_pad > 0 and max_x > min_x and max_y > min_y:
+        cx0 = max(0, min_x - auto_trim_pad)
+        cy0 = max(0, min_y - auto_trim_pad)
+        cx1 = min(w, max_x + 1 + auto_trim_pad)
+        cy1 = min(h, max_y + 1 + auto_trim_pad)
+        cw, ch = cx1 - cx0, cy1 - cy0
+        if cw >= 64 and ch >= 64:
+            rgb_rows = [rgb_rows[y][cx0 * 3 : cx1 * 3] for y in range(cy0, cy1)]
+            w, h = cw, ch
+    return _encode_png_rows(w, h, 3, rgb_rows)
+
+
 def write_sch_png_or_zip(
     raw_bytes: bytes,
     out_dir: Path,
@@ -1157,7 +1223,7 @@ def write_sch_png_or_zip(
                 key=lambda s: [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", s)],
             )
             for idx, name in enumerate(png_names, 1):
-                data = zf.read(name)
+                data = flatten_png_to_white(zf.read(name))
                 pp = out_dir / f"{page_prefix}_{idx}.png"
                 pp.write_bytes(data)
                 page_paths.append(pp)
@@ -1166,7 +1232,7 @@ def write_sch_png_or_zip(
         chosen_idx = max(0, min(len(page_paths) - 1, int(active_page_index or 1) - 1))
         primary_path.write_bytes(page_paths[chosen_idx].read_bytes())
         return primary_path, [str(p) for p in page_paths]
-    primary_path.write_bytes(raw_bytes)
+    primary_path.write_bytes(flatten_png_to_white(raw_bytes))
     return primary_path, [str(primary_path)]
 
 
