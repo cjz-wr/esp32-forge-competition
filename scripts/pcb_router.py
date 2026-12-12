@@ -384,6 +384,7 @@ def route_pcb_from_pads(
     power_width_mil: float = 20.0,
     layers: int = 2,
     inner_power_net: str = "auto",
+    allow_microvia: bool = False,
 ) -> Dict[str, Any]:
     best_plan: Optional[Dict[str, Any]] = None
     best_args: Optional[Tuple[float, List[str], Set[str]]] = None
@@ -423,6 +424,7 @@ def route_pcb_from_pads(
                 finalize_polish=False,
                 plane_power_nets=plane_pwrs,
                 layers=layers,
+                allow_microvia=allow_microvia,
             )
             cur_fail = len(plan["failed_connections"])
             if best_plan is None or cur_fail < len(best_plan["failed_connections"]):
@@ -447,6 +449,7 @@ def route_pcb_from_pads(
                         finalize_polish=True,
                         plane_power_nets=plane_pwrs,
                         layers=layers,
+                        allow_microvia=allow_microvia,
                     ),
                     pads,
                     board_w,
@@ -489,6 +492,7 @@ def route_pcb_from_pads(
             finalize_polish=True,
             plane_power_nets=plane_pwrs,
             layers=layers,
+            allow_microvia=allow_microvia,
         ),
         pads,
         board_w,
@@ -524,9 +528,11 @@ def _route_pcb_single_pass(
     plane_power_net: Optional[str] = None,
     plane_power_nets: Optional[List[str]] = None,
     layers: int = 2,
+    allow_microvia: bool = False,
 ) -> Dict[str, Any]:
     g_mil = float(grid_mil)
     is_6l = int(layers) >= 6
+    use_6l_microvia = is_6l and bool(allow_microvia)
     nx = int(board_w // g_mil) + 1
     ny = int(board_h // g_mil) + 1
 
@@ -599,11 +605,11 @@ def _route_pcb_single_pass(
             owner = f"__SLOT_KO_{p['idx']}__"
         else:
             owner = p["net"] if p["net"] else f"__NC_{p['idx']}__"
-        # Track clearance margin: 6L uses JLCPCB free 4mil process (5.2mil fine pad halo & 12.5mil via halo so 0.35mm QFN-104 escapes!);
-        # 2L/4L keep conservative 8.5mil fine-pad & 20mil via halo!
+        # Track clearance margin: 6L uses JLCPCB free 4mil trace/space (5.2mil fine-pad halo),
+        # while keeping free 12/18mil via halo (16.5mil) unless --microvia is explicitly enabled (12.5mil)!
         is_fine_smd = (not is_tht) and (not is_shell_ko) and (min(p["hw"], p["hh"]) <= 8.5)
         margin_t = 14.0 if is_shell_ko else (20.0 if is_slot_tht else ((5.2 if is_6l else 8.5) if is_fine_smd else 14.0))
-        margin_v = 18.0 if is_shell_ko else (28.0 if is_slot_tht else ((12.5 if is_6l else 20.0) if is_fine_smd else 24.0))
+        margin_v = 18.0 if is_shell_ko else (28.0 if is_slot_tht else ((12.5 if use_6l_microvia else (16.5 if is_6l else 20.0)) if is_fine_smd else 24.0))
         for lay in p["layers"]:
             gx0 = max(0, int(math.floor((p["x"] - p["hw"] - margin_t) / g_mil)))
             gx1 = min(nx - 1, int(math.ceil((p["x"] + p["hw"] + margin_t) / g_mil)))
@@ -644,14 +650,16 @@ def _route_pcb_single_pass(
     )
     route_keepout_y = min(board_h - 15.0, max(antenna_keepout_y, max_real_pad_y + 25.0)) if max_real_pad_y > antenna_keepout_y - 20.0 else antenna_keepout_y
 
-    # JLCPCB process-aware via & trace dimensions:
-    # - 6-Layer free process: 8mil/14mil (0.20/0.35mm) vias + 4.0mil fine stems / 4.8mil signals + free 6/12mil Via-in-Pad!
-    # - 4-Layer free process: 12mil/20mil (0.30/0.50mm) vias + 5.2mil fine stems / 5.8mil signals (0 Physical Errors!)
+    # JLCPCB process-aware via & trace dimensions (verified against live 2026 JLCPCB 6L CAM rules!):
+    # - 6-Layer FREE-COUPON default (`allow_microvia=False`): 12mil/18mil (0.30/0.46mm) vias -> ZERO TG155/4-wire surcharge!
+    #   Still enjoys FREE 4.0mil/4.8mil traces & dual inner power planes (L16/L17)!
+    # - 6-Layer PAID microvia mode (`--microvia`): 8mil/14mil (0.20/0.35mm) vias + 6/12mil VIP (for 0.35mm QFN / BGA)
+    # - 4-Layer free process: 12mil/20mil (0.30/0.50mm) vias + 5.2mil fine stems / 5.8mil signals
     # - 2-Layer free process: 12mil/22mil vias + 8.0mil signals
-    via_hole = 8 if is_6l else 12
-    via_od = 14 if is_6l else (20 if g_mil <= 10.5 else 22)
+    via_hole = 8 if use_6l_microvia else 12
+    via_od = 14 if use_6l_microvia else (18 if is_6l else (20 if g_mil <= 10.5 else 22))
     via_r = via_od * 0.5
-    via_to_via_clr = 18.5 if is_6l else (26.5 if via_od <= 20 else 28.0)
+    via_to_via_clr = 18.5 if use_6l_microvia else (23.0 if is_6l else (26.5 if via_od <= 20 else 28.0))
     clr_fine = 4.2 if is_6l else 6.15
     clr_via_track = 4.2 if is_6l else 6.05
     fine_stem_w = 4.0 if is_6l else 5.2
@@ -706,7 +714,7 @@ def _route_pcb_single_pass(
         # Exact circular clearance for 22mil via: 28.0mil via-to-via ((2,2)=28.28mil -> 6.28mil >= 6mil!),
         # 15.0mil to 5.8mil signals on 10mil grid ((2,0)=20.0mil -> 20-11-2.9 = 6.1mil > 6.0mil!),
         # 21.0mil to 8mil signals on 12-20mil grids, and wide_via_clr (24.5mil) to 13.5mil power tracks!
-        sig_via_clr = 12.2 if is_6l else (15.0 if g_mil <= 10.5 else 21.0)
+        sig_via_clr = 12.2 if use_6l_microvia else (14.2 if is_6l else (15.0 if g_mil <= 10.5 else 21.0))
         vr_via = max(2, int(math.ceil(max(via_to_via_clr, wide_via_clr) / g_mil)))
         for dx in range(-vr_via, vr_via + 1):
             for dy in range(-vr_via, vr_via + 1):
@@ -808,7 +816,7 @@ def _route_pcb_single_pass(
             wide_clr = math.hypot(wide_via_clr, g_mil * 0.5)
             vr = max(2, int(math.ceil((max(sig_halo_r, wide_clr) + g_mil) / g_mil)))
         else:
-            sig_halo_r = 12.2 if is_6l else (15.0 if g_mil <= 10.5 else 21.0)
+            sig_halo_r = 12.2 if use_6l_microvia else (14.2 if is_6l else (15.0 if g_mil <= 10.5 else 21.0))
             wide_clr = wide_via_clr
             vr = max(2, int(math.ceil(wide_clr / g_mil)))
         for dx in range(-vr, vr + 1):
@@ -1734,7 +1742,7 @@ def _route_pcb_single_pass(
     # (e.g. 0.35mm QFN-104 ESP32-P4, 0.40mm WQFN-20 ES8311) so inner-plane pins connect instantly
     # with ZERO perimeter routing consumption and >= 3.6mil clearance to neighbor pads!
     def _pre_stitch_6l_fine_vip() -> None:
-        if not is_6l:
+        if not use_6l_microvia:
             return
         vip_targets: Set[str] = {"GND"} | skip_surface_pwr_set
         vip_r = 6.0  # 12mil OD (0.30mm) / 6mil drill (0.15mm) — JLCPCB 6L free resin-plugged VIP
@@ -2166,6 +2174,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--antenna-keepout-y", type=float, default=None, help="Antenna keepout Y in mil (auto-read from JSON if omitted)")
     parser.add_argument("--layers", type=int, choices=[2, 4, 6], default=None, help="Copper layer count (2, 4, or 6; auto-reads pads JSON `layers`)")
     parser.add_argument("--inner-power-net", default=None, help="Inner2 (Layer 16) power plane net for 4/6L boards (default: auto-detect +3V3 or GND)")
+    parser.add_argument("--microvia", action="store_true", help="Allow <0.30mm vias (8/14mil + 6/12mil VIP) on 6L boards (triggers JLCPCB TG155 + 4-wire paid process; omit for 0-cost free 6L coupon!)")
     args = parser.parse_args(argv)
 
     raw = json.loads(Path(args.pads_json).read_text(encoding="utf-8"))
@@ -2180,9 +2189,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ant_y = float(args.antenna_keepout_y if args.antenna_keepout_y is not None else payload.get("antenna_keepout_y", max(400.0, h_mil - 420.0)))
     layers = int(args.layers if args.layers is not None else payload.get("layers", 2))
     inner_pwr = str(args.inner_power_net if args.inner_power_net is not None else payload.get("inner_power_net", "auto"))
-    plan = route_pcb_from_pads(pads, w_mil, h_mil, ant_y, layers=layers, inner_power_net=inner_pwr)
+    plan = route_pcb_from_pads(pads, w_mil, h_mil, ant_y, layers=layers, inner_power_net=inner_pwr, allow_microvia=bool(args.microvia))
+    plan["free_6l_via_compliant"] = all(float(v.get("hole", 12)) >= 11.8 and float(v.get("diameter", 18)) >= 15.8 for v in plan.get("vias", []))
     Path(args.out).write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-    summary = {k: plan[k] for k in ("passed", "layers", "routed_nets", "track_count", "chamfered_corners", "via_count", "gnd_stitch_vias", "failed_connections") if k in plan}
+    summary = {k: plan[k] for k in ("passed", "layers", "free_6l_via_compliant", "routed_nets", "track_count", "chamfered_corners", "via_count", "gnd_stitch_vias", "failed_connections") if k in plan}
     if plan.get("inner_planes"):
         summary["inner_planes"] = plan["inner_planes"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))

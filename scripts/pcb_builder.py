@@ -50,69 +50,72 @@ def validate_pcb_blueprint(bp: Dict[str, Any]) -> List[str]:
     return errors
 
 
-def _build_6l_drc_rules_js() -> str:
-    """JS snippet aligning JLCEDA Pro DRC rules with JLCPCB 6-layer free precision capability
-    (4mil / 0.102mm spacing across Track/SMD Pad/Via, 0.09mm min track, 0.15/0.28mm min via)
-    while preserving Board Outline clearance (>= 0.254mm) untouched."""
-    return """
-// Align 6-layer DRC rules with JLCPCB 6L free process (4mil/0.102mm Track/Pad/Via spacing, 0.15/0.28mm min via)
+def _build_6l_drc_rules_js(*, allow_microvia: bool = False) -> str:
+    """JS snippet aligning JLCEDA Pro DRC rules with JLCPCB 6-layer capability:
+    - Free 6L default: 4mil (0.102mm) Track/Pad/Via spacing, 0.09mm min track, 0.30/0.40mm free-coupon min via
+    - Microvia mode:   0.15/0.28mm min via (when plan uses <0.30mm vias)
+    Always preserves Board Outline clearance (>= 0.254mm) untouched."""
+    min_hole_mm = "0.15" if allow_microvia else "0.3"
+    min_od_mm = "0.28" if allow_microvia else "0.4"
+    return f"""
+// Align 6-layer DRC rules with JLCPCB 6L process (4mil/0.102mm Track/Pad/Via spacing, {min_hole_mm}/{min_od_mm}mm min via)
 let rulesUpdated6L = false;
-if (eda.pcb_Drc && typeof eda.pcb_Drc.getCurrentRuleConfiguration === 'function' && typeof eda.pcb_Drc.overwriteCurrentRuleConfiguration === 'function') {
-  try {
+if (eda.pcb_Drc && typeof eda.pcb_Drc.getCurrentRuleConfiguration === 'function' && typeof eda.pcb_Drc.overwriteCurrentRuleConfiguration === 'function') {{
+  try {{
     const _curRule = await eda.pcb_Drc.getCurrentRuleConfiguration();
     const _cfg = _curRule && _curRule.config ? _curRule.config : null;
-    if (_cfg && typeof _cfg === 'object') {
+    if (_cfg && typeof _cfg === 'object') {{
       let _changed = false;
       const _sp = _cfg.Spacing && _cfg.Spacing['Safe Spacing'] && _cfg.Spacing['Safe Spacing'].copperThickness1oz;
-      if (_sp && _sp.tables && Array.isArray(_sp.row) && Array.isArray(_sp.column)) {
+      if (_sp && _sp.tables && Array.isArray(_sp.row) && Array.isArray(_sp.column)) {{
         const _k = String(_sp.unit || 'mm').toLowerCase() === 'mil' ? 39.3701 : 1.0;
         const _tight = new Set(['Track', 'SMD Pad', 'TH Pad', 'Via', 'Fill Region/Teardrop']);
         const _cap4 = Math.round(0.102 * _k * 1000) / 1000;
         const _cap5 = Math.round(0.127 * _k * 1000) / 1000;
-        for (const _tb of Object.values(_sp.tables)) {
+        for (const _tb of Object.values(_sp.tables)) {{
           if (!_tb || !Array.isArray(_tb.content)) continue;
-          for (let _r = 0; _r < _tb.content.length && _r < _sp.row.length; _r++) {
+          for (let _r = 0; _r < _tb.content.length && _r < _sp.row.length; _r++) {{
             const _rn = String(_sp.row[_r] || '');
             const _rowArr = _tb.content[_r];
             if (!Array.isArray(_rowArr) || _rn === 'Board Outline') continue;
-            for (let _c = 0; _c < _rowArr.length && _c < _sp.column.length; _c++) {
+            for (let _c = 0; _c < _rowArr.length && _c < _sp.column.length; _c++) {{
               const _cn = String(_sp.column[_c] || '');
               if (_cn === 'Board Outline') continue;
               const _v = Number(_rowArr[_c]);
               if (!Number.isFinite(_v)) continue;
-              if (_tight.has(_rn) && _tight.has(_cn) && _v > _cap4) {
+              if (_tight.has(_rn) && _tight.has(_cn) && _v > _cap4) {{
                 _rowArr[_c] = _cap4;
                 _changed = true;
-              } else if ((_rn === 'Copper/Plane Zone' || _cn === 'Copper/Plane Zone' || (_rn === 'Hole' && _tight.has(_cn))) && _v > _cap5) {
+              }} else if ((_rn === 'Copper/Plane Zone' || _cn === 'Copper/Plane Zone' || (_rn === 'Hole' && _tight.has(_cn))) && _v > _cap5) {{
                 _rowArr[_c] = _cap5;
                 _changed = true;
-              }
-            }
-          }
-        }
-      }
+              }}
+            }}
+          }}
+        }}
+      }}
       const _tr = _cfg.Physics && _cfg.Physics.Track && _cfg.Physics.Track.copperThickness1oz;
-      if (_tr && _tr.form && _tr.form.data) {
+      if (_tr && _tr.form && _tr.form.data) {{
         const _kT = String(_tr.unit || 'mm').toLowerCase() === 'mil' ? 39.3701 : 1.0;
         const _minW = Math.round(0.09 * _kT * 1000) / 1000;
-        for (const _d of Object.values(_tr.form.data)) {
-          if (_d && Number(_d.minValue) > _minW) { _d.minValue = _minW; _changed = true; }
-        }
-      }
+        for (const _d of Object.values(_tr.form.data)) {{
+          if (_d && Number(_d.minValue) > _minW) {{ _d.minValue = _minW; _changed = true; }}
+        }}
+      }}
       const _vs = _cfg.Physics && _cfg.Physics['Via Size'] && _cfg.Physics['Via Size'].viaSize;
-      if (_vs && _vs.form) {
+      if (_vs && _vs.form) {{
         const _kV = String(_vs.unit || 'mm').toLowerCase() === 'mil' ? 39.3701 : 1.0;
-        const _minHole = Math.round(0.15 * _kV * 1000) / 1000;
-        const _minOd = Math.round(0.28 * _kV * 1000) / 1000;
-        if (Number(_vs.form.viaInnerdiameterMin) > _minHole) { _vs.form.viaInnerdiameterMin = _minHole; _changed = true; }
-        if (Number(_vs.form.viaOuterdiameterMin) > _minOd) { _vs.form.viaOuterdiameterMin = _minOd; _changed = true; }
-      }
-      if (_changed) {
+        const _minHole = Math.round({min_hole_mm} * _kV * 1000) / 1000;
+        const _minOd = Math.round({min_od_mm} * _kV * 1000) / 1000;
+        if (Number(_vs.form.viaInnerdiameterMin) > _minHole) {{ _vs.form.viaInnerdiameterMin = _minHole; _changed = true; }}
+        if (Number(_vs.form.viaOuterdiameterMin) > _minOd) {{ _vs.form.viaOuterdiameterMin = _minOd; _changed = true; }}
+      }}
+      if (_changed) {{
         rulesUpdated6L = Boolean(await eda.pcb_Drc.overwriteCurrentRuleConfiguration(_cfg).catch(() => false));
-      }
-    }
-  } catch (e) {}
-}
+      }}
+    }}
+  }} catch (e) {{}}
+}}
 """.strip()
 
 
@@ -431,7 +434,8 @@ def build_apply_route_js(plan: Dict[str, Any]) -> str:
         "auto_silkscreen": plan.get("auto_silkscreen", True),
     }
     plan_json = json.dumps(compact_plan, ensure_ascii=False)
-    rules_6l_js = _build_6l_drc_rules_js() if layers >= 6 else "const rulesUpdated6L = false;"
+    has_microvia = any(float(v.get("hole", 12)) < 11.5 or float(v.get("diameter", 18)) < 15.5 for v in compact_plan.get("vias", []))
+    rules_6l_js = _build_6l_drc_rules_js(allow_microvia=has_microvia) if layers >= 6 else "const rulesUpdated6L = false;"
     return f"""
 // Auto-generated by ESP32-Forge scripts/pcb_builder.py (apply-route, {layers}L)
 const plan = {plan_json};

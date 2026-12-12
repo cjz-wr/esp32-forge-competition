@@ -882,11 +882,16 @@ class TestFastBuilders(unittest.TestCase):
             {"des": "R1", "num": "1", "net": "S1", "x": 1400.0, "y": 780.0, "layer": 1, "size": ["RECT", 36, 36]},
             {"des": "C1", "num": "2", "net": "GND", "x": 1400.0, "y": 820.0, "layer": 1, "size": ["RECT", 36, 36]},
         ])
-        plan6 = route_pcb_from_pads(pads_6l, board_w=2600.0, board_h=2000.0, antenna_keepout_y=1800.0, layers=6)
-        self.assertTrue(plan6["passed"], plan6)
-        via_sizes = {(v["hole"], v["diameter"]) for v in plan6["vias"]}
-        self.assertTrue((6, 12) in via_sizes or (8, 14) in via_sizes, f"Expected 6L compact vias, got {via_sizes}")
-        self.assertNotIn((12, 22), via_sizes)
+        # 1) Default 6L router stays 100% JLCPCB 0-cost free-coupon compliant (hole >= 12mil / 0.30mm, OD >= 18mil / 0.45mm)!
+        plan6_free = route_pcb_from_pads(pads_6l, board_w=2600.0, board_h=2000.0, antenna_keepout_y=1800.0, layers=6)
+        self.assertTrue(plan6_free["passed"], plan6_free)
+        self.assertTrue(all(v["hole"] >= 12 and v["diameter"] >= 18 for v in plan6_free["vias"]), plan6_free["vias"])
+
+        # 1b) Explicit allow_microvia=True unlocks 6/12mil VIP & 8/14mil microvias for paid 0.35mm QFN / BGA boards
+        plan6_uv = route_pcb_from_pads(pads_6l, board_w=2600.0, board_h=2000.0, antenna_keepout_y=1800.0, layers=6, allow_microvia=True)
+        self.assertTrue(plan6_uv["passed"], plan6_uv)
+        via_sizes_uv = {(v["hole"], v["diameter"]) for v in plan6_uv["vias"]}
+        self.assertTrue((6, 12) in via_sizes_uv or (8, 14) in via_sizes_uv, f"Expected 6L microvias, got {via_sizes_uv}")
 
         # 2) Multi-sheet intermediate --skip-erc flags in wire & draw-zones
         w_js = build_wire_js({"wires": [], "flags": [], "labels": [], "zones": [], "notes": []}, skip_erc=True)
