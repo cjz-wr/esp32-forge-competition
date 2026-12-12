@@ -20,7 +20,21 @@
 
 > 完整实机示范产物见 [`examples/cybertank_antigravity/`](examples/cybertank_antigravity/)：含 [最终验收报告](examples/cybertank_antigravity/docs/final-report.md)、[分平台采购清单](examples/cybertank_antigravity/docs/procurement-list.md)、[嘉立创打样/SMT 指南](examples/cybertank_antigravity/docs/jlcpcb-order-guide.md)、[首测烧录手册](examples/cybertank_antigravity/docs/bringup-flashing-guide.md)、[产品使用说明书](examples/cybertank_antigravity/docs/user-manual.md) 与 [官方 ESP-IDF / PlatformIO 联动固件](examples/cybertank_antigravity/firmware/)。
 
-### 极限复杂板实机压力测试：全志 H618 全分立 6 层 BGA 卡片电脑（`H618-Full-Discrete-SBC` · v4.0 投板前排雷验证版）
+### 旗舰复杂板实机压力测试（双 6 层 BGA 开源卡片电脑 · 嘉立创免费 6 层 10×10cm 工艺）
+
+#### 1. 瑞芯微 RK3566 六层开源卡片电脑（`RK3566-Card-Computer` · v1.2 · 板载 HDMI 2.0 + Wi-Fi 5/蓝牙 5.0 + 同心圆角）
+
+在嘉立创 EDA 专业版中端到端完成并与立创·泰山派 / 主线 Linux DTS 1:1 对齐的 **6 层高密 BGA 单板计算机**，并先后通过**两次无损增量改版（ECO）**原地加装板载 `AP6256` 双频 Wi-Fi 5/蓝牙 5.0 模组与原生 `4K@60Hz` `HDMI 2.0 Type-A` 接口，最后完成 4 页原理图视觉分区精修与全板板边 DFM 安全优化：
+- **核心硬件（143 颗 LCSC 官方库器件 / 46 种实料）**：瑞芯微 `RK3566`（`FCCSP-565` 0.65mm BGA）+ 美光 2GB 32-bit `LPDDR4X`（`WFBGA-200`）+ 三星 16GB `eMMC 5.1`（`FBGA-153`）+ `TF` 双启动 + `RK809-5` & `RK860-0` 完整电源树 + `YT8531C` 千兆以太网 + `SL2.1A` 4×USB-A + `CH343P` 1.5Mbps 串口 + **板载 `AP6256` Wi-Fi 5/BT 5.0 + IPEX-1 射频座** + **板载 `HDMI-001` Type-A + 双 `ESD5304D` + `B5819W` 5V 防倒灌**。
+- **双零原生验证 & DFM 全绿**：**4 页 A3 原理图视觉分区精修、原生全局 `ERC = 0`（1,549 脚与 PCB 100% 零差异对齐）且 114/114 逐脚真值断言全通过**；**`98.0 × 86.0 mm` 6 层 `JLC06161H-3313` 盘中孔 PCB（四角 `R = 3.81 mm` 与 4 颗沉金 M3 安装孔精确同心圆角、10,190 段走线、1,696 过孔、13 块含同心圆角 GND 实心覆铜、全板 143/143 颗元件焊盘与金属槽孔距板边均 `≥ 1.65 mm`，其中 `J_HDMI` 槽孔 `1.77 mm`）原生严格 `DRC = 0`（0 飞线）**，已导出完整 6 层 `Gerber.zip` / `BOM.csv` / `CPL.csv`。
+
+| 6 层 BGA 2D 阻焊实物渲染（`98×86mm` · `R=3.81mm` 同心圆角） | Page 4 原理图视觉精修（Bank7 + Wi-Fi 5/BT 5.0 + HDMI 2.0 · `ERC=0`） |
+| :---: | :---: |
+| ![RK3566 2D 渲染图](examples/rk3566_card_computer/hardware/previews/pcb_2d_preview.png) | ![RK3566 原理图 Page 4](examples/rk3566_card_computer/hardware/previews/schematic_page_4.png) |
+
+> 完整 4 张 A3 原理图、四象限 2D 放大图、原生 ERC/DRC 与等长报告、6 层 Gerber/BOM/CPL 制造包、采购清单与嘉立创免费 6 层打板指南见 [`examples/rk3566_card_computer/`](examples/rk3566_card_computer/)。
+
+#### 2. 全志 H618 全分立 6 层 BGA 卡片电脑（`H618-Full-Discrete-SBC` · v4.0 投板前排雷验证版）
 
 为验证本 Skill 在复杂高速多页工程、无损增量改版（ECO）与投板前工程审查上的上限，我们在嘉立创 EDA 专业版全在线模式下完成了一块 **零核心板 / 零外挂模块（仅保留 `RTL8189ES-M` Wi-Fi 模组）的全分立裸片单板计算机**：全志 `H618`（`BGA-284`）+ 美光 2GB 32-bit `LPDDR4X`（`WFBGA-200`，按主线 U-Boot `MAP_0` 精确位序映射 + `ODT_CA_A/B` 10kΩ 上拉 + `100Ω` CK 终端）+ `AXP313A`（QFN-20 PMIC + `PC9` 中断）+ `YT8531C` 千兆 PHY（补齐 `2.2uH` 片内 Buck 电感 `L_PHY` + `MDIO` 4.7kΩ 上拉 + 3.3V RGMII Strap）+ `HR911130A` RJ45 + `SL2.1A` 与 2× 双层堆叠 USB-A（共 4 口，带 `100uF` 热插拔储能）+ 双 Type-C + `W25Q128`（H618 Boot ROM 原生 `PC0~PC3`）+ TF + SPI 屏 + `NS8002` 功放喇叭。**4 张 A3 多页原理图原生全局 `ERC = 0` 且 71/71 项逐脚真值断言 100% 通过；`98×85mm` 6 层 `JLC06161H-3313` BGA 盘中孔 PCB（148 器件 / 986 焊盘 / 4,962 条走线 / 805 过孔 / 9 块实心覆铜 / `DDR_CK` 同层平行差分 Ch A 偏斜 `0.05 mm` / 全 7 组 USB 2.0 差分偏斜 `≤ 3.26 mm` / 148 件 `AlignMode(4)` 0 压焊盘丝印）原生严格 `DRC = 0`（0 飞线），已导出完整 6 层 `Gerber.zip` / 148 件 `BOM.csv` / `CPL.csv` 生产资料**：
 
@@ -55,7 +69,7 @@
 | 维度 | 官方基础 `easyeda-cli-skill` | **ESP32-Forge（本项目）** |
 | :--- | :--- | :--- |
 | **确定性硬件规则引擎（45 条）** | 仅提供通用 CLI 原语 | **17 条 ESP32 & 供应链规则（`R001~R017`）+ 10 条原理图正规化规则（`SCH-L01~L10`）+ 13 条 PCB 工艺/模块 3D 避让/元件间距/高速 SI-PI 门禁（`PCB-Q01~Q13`，含地层禁走线、BGA 去耦与电源平面、晶振/差分/RF 校验）+ 5 条丝印防重叠规则（`S001~S005`）**，脚本级 100% 确定性拦截 |
-| **三轨闭环验证 + 异常自愈** | 依赖人工检查或单次命令 | **确定性硬校验轨 + 嘉立创原生 ERC/DRC 轨 + 多模态视觉看图自愈轨**；支持缺货替代、90° 直角 A* 45° 重布、丝印冲突自动避让闭环收敛 |
+| **三轨闭环验证 + 异常自愈** | 依赖人工检查或单次命令 | **确定性硬校验轨 + 嘉立创原生 ERC/DRC 轨 + 多模态视觉看图自愈轨**；内置 `renderRegion` 1.5 秒后台高清原理图直出、先删旧线（`getAllPrimitiveId()` 防幽灵线）再批量移/转后平铺重连、`3.0~3.81mm` 同心圆角与板边 PTH 安全距审计、缺货替代、90° 直角 A* 45° 重布与丝印冲突自动避让闭环 |
 | **分流零幻觉选型 + 灵活组装** | 依赖模型记忆选器件 | **板上单颗元器件锚定立创商城（LCSC）现货 C 料号与 SMT 基础库**；**外接成品模块主查淘宝/京东/拼多多**；缺引脚/尺寸资料严禁捏造，附链接转 `WAIT_USER`；支持纯模块/纯元件/逐块混搭/AI 无脑推荐 |
 | **双工作流防遗忘 & 改版 ECO** | 长流程易遗忘、改版易破坏旧板 | 内嵌完整绿地新建 + 增量改版双工作流协议（`.workflow/` 拆章状态机、中断恢复、Git 小步提交、**软硬件双图谱 Blast Radius + ECO 变更单**） |
 | **软硬单一事实源（SSOT）** | 不涉及嵌入式固件 | `spec/pinmap.json` 同步驱动 `.eprj3` 网表与 `board_pins.h`，自动产出 **乐鑫官方 ESP-IDF（首选）+ Arduino/PlatformIO** 自检与业务固件并真实编译通过 |
@@ -76,7 +90,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（107 项确定性规则、零坐标多页编译、真 GPIO 引脚表导出、真实外壳包围盒与 NPTH 槽孔避让、4 层 20/12mil 过孔确定性路由、丝印、三档流水线、高速 SI/PI 与 DFM 基准测试）
+# 1. 运行全量单元测试（111 项确定性规则、零坐标多页编译、先删后移平铺导线防幽灵线、真 GPIO 引脚表导出、真实外壳包围盒与 NPTH 槽孔避让、4 层 20/12mil 过孔确定性路由、同心圆角覆铜、丝印、三档流水线、高速 SI/PI 与 DFM 基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）
@@ -111,6 +125,7 @@ python scripts/install_skill.py --platforms all
 - **逐条立项目标验收表 & 实机证据索引**：[`ACCEPTANCE_TABLE.md`](ACCEPTANCE_TABLE.md)
 - **多模型厂商兼容性实测矩阵**：[`COMPATIBILITY_MATRIX.md`](COMPATIBILITY_MATRIX.md)
 - **工业级原理图 / PCB / 间距与高速 SI-PI 绘制规范（45 条规则全集）**：[`references/eda_design_standards.md`](references/eda_design_standards.md)
+- **树型故障速查手册（原理图 ERC / PCB 摆件 / 布线 DRC / 硬件排雷）**：[`references/troubleshooting-tree.md`](references/troubleshooting-tree.md)
 - **嘉立创 EDA 专业版 CLI 实机操作速查手册**：[`references/jlceda-cli-cookbook.md`](references/jlceda-cli-cookbook.md)
 
 ---
