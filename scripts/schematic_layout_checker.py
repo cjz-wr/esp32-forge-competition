@@ -152,9 +152,35 @@ def check_schematic_layout(
             continue
         comps.append(c)
 
-    # ------------------------------------------------------------------
-    # SCH-L01: Grid alignment & component non-overlap / minimum spacing
-    # ------------------------------------------------------------------
+    # Multi-page legacy snapshot guard: if an older snapshot dumped components from ALL schematic pages
+    # (`getAll(undefined, true)`) alongside ONLY the active page's wires/zones, inactive-page components
+    # have `pins: []`. Filter to active-page components so Page 1..N never falsely collide or sit outside zones!
+    _sheet_cnt = int(data.get("sheet_count", 1) or 1)
+    _mixed_multipage = (
+        _sheet_cnt > 1
+        and any(bool(c.get("pins")) for c in comps)
+        and any(not c.get("pins") for c in comps)
+    )
+    if _mixed_multipage:
+        comps = [c for c in comps if c.get("pins")]
+        # Also filter inactive-page net_flags that sit far from every active-page wire & pin
+        _act_pts: List[Tuple[float, float]] = []
+        for _c in comps:
+            for _p in (_c.get("pins") or []):
+                _act_pts.append((float(_p.get("x", 0.0)), float(_p.get("y", 0.0))))
+        for _w in wires:
+            _ln = _w.get("line") if isinstance(_w, dict) else None
+            if isinstance(_ln, list) and len(_ln) >= 4:
+                for _i in range(0, len(_ln) - 1, 2):
+                    _act_pts.append((float(_ln[_i]), float(_ln[_i + 1])))
+        if _act_pts:
+            all_net_flags = [
+                nf for nf in all_net_flags
+                if any(
+                    abs(float(nf.get("x", 0.0)) - px) <= 6.0 and abs(float(nf.get("y", 0.0)) - py) <= 6.0
+                    for px, py in _act_pts
+                )
+            ]
     comp_bboxes: List[Tuple[Dict[str, Any], Rect]] = []
     for c in comps:
         des = str(c.get("designator", c.get("id", "UNKNOWN")))

@@ -63,10 +63,19 @@ return {
 """.strip()
 
 BUILTIN_SNAPSHOT_SCH_JS = """
-const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, true).catch(() => []);
+// Query ONLY the active schematic page (allSchematicPages=false) so components, pins, net_flags, wires,
+// rectangles, and texts stay 100% page-consistent (never mix Page 1..N components with active-page wires/zones!).
+const rawComps = await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => []);
+let totalProjectSheets = 0;
+try {
+  const allSchInfo = await eda.dmt_Schematic.getAllSchematicsInfo().catch(() => []);
+  for (const si of (allSchInfo || [])) {
+    totalProjectSheets += Array.isArray(si && si.page) ? si.page.length : 1;
+  }
+} catch (e) {}
 const components = [];
 const net_flags = [];
-let sheet_count = 0;
+let sheet_count = totalProjectSheets;
 let detected_sheet_size = 'A4';
 for (const c of rawComps) {
   const ct = String(c.getState_ComponentType ? c.getState_ComponentType() : '');
@@ -74,7 +83,7 @@ for (const c of rawComps) {
   const des = String(c.getState_Designator ? c.getState_Designator() : '');
   const cname = String(c.getState_Name ? c.getState_Name() : '');
   if (ctLow === 'sheet' || ctLow.includes('sheet') || des.startsWith('Drawing-')) {
-    sheet_count++;
+    if (!totalProjectSheets) sheet_count++;
     if ((des + ' ' + cname).toUpperCase().includes('A3')) detected_sheet_size = 'A3';
     continue;
   }
@@ -266,7 +275,40 @@ const vias = (await eda.pcb_PrimitiveVia.getAll().catch(() => [])).map(v => ({
   hole: v.getState_HoleDiameter(),
   diameter: v.getState_Diameter(),
 }));
-return { components, pads, tracks, vias };
+const rawPours = await eda.pcb_PrimitivePour.getAll().catch(() => []);
+const pours = (rawPours || []).map(pr => ({
+  net: String(pr.getState_Net ? pr.getState_Net() : ''),
+  layer: pr.getState_Layer ? pr.getState_Layer() : 0,
+})).filter(pr => pr.layer);
+let layer_count = 2;
+const allLayerNums = [...pours.map(p => Number(p.layer)), ...tracks.map(t => Number(t.layer))];
+if (allLayerNums.some(l => l === 17 || l === 18)) layer_count = 6;
+else if (allLayerNums.some(l => l === 15 || l === 16)) layer_count = 4;
+let maxBx = 0, maxBy = 0;
+try {
+  const polys = await eda.pcb_PrimitivePolyline.getAll().catch(() => []);
+  for (const pl of (polys || [])) {
+    if (pl && pl.getState_Layer && pl.getState_Layer() === 11) {
+      const poly = pl.getState_Polygon ? pl.getState_Polygon() : null;
+      const arr = Array.isArray(poly) ? poly : (poly && Array.isArray(poly.polygon) ? poly.polygon : []);
+      if (arr[0] === 'R' && arr.length >= 5) {
+        maxBx = Math.max(maxBx, Number(arr[1]) + Number(arr[3]));
+        maxBy = Math.max(maxBy, Number(arr[2]));
+      }
+    }
+  }
+} catch (e) {}
+if (maxBx < 400 || maxBy < 400) {
+  for (const t of tracks) {
+    if (Number(t.layer) === 11) {
+      maxBx = Math.max(maxBx, Number(t.x1) || 0, Number(t.x2) || 0);
+      maxBy = Math.max(maxBy, Number(t.y1) || 0, Number(t.y2) || 0);
+    }
+  }
+}
+const board_w = maxBx >= 400 ? Math.round(maxBx * 10) / 10 : undefined;
+const board_h = maxBy >= 400 ? Math.round(maxBy * 10) / 10 : undefined;
+return { components, pads, tracks, vias, pours, layer_count, ...(board_w ? { board_w } : {}), ...(board_h ? { board_h } : {}) };
 """.strip()
 
 BUILTIN_AUDIT_SCH_JS = """

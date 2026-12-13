@@ -167,6 +167,20 @@ def run_stage_gate(
         else:
             if isinstance(pcb_d, dict):
                 pcb_d = dict(pcb_d)
+                pads_ref = _load_json(project_dir / "hardware" / "pcb_pads.json") or {}
+                bp_ref = _load_json(project_dir / "hardware" / "pcb_blueprint.json") or {}
+                if "board_w" not in pcb_d or not pcb_d.get("board_w"):
+                    bw_val = pads_ref.get("board_w") or (float(bp_ref["width_mm"]) * 39.3701 if bp_ref.get("width_mm") else None) or (float(board["width_mm"]) * 39.3701 if isinstance(board, dict) and board.get("width_mm") else None)
+                    if bw_val:
+                        pcb_d["board_w"] = round(float(bw_val), 1)
+                if "board_h" not in pcb_d or not pcb_d.get("board_h"):
+                    bh_val = pads_ref.get("board_h") or (float(bp_ref["height_mm"]) * 39.3701 if bp_ref.get("height_mm") else None) or (float(board["height_mm"]) * 39.3701 if isinstance(board, dict) and board.get("height_mm") else None)
+                    if bh_val:
+                        pcb_d["board_h"] = round(float(bh_val), 1)
+                if "antenna_keepout_y" not in pcb_d or not pcb_d.get("antenna_keepout_y"):
+                    ak_val = pads_ref.get("antenna_keepout_y") or bp_ref.get("antenna_keepout_y")
+                    if ak_val:
+                        pcb_d["antenna_keepout_y"] = round(float(ak_val), 1)
                 if "layer_count" not in pcb_d and isinstance(board, dict) and board.get("layers"):
                     pcb_d["layer_count"] = int(board["layers"])
                 if not pcb_d.get("pours"):

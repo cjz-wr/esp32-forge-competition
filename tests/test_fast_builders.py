@@ -977,6 +977,36 @@ class TestFastBuilders(unittest.TestCase):
         self.assertGreater(out_ic["components"]["U5"]["y_mm"], 8.0)
         self.assertEqual(out_ic["components"]["J1"].get("edge"), "bottom")
 
+    def test_snapshot_pcb_outline_pours_and_multipage_sch_snapshot_isolation(self) -> None:
+        from eda_bridge import BUILTIN_SNAPSHOT_PCB_JS, BUILTIN_SNAPSHOT_SCH_JS
+
+        # 1) snapshot-sch queries active page only (allSchematicPages=false) so multi-page components never mix with active wires/zones
+        self.assertIn("getAll(undefined, false)", BUILTIN_SNAPSHOT_SCH_JS)
+        self.assertNotIn("getAll(undefined, true)", BUILTIN_SNAPSHOT_SCH_JS)
+        # 2) snapshot-pcb exports pours, layer_count, board_w, board_h directly
+        self.assertIn("pcb_PrimitivePour.getAll", BUILTIN_SNAPSHOT_PCB_JS)
+        self.assertIn("board_w", BUILTIN_SNAPSHOT_PCB_JS)
+        self.assertIn("layer_count", BUILTIN_SNAPSHOT_PCB_JS)
+
+        # 3) Legacy mixed multi-page sch_snapshot (sheet_count=3 where inactive-page components have pins: [])
+        #    MUST filter out inactive-page ghosts so SCH-L01/SCH-L03 never falsely collide Page 1 with Page 3!
+        mixed_sch = {
+            "sheet_count": 3,
+            "sheet_bbox": [25, 25, 1630, 1145],
+            "title_block_bbox": [1155, 25, 1630, 175],
+            "components": [
+                {"designator": "U1", "x": 200, "y": 900, "bbox": [180, 880, 220, 920], "pins": []},  # Page 1 ghost!
+                {"designator": "U5", "x": 200, "y": 900, "bbox": [180, 880, 220, 920], "pins": [{"num": "1", "x": 180, "y": 900}]},  # Page 3 active!
+            ],
+            "rectangles": [{"x": 100, "y": 980, "width": 240, "height": 180, "lineType": 0}],
+            "texts": [{"x": 115, "y": 960, "content": "音频功放"}],
+            "wires": [{"id": "w1", "net": "SIG", "line": [140, 900, 180, 900]}],
+            "net_flags": [],
+            "net_labels": [],
+        }
+        rep = check_schematic_layout(mixed_sch)
+        self.assertFalse(any(e["code"] in ("SCH-L01", "SCH-L03") for e in rep["errors"]), rep["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()
