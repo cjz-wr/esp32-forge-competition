@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 GRID_MIL = 20.0
 TOP = 0
 BOT = 1
+IN2 = 2  # 6-Layer Inner2 (JLCEDA Layer 16) shielded signal expressway between L15(GND) and L17(+3V3)!
 
 
 def pad_half_extents(size_spec: Any, rot: float = 0.0) -> Tuple[float, float]:
@@ -189,7 +190,7 @@ def _chamfer_right_angles(
     segs = [s for s in segs if not s.get("_dead")]
 
     def chamfer_clear(x1: float, y1: float, x2: float, y2: float, lay: int, net: str, width: float, ignore_ids: Set[int]) -> bool:
-        lay_idx = TOP if lay == 1 else BOT
+        lay_idx = TOP if lay == 1 else (BOT if lay == 2 else IN2)
         req_pad = width / 2.0 + clearance_mil
         for p in enriched_pads:
             if lay_idx not in p["layers"]:
@@ -309,19 +310,26 @@ def _attach_stackup_meta(
     if eff_layers >= 4:
         pwr_nets = _resolve_inner_power_nets(pads, layers=eff_layers, inner_power_net=inner_power_net)
         pwr1 = pwr_nets[0] if pwr_nets else "GND"
-        inner_planes: List[Dict[str, Any]] = [
-            {"layer": 15, "net": "GND"},
-            {"layer": 16, "net": pwr1},
-        ]
         if eff_layers == 6:
-            pwr2 = pwr_nets[1] if len(pwr_nets) >= 2 else pwr1
-            inner_planes.extend([
-                {"layer": 17, "net": pwr2},
+            # Gold-standard 6-Layer EMI/SI stackup (Sig / GND / Sig / PWR / GND / Sig):
+            # L1=Top Signal, L15=GND, L16=Inner2 Signal (shielded!), L17=Primary Power (+3V3), L18=GND, L2=Bottom Signal
+            inner_planes: List[Dict[str, Any]] = [
+                {"layer": 15, "net": "GND"},
+                {"layer": 17, "net": pwr1},
                 {"layer": 18, "net": "GND"},
-            ])
+            ]
+            plan["signal_layers"] = [1, 16, 2]
+        else:
+            inner_planes = [
+                {"layer": 15, "net": "GND"},
+                {"layer": 16, "net": pwr1},
+            ]
+            plan["signal_layers"] = [1, 2]
         plan["inner_power_net"] = pwr1
-        plan["inner_power_nets"] = list(pwr_nets)
+        plan["inner_power_nets"] = [pwr1] if (eff_layers == 6 and pwr1 != "GND") else list(pwr_nets)
         plan["inner_planes"] = inner_planes
+    else:
+        plan["signal_layers"] = [1, 2]
     return plan
 
 
@@ -356,16 +364,8 @@ def _resolve_inner_power_nets(pads: List[Dict[str, Any]], layers: int, inner_pow
 
     if not primary:
         return []
-    if eff_layers == 4:
-        return [primary]
-
-    # 6-layer dual-rail inner power planes: L15=GND, L16=primary (+3V3), L17=secondary (+5V/VBUS/VCC_4V/+1V8), L18=GND
-    if len(explicit_list) >= 2:
-        return [primary, explicit_list[1]]
-    others = [(k, cnt) for k, cnt in rail_counts.items() if k != primary and cnt >= 3]
-    if others:
-        others.sort(key=lambda kv: (-kv[1], kv[0]))
-        return [primary, others[0][0]]
+    # Both 4L (L16=pwr1) and 6L (L15=GND, L16=Inner2 Signal, L17=pwr1, L18=GND) dedicate 1 solid inner power plane
+    # so 6L gains a full shielded 3rd signal layer on L16 instead of wasting a whole copper plane on a tiny 3-pad rail!
     return [primary]
 
 
@@ -458,7 +458,9 @@ def route_pcb_from_pads(
                     inner_power_net=inner_power_net,
                 )
             # Fast-stop guard: stop burning minutes when consecutive rip-up passes stop reducing failures or time budget expires!
-            if no_improve_streak >= 2 or (pass_idx >= 1 and (time.time() - t_route_start) > 45.0):
+            # When actively converging near zero failures (<= 12 fails & still improving), grant up to 110s so the last rip-up pass can hit 0!
+            time_budget = 110.0 if (cur_fail <= 12 and no_improve_streak == 0) else 45.0
+            if no_improve_streak >= 2 or (pass_idx >= 1 and (time.time() - t_route_start) > time_budget):
                 break
             # Rip-up-and-reroute: promote failed signal nets AND failed plane-stitch pads (inner power rails & GND)!
             new_promoted = []
@@ -532,6 +534,8 @@ def _route_pcb_single_pass(
 ) -> Dict[str, Any]:
     g_mil = float(grid_mil)
     is_6l = int(layers) >= 6
+    n_sig_layers = 3 if is_6l else 2
+    sig_layer_ids = (TOP, BOT, IN2) if is_6l else (TOP, BOT)
     use_6l_microvia = is_6l and bool(allow_microvia)
     nx = int(board_w // g_mil) + 1
     ny = int(board_h // g_mil) + 1
@@ -542,9 +546,14 @@ def _route_pcb_single_pass(
     for idx, p in enumerate(pads):
         hw, hh = pad_half_extents(p.get("size"), p.get("rot", 0.0))
         layer_id = int(p.get("layer", 1))
-        layers = {TOP, BOT} if layer_id == 12 else ({BOT} if layer_id == 2 else {TOP})
+        if layer_id == 12:
+            pad_layers = set(sig_layer_ids)
+        elif layer_id == 2:
+            pad_layers = {BOT}
+        else:
+            pad_layers = {TOP}
         raw_shape = str(p.get("size", [""])[0]).upper() if isinstance(p.get("size"), list) and p.get("size") else ""
-        is_tht_pad = (TOP in layers and BOT in layers)
+        is_tht_pad = (TOP in pad_layers and BOT in pad_layers)
         is_slot_tht = is_tht_pad and (raw_shape in {"OVAL", "SLOT"} or str(p.get("num", "")).upper() == "NPTH")
         item = {
             "idx": idx,
@@ -555,7 +564,7 @@ def _route_pcb_single_pass(
             "y": float(p["y"]),
             "hw": hw,
             "hh": hh,
-            "layers": layers,
+            "layers": pad_layers,
             "is_slot_tht": is_slot_tht,
             "is_shell_ko": False,
         }
@@ -585,13 +594,13 @@ def _route_pcb_single_pass(
                     "y": (sy0 + sy1) / 2.0,
                     "hw": (sx1 - sx0) / 2.0,
                     "hh": (sy1 - sy0) / 2.0,
-                    "layers": {TOP, BOT},
+                    "layers": set(sig_layer_ids),
                     "is_slot_tht": False,
                     "is_shell_ko": True,
                 })
 
     # Precompute static pad obstacle map: cell -> set of blocking net names (or "__NC__" for netless pads)
-    pad_owners: List[List[List[Set[str]]]] = [[ [set() for _ in range(ny)] for _ in range(nx)] for _ in range(2)]
+    pad_owners: List[List[List[Set[str]]]] = [[[set() for _ in range(ny)] for _ in range(nx)] for _ in range(n_sig_layers)]
     pad_via_block: List[List[Set[str]]] = [[set() for _ in range(ny)] for _ in range(nx)]
     tht_via_block: List[List[bool]] = [[False] * ny for _ in range(nx)]
 
@@ -630,9 +639,9 @@ def _route_pcb_single_pass(
                     tht_via_block[gx][gy] = True
 
     # Dynamic occupancy: track_owner, halo_owners, wide_track_cells, and O(1) via_wide_halo (for wide power rails)
-    track_owner: List[List[List[Optional[str]]]] = [[[None] * ny for _ in range(nx)] for _ in range(2)]
-    halo_owners: List[List[List[Set[str]]]] = [[[set() for _ in range(ny)] for _ in range(nx)] for _ in range(2)]
-    wide_track_cells: List[List[List[Optional[str]]]] = [[[None] * ny for _ in range(nx)] for _ in range(2)]
+    track_owner: List[List[List[Optional[str]]]] = [[[None] * ny for _ in range(nx)] for _ in range(n_sig_layers)]
+    halo_owners: List[List[List[Set[str]]]] = [[[set() for _ in range(ny)] for _ in range(nx)] for _ in range(n_sig_layers)]
+    wide_track_cells: List[List[List[Optional[str]]]] = [[[None] * ny for _ in range(nx)] for _ in range(n_sig_layers)]
     via_wide_halo: List[List[Set[str]]] = [[set() for _ in range(ny)] for _ in range(nx)]
     via_cells: Set[Tuple[int, int]] = set()
     via_owner: Dict[Tuple[int, int], str] = {}
@@ -709,7 +718,7 @@ def _route_pcb_single_pass(
         pv = pad_via_block[gx][gy]
         if pv and any(o != net for o in pv):
             return False
-        if not cell_allowed(TOP, gx, gy, net) or not cell_allowed(BOT, gx, gy, net):
+        if not all(cell_allowed(lay_v, gx, gy, net) for lay_v in sig_layer_ids):
             return False
         # Exact circular clearance for 22mil via: 28.0mil via-to-via ((2,2)=28.28mil -> 6.28mil >= 6mil!),
         # 15.0mil to 5.8mil signals on 10mil grid ((2,0)=20.0mil -> 20-11-2.9 = 6.1mil > 6.0mil!),
@@ -725,24 +734,24 @@ def _route_pcb_single_pass(
                 if not (0 <= nx_ < nx and 0 <= ny_ < ny):
                     continue
                 if dist_m <= wide_via_clr:
-                    for lay_v in (TOP, BOT):
+                    for lay_v in sig_layer_ids:
                         wo_v = wide_track_cells[lay_v][nx_][ny_]
                         if wo_v is not None and wo_v != net:
                             return False
                 if dist_m <= sig_via_clr:
-                    for lay_v in (TOP, BOT):
+                    for lay_v in sig_layer_ids:
                         to_v = track_owner[lay_v][nx_][ny_]
                         if to_v is not None and to_v != net:
                             return False
                 if tight_plane_stitch:
                     if dist_m <= (9.5 if is_6l else 12.0):
-                        for lay_v in (TOP, BOT):
+                        for lay_v in sig_layer_ids:
                             po_v = pad_owners[lay_v][nx_][ny_]
                             if po_v and any(o != net for o in po_v):
                                 return False
                 else:
                     if dist_m <= (11.5 if is_6l else (14.5 if g_mil <= 10.5 else 16.0)):
-                        if not cell_allowed(TOP, nx_, ny_, net) or not cell_allowed(BOT, nx_, ny_, net):
+                        if not all(cell_allowed(lay_v, nx_, ny_, net) for lay_v in sig_layer_ids):
                             return False
         vx_m, vy_m = gx * g_mil, gy * g_mil
         bx_m, by_m = int(vx_m // 50.0), int(vy_m // 50.0)
@@ -826,8 +835,8 @@ def _route_pcb_single_pass(
                     continue
                 dm = math.hypot(nx_ * g_mil - vx, ny_ * g_mil - vy) if is_offgrid else (math.hypot(dx, dy) * g_mil)
                 if dm <= sig_halo_r:
-                    halo_owners[TOP][nx_][ny_].add(net)
-                    halo_owners[BOT][nx_][ny_].add(net)
+                    for lay_v in sig_layer_ids:
+                        halo_owners[lay_v][nx_][ny_].add(net)
                 if dm <= wide_clr:
                     via_wide_halo[nx_][ny_].add(net)
 
@@ -908,26 +917,114 @@ def _route_pcb_single_pass(
         if _cnt >= 2 and (_du.startswith(("USB", "J", "CN", "CON", "TYPEC", "P"))):
             _fine_des.add(_des)
 
-    usb_smd_cands = [
-        p for p in enriched
-        if (str(p["des"]).upper().startswith("USB") or str(p["des"]) in _fine_des)
-        and BOT not in p["layers"]
-        and p["net"]
-        and p["net"] != "GND"
-        and min(p["hw"], p["hh"]) <= 18.0
-    ]
-    usb_fanout_map: Dict[int, Tuple[int, int, List[Tuple[float, float, float, float, int, float]]]] = {}
-    if usb_smd_cands:
+    def _segs_clear_of_foreign_tracks(
+        segs_chk: List[Tuple[float, float, float, float, int, float]],
+        net: str,
+        min_clr: float,
+    ) -> bool:
+        for (ax1, ay1, ax2, ay2, _lay, aw) in segs_chk:
+            bx0 = int((min(ax1, ax2) - min_clr - aw - 5.0) // 50.0)
+            bx1 = int((max(ax1, ax2) + min_clr + aw + 5.0) // 50.0)
+            by0 = int((min(ay1, ay2) - min_clr - aw - 5.0) // 50.0)
+            by1 = int((max(ay1, ay2) + min_clr + aw + 5.0) // 50.0)
+            for bx in range(bx0, bx1 + 1):
+                for by in range(by0, by1 + 1):
+                    for (t_net, sx1, sy1, sx2, sy2, sw) in track_buckets.get((bx, by), ()):
+                        if t_net == net:
+                            continue
+                        if _seg_to_seg_dist(ax1, ay1, ax2, ay2, sx1, sy1, sx2, sy2) < (aw + sw) * 0.5 + min_clr:
+                            return False
+        return True
+
+    # Group fine-pitch connectors strictly PER DESIGNATOR so separate connectors on different board edges
+    # (e.g. USB1 bottom-left, J1 40P FPC bottom, J2 24P FPC right, J3 TF top-right) NEVER merge into one giant span!
+    conn_groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for p in enriched:
+        if (
+            (str(p["des"]).upper().startswith("USB") or str(p["des"]) in _fine_des)
+            and BOT not in p["layers"]
+            and p["net"]
+            and p["net"] != "GND"
+            and min(p["hw"], p["hh"]) <= 18.0
+        ):
+            conn_groups[str(p["des"])].append(p)
+
+    usb_fanout_map: Dict[int, Tuple[int, int, int, List[Tuple[float, float, float, float, int, float]]]] = {}
+    _conn_clr = clr_fine if is_6l else 5.8
+    for _conn_des in sorted(conn_groups.keys()):
+        usb_smd_cands = conn_groups[_conn_des]
+        if not usb_smd_cands:
+            continue
         span_x = max(p["x"] for p in usb_smd_cands) - min(p["x"] for p in usb_smd_cands)
         span_y = max(p["y"] for p in usb_smd_cands) - min(p["y"] for p in usb_smd_cands)
+        is_multi_fpc = len(usb_smd_cands) > 8
         if span_x >= span_y:
             # Horizontal pin row (bottom or top edge)
             usb_top_pads = sorted(usb_smd_cands, key=lambda item: item["x"])
             avg_y = sum(p["y"] for p in usb_top_pads) / len(usb_top_pads)
             y_dir = 1.0 if avg_y <= board_h * 0.55 else -1.0
             edge_y = max(p["y"] + p["hh"] for p in usb_top_pads) if y_dir > 0 else min(p["y"] - p["hh"] for p in usb_top_pads)
-            # On fine 10-12mil grids (e.g. dense 4L boards with W5500 above USB1), use compact 24/20mil fanout depths
-            # so USB1 arms stay within 2.6mm of USB1 and NEVER shoot 6mm up into neighboring ICs!
+            if is_multi_fpc:
+                # Compact 3-ring straight-out staggered fanout for 10..40P FPC connectors (<= 1.8mm depth, ZERO sideways arms!)
+                fpc_stem_w = fine_stem_w if is_6l else 5.2
+                for rank, up in enumerate(usb_top_pads):
+                    is_pwr_p = _is_power_rail(up["net"])
+                    stem_w = (8.0 if not is_6l else 5.2) if is_pwr_p else fpc_stem_w
+                    ring = rank % 3
+                    reach = 22.0 + ring * 24.0
+                    ty_nom = max(40.0, min(route_keepout_y - 30.0, round((edge_y + y_dir * reach) / g_mil) * g_mil))
+                    tx_nom = max(40.0, min(board_w - 40.0, round(up["x"] / g_mil) * g_mil))
+                    skip_tip = max(up["hw"], up["hh"]) + 3.0
+                    chosen_fpc = None
+                    for dy_try in (0.0, y_dir * g_mil, -y_dir * g_mil, y_dir * 2 * g_mil, y_dir * 3 * g_mil):
+                        for dx_try in (0.0, g_mil, -g_mil):
+                            ctx = max(40.0, min(board_w - 40.0, tx_nom + dx_try))
+                            cty = max(40.0, min(route_keepout_y - 30.0, ty_nom + dy_try))
+                            if y_dir > 0 and cty < edge_y + 14.0:
+                                continue
+                            if y_dir < 0 and cty > edge_y - 14.0:
+                                continue
+                            cgx, cgy = int(round(ctx / g_mil)), int(round(cty / g_mil))
+                            if not cell_allowed(TOP, cgx, cgy, up["net"], allow_keepout=True):
+                                continue
+                            cand_segs: List[Tuple[float, float, float, float, int, float]] = [(up["x"], up["y"], up["x"], cty, TOP, stem_w)]
+                            if abs(up["x"] - ctx) > 0.1:
+                                cand_segs.append((up["x"], cty, ctx, cty, TOP, stem_w))
+                            ok_s = True
+                            for idx_s, s in enumerate(cand_segs):
+                                if not segment_clear_of_foreign_pads(s[0], s[1], s[2], s[3], TOP, up["net"], s[5], skip_start_halo_mil=(skip_tip if idx_s == 0 else 0.0), check_halo=False):
+                                    ok_s = False
+                                    break
+                                if not segment_clear_of_foreign_vias(s[0], s[1], s[2], s[3], up["net"], s[5]):
+                                    ok_s = False
+                                    break
+                            if ok_s and _segs_clear_of_foreign_tracks(cand_segs, up["net"], _conn_clr):
+                                chosen_fpc = (ctx, cty, cgx, cgy, cand_segs)
+                                break
+                        if chosen_fpc is not None:
+                            break
+                    if chosen_fpc is None:
+                        continue
+                    tx, ty, gx, gy, segs = chosen_fpc
+                    entry_lay = TOP
+                    if has_inner_planes and ring in (1, 2) and via_allowed(gx, gy, up["net"]):
+                        vias_out.append({"net": up["net"], "x": tx, "y": ty, "hole": via_hole, "diameter": via_od})
+                        mark_via_cell(gx, gy, up["net"])
+                        entry_lay = IN2 if (is_6l and ring == 2) else BOT
+                    usb_fanout_map[up["idx"]] = (entry_lay, gx, gy, segs)
+                    for s in segs:
+                        _index_track_bucket(up["net"], s[0], s[1], s[2], s[3], s[5])
+                        steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
+                        for k in range(steps_s + 1):
+                            tt = k / steps_s
+                            sx = int(round((s[0] + (s[2] - s[0]) * tt) / g_mil))
+                            sy = int(round((s[1] + (s[3] - s[1]) * tt) / g_mil))
+                            if 0 <= sx < nx and 0 <= sy < ny:
+                                track_owner[TOP][sx][sy] = up["net"]
+                                halo_owners[TOP][sx][sy].add(up["net"])
+                    mark_track_cell(entry_lay, gx, gy, up["net"], wide=False)
+                continue
+            # Compact symmetric butterfly fanout (<= 8 signal pads, e.g. USB-C)
             usb_base_off = 24.0 if g_mil <= 12.0 else 55.0
             usb_step_y = 20.0 if g_mil <= 12.0 else 40.0
             usb_mid_bump = 20.0 if g_mil <= 12.0 else 60.0
@@ -937,60 +1034,68 @@ def _route_pcb_single_pass(
             mid_idx = len(usb_top_pads) // 2
             min_ux = min(p["x"] for p in usb_top_pads)
             max_ux = max(p["x"] for p in usb_top_pads)
-            used_fanout_ys: List[Tuple[float, str]] = []
             for rank, up in enumerate(usb_top_pads):
                 if rank < mid_idx:
                     depth = rank
                     ty = base_ty + y_dir * (depth * usb_step_y + (usb_mid_side if rank == mid_idx - 1 else 0.0))
-                    # Always exit completely PAST the leftmost USB pin so no arm terminates above another pin's vertical stem!
                     tx_nom = min(up["x"] - (mid_idx - rank) * usb_step_x, min_ux - 24.0 - (mid_idx - 1 - rank) * 20.0)
                     tx = math.floor(tx_nom / g_mil) * g_mil
                 else:
                     depth = (len(usb_top_pads) - 1) - rank
                     ty = base_ty + y_dir * (depth * usb_step_y + (usb_mid_bump if rank == mid_idx else usb_mid_side if rank == mid_idx + 1 else 0.0))
-                    # Always exit completely PAST the rightmost USB pin!
                     tx_nom = max(up["x"] + (rank - mid_idx + 1) * usb_step_x, max_ux + 24.0 + (rank - mid_idx) * 20.0)
                     tx = math.ceil(tx_nom / g_mil) * g_mil
                 tx = max(40.0, min(board_w - 40.0, tx))
-                ty = max(40.0, min(antenna_keepout_y - 40.0, ty))
+                ty = max(40.0, min(route_keepout_y - 40.0, ty))
                 gx, gy = int(round(tx / g_mil)), int(round(ty / g_mil))
                 is_vbus = _is_power_rail(up["net"])
-                stem_w = 8.0 if is_vbus else 5.2
-                arm_w = min(eff_power_w, 10.0) if (is_vbus and g_mil <= 10.5) else (eff_power_w if is_vbus else 5.2)
-                # If nominal fanout tip OR horizontal arm grazes a nearby component's pad (e.g. L1_1 above USB1!),
-                # nudge (tx, ty) to the closest clear grid cell whose ENTIRE stem + arm stays >=6mil clear!
-                if not (cell_allowed(TOP, gx, gy, up["net"], allow_keepout=True) and segment_clear_of_foreign_pads(up["x"], up["y"], up["x"], ty, TOP, up["net"], stem_w) and segment_clear_of_foreign_pads(up["x"], ty, tx, ty, TOP, up["net"], arm_w)):
-                    found_clear = False
+                stem_w = 8.0 if is_vbus else (fine_stem_w if is_6l else 5.2)
+                arm_w = min(eff_power_w, 10.0) if (is_vbus and g_mil <= 10.5) else (eff_power_w if is_vbus else (fine_stem_w if is_6l else 5.2))
+                skip_tip = max(up["hw"], up["hh"]) + 3.0
+
+                def _usb_h_ok(ctx: float, cty: float, cgx: int, cgy: int) -> bool:
+                    if not cell_allowed(TOP, cgx, cgy, up["net"], allow_keepout=True):
+                        return False
+                    c_segs = [(up["x"], up["y"], up["x"], cty, TOP, stem_w)]
+                    if abs(up["x"] - ctx) > 0.1:
+                        c_segs.append((up["x"], cty, ctx, cty, TOP, arm_w))
+                    for idx_s, s in enumerate(c_segs):
+                        if not segment_clear_of_foreign_pads(s[0], s[1], s[2], s[3], TOP, up["net"], s[5], skip_start_halo_mil=(skip_tip if idx_s == 0 else 0.0)):
+                            return False
+                        if not segment_clear_of_foreign_vias(s[0], s[1], s[2], s[3], up["net"], s[5]):
+                            return False
+                    return _segs_clear_of_foreign_tracks(c_segs, up["net"], _conn_clr)
+
+                found_clear = _usb_h_ok(tx, ty, gx, gy)
+                if not found_clear:
                     for dy_try in (0.0, -y_dir * g_mil, y_dir * g_mil, -y_dir * 2 * g_mil, y_dir * 2 * g_mil, -y_dir * 3 * g_mil, y_dir * 3 * g_mil, -y_dir * 4 * g_mil):
                         for dx_try in (0.0, g_mil, -g_mil, 2 * g_mil, -2 * g_mil, 3 * g_mil, -3 * g_mil):
                             ctx = max(40.0, min(board_w - 40.0, tx + dx_try))
-                            cty = max(40.0, min(antenna_keepout_y - 40.0, ty + dy_try))
-                            if y_dir > 0 and cty < edge_y + 20.0:
+                            cty = max(40.0, min(route_keepout_y - 40.0, ty + dy_try))
+                            if y_dir > 0 and cty < edge_y + 18.0:
                                 continue
-                            if y_dir < 0 and cty > edge_y - 20.0:
+                            if y_dir < 0 and cty > edge_y - 18.0:
                                 continue
                             cgx, cgy = int(round(ctx / g_mil)), int(round(cty / g_mil))
-                            if cell_allowed(TOP, cgx, cgy, up["net"], allow_keepout=True) and segment_clear_of_foreign_pads(up["x"], up["y"], up["x"], cty, TOP, up["net"], stem_w) and segment_clear_of_foreign_pads(up["x"], cty, ctx, cty, TOP, up["net"], arm_w):
+                            if _usb_h_ok(ctx, cty, cgx, cgy):
                                 tx, ty, gx, gy = ctx, cty, cgx, cgy
                                 found_clear = True
                                 break
                         if found_clear:
                             break
+                if not found_clear:
+                    continue
                 usb_entry_lay = TOP
-                # On 4L+ boards where BOT is pure signal, drop interleaved USB D- (DN/DM) fanout tips to BOT
-                # so ABAB interleaved Type-C pins (B7-A6-A7-B6) never cage each other on TOP!
                 unet_up = str(up["net"]).upper()
                 if has_inner_planes and (unet_up.endswith(("DN", "DM", "D-", "D_N")) or "USB_DN" in unet_up or "USB_DM" in unet_up):
                     if via_allowed(gx, gy, up["net"]):
                         vias_out.append({"net": up["net"], "x": tx, "y": ty, "hole": via_hole, "diameter": via_od})
                         mark_via_cell(gx, gy, up["net"])
                         usb_entry_lay = BOT
-                used_fanout_ys.append((ty, up["net"]))
                 segs = [(up["x"], up["y"], up["x"], ty, TOP, stem_w)]
                 if abs(up["x"] - tx) > 0.1:
                     segs.append((up["x"], ty, tx, ty, TOP, arm_w))
-                usb_fanout_map[up["idx"]] = (usb_entry_lay, gx, gy, segs)  # type: ignore[assignment]
-                # Mark immediately so subsequent USB pins never nudge onto this pin's arm!
+                usb_fanout_map[up["idx"]] = (usb_entry_lay, gx, gy, segs)
                 for s in segs:
                     _index_track_bucket(up["net"], s[0], s[1], s[2], s[3], s[5])
                     steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
@@ -1015,47 +1120,132 @@ def _route_pcb_single_pass(
             avg_x = sum(p["x"] for p in usb_col_pads) / len(usb_col_pads)
             x_dir = 1.0 if avg_x <= board_w * 0.5 else -1.0
             edge_x = max(p["x"] + p["hw"] for p in usb_col_pads) if x_dir > 0 else min(p["x"] - p["hw"] for p in usb_col_pads)
-            base_tx = (math.ceil((edge_x + 55.0) / g_mil) if x_dir > 0 else math.floor((edge_x - 55.0) / g_mil)) * g_mil
+            if is_multi_fpc:
+                # Compact 3-ring straight-out staggered fanout for vertical 10..40P FPC connectors (supports 2-row zigzag!)
+                fpc_stem_w = fine_stem_w if is_6l else 5.2
+                for rank, up in enumerate(usb_col_pads):
+                    is_pwr_p = _is_power_rail(up["net"])
+                    stem_w = (8.0 if not is_6l else 5.2) if is_pwr_p else fpc_stem_w
+                    ring = rank % 3
+                    reach = 22.0 + ring * 24.0
+                    tx_nom = max(40.0, min(board_w - 40.0, round((edge_x + x_dir * reach) / g_mil) * g_mil))
+                    ty_nom = max(40.0, min(route_keepout_y - 30.0, round(up["y"] / g_mil) * g_mil))
+                    skip_tip = max(up["hw"], up["hh"]) + 3.0
+                    chosen_fpc = None
+                    for dx_try in (0.0, x_dir * g_mil, -x_dir * g_mil, x_dir * 2 * g_mil, x_dir * 3 * g_mil):
+                        for dy_try in (0.0, g_mil, -g_mil):
+                            ctx = max(40.0, min(board_w - 40.0, tx_nom + dx_try))
+                            cty = max(40.0, min(route_keepout_y - 30.0, ty_nom + dy_try))
+                            if x_dir > 0 and ctx < edge_x + 14.0:
+                                continue
+                            if x_dir < 0 and ctx > edge_x - 14.0:
+                                continue
+                            cgx, cgy = int(round(ctx / g_mil)), int(round(cty / g_mil))
+                            if not cell_allowed(TOP, cgx, cgy, up["net"], allow_keepout=True):
+                                continue
+                            cand_segs = [(up["x"], up["y"], ctx, up["y"], TOP, stem_w)]
+                            if abs(up["y"] - cty) > 0.1:
+                                cand_segs.append((ctx, up["y"], ctx, cty, TOP, stem_w))
+                            ok_s = True
+                            for idx_s, s in enumerate(cand_segs):
+                                if not segment_clear_of_foreign_pads(s[0], s[1], s[2], s[3], TOP, up["net"], s[5], skip_start_halo_mil=(skip_tip if idx_s == 0 else 0.0), check_halo=False):
+                                    ok_s = False
+                                    break
+                                if not segment_clear_of_foreign_vias(s[0], s[1], s[2], s[3], up["net"], s[5]):
+                                    ok_s = False
+                                    break
+                            if ok_s and _segs_clear_of_foreign_tracks(cand_segs, up["net"], _conn_clr):
+                                chosen_fpc = (ctx, cty, cgx, cgy, cand_segs)
+                                break
+                        if chosen_fpc is not None:
+                            break
+                    if chosen_fpc is None:
+                        continue
+                    tx, ty, gx, gy, segs = chosen_fpc
+                    entry_lay = TOP
+                    if has_inner_planes and ring in (1, 2) and via_allowed(gx, gy, up["net"]):
+                        vias_out.append({"net": up["net"], "x": tx, "y": ty, "hole": via_hole, "diameter": via_od})
+                        mark_via_cell(gx, gy, up["net"])
+                        entry_lay = IN2 if (is_6l and ring == 2) else BOT
+                    usb_fanout_map[up["idx"]] = (entry_lay, gx, gy, segs)
+                    for s in segs:
+                        _index_track_bucket(up["net"], s[0], s[1], s[2], s[3], s[5])
+                        steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
+                        for k in range(steps_s + 1):
+                            tt = k / steps_s
+                            sx = int(round((s[0] + (s[2] - s[0]) * tt) / g_mil))
+                            sy = int(round((s[1] + (s[3] - s[1]) * tt) / g_mil))
+                            if 0 <= sx < nx and 0 <= sy < ny:
+                                track_owner[TOP][sx][sy] = up["net"]
+                                halo_owners[TOP][sx][sy].add(up["net"])
+                    mark_track_cell(entry_lay, gx, gy, up["net"], wide=False)
+                continue
+            usb_base_off = 24.0 if g_mil <= 12.0 else 55.0
+            usb_step_x = 20.0 if g_mil <= 12.0 else 40.0
+            usb_mid_bump = 20.0 if g_mil <= 12.0 else 60.0
+            usb_mid_side = 10.0 if g_mil <= 12.0 else 20.0
+            usb_step_y = 34.0 if g_mil <= 12.0 else 58.0
+            base_tx = (math.ceil((edge_x + usb_base_off) / g_mil) if x_dir > 0 else math.floor((edge_x - usb_base_off) / g_mil)) * g_mil
             mid_idx = len(usb_col_pads) // 2
-            used_fanout_xs: List[Tuple[float, str]] = []
+            min_uy = min(p["y"] for p in usb_col_pads)
+            max_uy = max(p["y"] for p in usb_col_pads)
             for rank, up in enumerate(usb_col_pads):
                 if rank < mid_idx:
                     depth = rank
-                    tx = base_tx + x_dir * (depth * 40.0 + (20.0 if rank == mid_idx - 1 else 0.0))
-                    ty = math.floor((up["y"] - (mid_idx - rank) * 58.0) / g_mil) * g_mil
+                    tx = base_tx + x_dir * (depth * usb_step_x + (usb_mid_side if rank == mid_idx - 1 else 0.0))
+                    ty_nom = min(up["y"] - (mid_idx - rank) * usb_step_y, min_uy - 24.0 - (mid_idx - 1 - rank) * 20.0)
+                    ty = math.floor(ty_nom / g_mil) * g_mil
                 else:
                     depth = (len(usb_col_pads) - 1) - rank
-                    tx = base_tx + x_dir * (depth * 40.0 + (60.0 if rank == mid_idx else 20.0 if rank == mid_idx + 1 else 0.0))
-                    ty = math.ceil((up["y"] + (rank - mid_idx + 1) * 58.0) / g_mil) * g_mil
+                    tx = base_tx + x_dir * (depth * usb_step_x + (usb_mid_bump if rank == mid_idx else usb_mid_side if rank == mid_idx + 1 else 0.0))
+                    ty_nom = max(up["y"] + (rank - mid_idx + 1) * usb_step_y, max_uy + 24.0 + (rank - mid_idx) * 20.0)
+                    ty = math.ceil(ty_nom / g_mil) * g_mil
                 tx = max(40.0, min(board_w - 40.0, tx))
-                ty = max(40.0, min(antenna_keepout_y - 40.0, ty))
+                ty = max(40.0, min(route_keepout_y - 40.0, ty))
                 gx, gy = int(round(tx / g_mil)), int(round(ty / g_mil))
                 is_vbus = _is_power_rail(up["net"])
-                stem_w = 8.0 if is_vbus else 5.2
-                arm_w = min(eff_power_w, 10.0) if (is_vbus and g_mil <= 10.5) else (eff_power_w if is_vbus else 5.2)
-                if not cell_allowed(TOP, gx, gy, up["net"], allow_keepout=True):
-                    found_clear = False
+                stem_w = 8.0 if is_vbus else (fine_stem_w if is_6l else 5.2)
+                arm_w = min(eff_power_w, 10.0) if (is_vbus and g_mil <= 10.5) else (eff_power_w if is_vbus else (fine_stem_w if is_6l else 5.2))
+                skip_tip = max(up["hw"], up["hh"]) + 3.0
+
+                def _usb_v_ok(ctx: float, cty: float, cgx: int, cgy: int) -> bool:
+                    if not cell_allowed(TOP, cgx, cgy, up["net"], allow_keepout=True):
+                        return False
+                    c_segs = [(up["x"], up["y"], ctx, up["y"], TOP, stem_w)]
+                    if abs(up["y"] - cty) > 0.1:
+                        c_segs.append((ctx, up["y"], ctx, cty, TOP, arm_w))
+                    for idx_s, s in enumerate(c_segs):
+                        if not segment_clear_of_foreign_pads(s[0], s[1], s[2], s[3], TOP, up["net"], s[5], skip_start_halo_mil=(skip_tip if idx_s == 0 else 0.0)):
+                            return False
+                        if not segment_clear_of_foreign_vias(s[0], s[1], s[2], s[3], up["net"], s[5]):
+                            return False
+                    return _segs_clear_of_foreign_tracks(c_segs, up["net"], _conn_clr)
+
+                found_clear = _usb_v_ok(tx, ty, gx, gy)
+                if not found_clear:
                     for dx_try in (0.0, -x_dir * g_mil, x_dir * g_mil, -x_dir * 2 * g_mil, x_dir * 2 * g_mil, -x_dir * 3 * g_mil, -x_dir * 4 * g_mil):
                         for dy_try in (0.0, g_mil, -g_mil, 2 * g_mil, -2 * g_mil, 3 * g_mil, -3 * g_mil):
                             ctx = max(40.0, min(board_w - 40.0, tx + dx_try))
-                            cty = max(40.0, min(antenna_keepout_y - 40.0, ty + dy_try))
-                            if x_dir > 0 and ctx < edge_x + 20.0:
+                            cty = max(40.0, min(route_keepout_y - 40.0, ty + dy_try))
+                            if x_dir > 0 and ctx < edge_x + 18.0:
                                 continue
-                            if x_dir < 0 and ctx > edge_x - 20.0:
+                            if x_dir < 0 and ctx > edge_x - 18.0:
                                 continue
                             cgx, cgy = int(round(ctx / g_mil)), int(round(cty / g_mil))
-                            if cell_allowed(TOP, cgx, cgy, up["net"], allow_keepout=True) and segment_clear_of_foreign_pads(ctx, up["y"], ctx, cty, TOP, up["net"], arm_w):
+                            if _usb_v_ok(ctx, cty, cgx, cgy):
                                 tx, ty, gx, gy = ctx, cty, cgx, cgy
                                 found_clear = True
                                 break
                         if found_clear:
                             break
-                used_fanout_xs.append((tx, up["net"]))
+                if not found_clear:
+                    continue
                 segs = [(up["x"], up["y"], tx, up["y"], TOP, stem_w)]
                 if abs(up["y"] - ty) > 0.1:
                     segs.append((tx, up["y"], tx, ty, TOP, arm_w))
-                usb_fanout_map[up["idx"]] = (gx, gy, segs)
+                usb_fanout_map[up["idx"]] = (TOP, gx, gy, segs)
                 for s in segs:
+                    _index_track_bucket(up["net"], s[0], s[1], s[2], s[3], s[5])
                     steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
                     pad_r = max(1, int(math.ceil(14.0 / g_mil)))
                     for k in range(steps_s + 1):
@@ -1073,29 +1263,26 @@ def _route_pcb_single_pass(
                                     halo_owners[TOP][nx_][ny_].add(up["net"])
                 mark_track_cell(TOP, gx, gy, up["net"], wide=False)
 
-        # Mark exact stem cells (radius 0 on dense fine-pitch stems) and full halo at fanout tip (gx, gy)
-        for uidx, fval in usb_fanout_map.items():
-            if len(fval) == 4:
-                e_lay, gx, gy, segs = fval  # type: ignore[misc]
-            else:
-                gx, gy, segs = fval  # type: ignore[misc]
-                e_lay = TOP
-            unet = enriched[uidx]["net"]
-            for s in segs:
-                steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
-                for k in range(steps_s + 1):
-                    tt = k / steps_s
-                    sx = int(round((s[0] + (s[2] - s[0]) * tt) / g_mil))
-                    sy = int(round((s[1] + (s[3] - s[1]) * tt) / g_mil))
-                    if 0 <= sx < nx and 0 <= sy < ny:
-                        track_owner[TOP][sx][sy] = unet
-                        halo_owners[TOP][sx][sy].add(unet)
-            mark_track_cell(e_lay, gx, gy, unet, wide=False)
+    # Mark exact stem cells (radius 0 on dense fine-pitch stems) and full halo at fanout tip (gx, gy)
+    for uidx, fval in usb_fanout_map.items():
+        e_lay, gx, gy, segs = fval
+        unet = enriched[uidx]["net"]
+        for s in segs:
+            steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
+            for k in range(steps_s + 1):
+                tt = k / steps_s
+                sx = int(round((s[0] + (s[2] - s[0]) * tt) / g_mil))
+                sy = int(round((s[1] + (s[3] - s[1]) * tt) / g_mil))
+                if 0 <= sx < nx and 0 <= sy < ny:
+                    track_owner[TOP][sx][sy] = unet
+                    halo_owners[TOP][sx][sy].add(unet)
+        mark_track_cell(e_lay, gx, gy, unet, wide=False)
 
-    # 4-Sided Fine-Pitch IC Fanout (e.g., 0.4/0.5mm LQFP-48 W5500, QFN-32/48):
-    # Pre-fanout each side's dense signal pads outward into staggered clear grid tips (5.5mil stems, radius-0 stem marking)
-    # so adjacent 19.7mil-pitch pads NEVER seal each other off with 24mil halos!
+    # 4-Sided Fine-Pitch IC & Multi-Pin Module Fanout (e.g., 0.4/0.5mm LQFP-48 W5500, QFN-20 ES8311, 88P 1.0mm ESP32-P4-Module):
+    # Pre-fanout each side's dense signal pads outward into staggered clear grid tips (with alternating BOT vias on 4L/6L)
+    # so adjacent pads NEVER seal each other off with horizontal TOP walls!
     fine_ic_groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    _mod_ic_groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for _p in enriched:
         _du = str(_p["des"]).upper()
         if (
@@ -1105,13 +1292,19 @@ def _route_pcb_single_pass(
             and _p["net"] not in skip_surface_pwr_set
             and _p["idx"] not in usb_fanout_map
             and _du.startswith("U")
-            and min(_p["hw"], _p["hh"]) <= 8.5
         ):
-            fine_ic_groups[str(_p["des"])].append(_p)
+            if min(_p["hw"], _p["hh"]) <= 8.5:
+                fine_ic_groups[str(_p["des"])].append(_p)
+            elif is_6l and min(_p["hw"], _p["hh"]) <= 18.0:
+                _mod_ic_groups[str(_p["des"])].append(_p)
+    for _md, _mpads in _mod_ic_groups.items():
+        if len(_mpads) >= 24 and _md not in fine_ic_groups:
+            fine_ic_groups[_md] = _mpads
 
     for _ic_des, _ic_pads in fine_ic_groups.items():
         if len(_ic_pads) < 8:
             continue
+        is_coarse_mod = min(min(p["hw"], p["hh"]) for p in _ic_pads) > 8.5
         all_ic_pads = [p for p in enriched if str(p["des"]) == _ic_des and BOT not in p["layers"]]
         ic_cx = (min(p["x"] for p in all_ic_pads) + max(p["x"] for p in all_ic_pads)) / 2.0
         ic_cy = (min(p["y"] for p in all_ic_pads) + max(p["y"] for p in all_ic_pads)) / 2.0
@@ -1119,6 +1312,19 @@ def _route_pcb_single_pass(
         ic_max_x = max(p["x"] + p["hw"] for p in all_ic_pads)
         ic_min_y = min(p["y"] - p["hh"] for p in all_ic_pads)
         ic_max_y = max(p["y"] + p["hh"] for p in all_ic_pads)
+        # Check if this coarse multi-pin module has a wide empty hollow cavity (e.g. 88P ESP32-P4-Module, NO center thermal pad)
+        # so odd pins can fan INWARD to BOT vias while even pins fan OUTWARD on TOP — doubling pitch to 2.0mm on BOTH layers!
+        mod_in_x0, mod_in_x1 = ic_min_x + 95.0, ic_max_x - 95.0
+        mod_in_y0, mod_in_y1 = ic_min_y + 95.0, ic_max_y - 95.0
+        is_hollow_coarse_mod = (
+            is_coarse_mod
+            and (mod_in_x1 - mod_in_x0) >= 220.0
+            and (mod_in_y1 - mod_in_y0) >= 220.0
+            and not any(
+                (p["x"] + p["hw"] > mod_in_x0 and p["x"] - p["hw"] < mod_in_x1 and p["y"] + p["hh"] > mod_in_y0 and p["y"] - p["hh"] < mod_in_y1)
+                for p in enriched if TOP in p["layers"]
+            )
+        )
         sides: Dict[str, List[Dict[str, Any]]] = {"B": [], "T": [], "L": [], "R": []}
         for ip in _ic_pads:
             dx_c, dy_c = ip["x"] - ic_cx, ip["y"] - ic_cy
@@ -1133,14 +1339,33 @@ def _route_pcb_single_pass(
             s_pads.sort(key=(lambda it: it["x"]) if is_horiz else (lambda it: it["y"]))
             out_dir = 1.0 if s_key in ("T", "R") else -1.0
             mid_i = len(s_pads) // 2
-            # On 6L with 8/14mil vias & 4mil stems, use compact 3-ring straight-out staggered fanout (18/40/62mil = <=1.6mm!)
-            # so dense 26-pin-per-side 0.35mm QFN-104 escapes cleanly without colliding into neighboring passives!
-            use_6l_compact_rings = is_6l and len(s_pads) >= 6
+            side_coords = [ip["x"] if is_horiz else ip["y"] for ip in s_pads]
+            side_pitch = min((side_coords[i + 1] - side_coords[i] for i in range(len(side_coords) - 1)), default=20.0)
+            is_ultra_fine_side = (not is_coarse_mod) and side_pitch < 19.0
+            # On 6L, use compact staggered straight-out fanout for >= 6-pin sides, ultra-fine (<0.48mm) sides, AND 1.0mm multi-pin modules!
+            use_6l_compact_rings = is_6l and (is_coarse_mod or len(s_pads) >= 6 or (len(s_pads) >= 2 and is_ultra_fine_side))
             for rank, ip in enumerate(s_pads):
+                pin_dir = out_dir
                 if use_6l_compact_rings:
-                    ring = rank % 3
-                    reach = 18.0 + ring * 22.0
-                    lat_off = 0.0
+                    if is_coarse_mod:
+                        ring = rank % 2
+                        if is_hollow_coarse_mod and ring == 1:
+                            # Odd pins fan INWARD into the empty module cavity and drop straight to BOT via!
+                            pin_dir = -out_dir
+                            reach = 40.0
+                        else:
+                            reach = 32.0 + ring * 20.0
+                        lat_off = 0.0
+                    elif is_ultra_fine_side and len(s_pads) <= 6:
+                        # 0.4mm QFN (e.g. ES8311, 3-5 pins/side): 2-ring stagger (22/48mil) + slight outward spread to 20mil grid spacing
+                        # so even FREE 12/18mil vias fit with >= 28mil diagonal pitch and ZERO DRC errors!
+                        ring = rank % 2
+                        reach = 22.0 + ring * 26.0
+                        lat_off = (rank - (len(s_pads) - 1) / 2.0) * max(0.0, 21.0 - side_pitch)
+                    else:
+                        ring = rank % 3
+                        reach = 18.0 + ring * 22.0
+                        lat_off = 0.0
                 else:
                     lat_step = 20.0
                     if rank < mid_i:
@@ -1151,12 +1376,18 @@ def _route_pcb_single_pass(
                         lat_off = (rank - mid_i + 1) * lat_step
                     reach = 24.0 + depth * 14.0
                 if is_horiz:
-                    base_y = ic_max_y if out_dir > 0 else ic_min_y
-                    ty = max(36.0, min(route_keepout_y - 24.0, round((base_y + out_dir * reach) / g_mil) * g_mil))
+                    if pin_dir != out_dir:
+                        base_y = ip["y"] + pin_dir * ip["hh"]
+                    else:
+                        base_y = ic_max_y if out_dir > 0 else ic_min_y
+                    ty = max(36.0, min(route_keepout_y - 24.0, round((base_y + pin_dir * reach) / g_mil) * g_mil))
                     tx = max(36.0, min(board_w - 36.0, round((ip["x"] + lat_off) / g_mil) * g_mil))
                 else:
-                    base_x = ic_max_x if out_dir > 0 else ic_min_x
-                    tx = max(36.0, min(board_w - 36.0, round((base_x + out_dir * reach) / g_mil) * g_mil))
+                    if pin_dir != out_dir:
+                        base_x = ip["x"] + pin_dir * ip["hw"]
+                    else:
+                        base_x = ic_max_x if out_dir > 0 else ic_min_x
+                    tx = max(36.0, min(board_w - 36.0, round((base_x + pin_dir * reach) / g_mil) * g_mil))
                     ty = max(36.0, min(route_keepout_y - 24.0, round((ip["y"] + lat_off) / g_mil) * g_mil))
                 gx, gy = int(round(tx / g_mil)), int(round(ty / g_mil))
                 if not cell_allowed(TOP, gx, gy, ip["net"], allow_keepout=True):
@@ -1168,14 +1399,24 @@ def _route_pcb_single_pass(
                                     continue
                                 cgx, cgy = gx + ddx, gy + ddy
                                 ctx, cty = cgx * g_mil, cgy * g_mil
-                                if is_horiz and out_dir > 0 and cty < ic_max_y + 12.0:
-                                    continue
-                                if is_horiz and out_dir < 0 and cty > ic_min_y - 12.0:
-                                    continue
-                                if (not is_horiz) and out_dir > 0 and ctx < ic_max_x + 12.0:
-                                    continue
-                                if (not is_horiz) and out_dir < 0 and ctx > ic_min_x - 12.0:
-                                    continue
+                                if pin_dir == out_dir:
+                                    if is_horiz and out_dir > 0 and cty < ic_max_y + 12.0:
+                                        continue
+                                    if is_horiz and out_dir < 0 and cty > ic_min_y - 12.0:
+                                        continue
+                                    if (not is_horiz) and out_dir > 0 and ctx < ic_max_x + 12.0:
+                                        continue
+                                    if (not is_horiz) and out_dir < 0 and ctx > ic_min_x - 12.0:
+                                        continue
+                                else:
+                                    if is_horiz and pin_dir > 0 and cty < base_y + 16.0:
+                                        continue
+                                    if is_horiz and pin_dir < 0 and cty > base_y - 16.0:
+                                        continue
+                                    if (not is_horiz) and pin_dir > 0 and ctx < base_x + 16.0:
+                                        continue
+                                    if (not is_horiz) and pin_dir < 0 and ctx > base_x - 16.0:
+                                        continue
                                 if cell_allowed(TOP, cgx, cgy, ip["net"], allow_keepout=True):
                                     gx, gy, tx, ty = cgx, cgy, ctx, cty
                                     found_ic = True
@@ -1185,48 +1426,41 @@ def _route_pcb_single_pass(
                         if found_ic:
                             break
                 if cell_allowed(TOP, gx, gy, ip["net"], allow_keepout=True):
+                    ic_stem_w = sig_w_fine if is_coarse_mod else fine_stem_w
                     if is_horiz:
-                        segs = [(ip["x"], ip["y"], ip["x"], ty, TOP, fine_stem_w)]
+                        segs = [(ip["x"], ip["y"], ip["x"], ty, TOP, ic_stem_w)]
                         if abs(ip["x"] - tx) > 0.1:
-                            segs.append((ip["x"], ty, tx, ty, TOP, fine_stem_w))
+                            segs.append((ip["x"], ty, tx, ty, TOP, ic_stem_w))
                     else:
-                        segs = [(ip["x"], ip["y"], tx, ip["y"], TOP, fine_stem_w)]
+                        segs = [(ip["x"], ip["y"], tx, ip["y"], TOP, ic_stem_w)]
                         if abs(ip["y"] - ty) > 0.1:
-                            segs.append((tx, ip["y"], tx, ty, TOP, fine_stem_w))
+                            segs.append((tx, ip["y"], tx, ty, TOP, ic_stem_w))
                     stem_clear = True
                     skip_tip = (max(ip["hw"], ip["hh"]) + 3.0) if is_6l else 0.0
                     for idx_seg, s in enumerate(segs):
-                        if not segment_clear_of_foreign_pads(s[0], s[1], s[2], s[3], TOP, ip["net"], s[5], skip_start_halo_mil=(skip_tip if idx_seg == 0 else 0.0)):
+                        if not segment_clear_of_foreign_pads(s[0], s[1], s[2], s[3], TOP, ip["net"], s[5], skip_start_halo_mil=(skip_tip if idx_seg == 0 else 0.0), check_halo=(not is_ultra_fine_side and not is_coarse_mod)):
                             stem_clear = False
                             break
                         if not segment_clear_of_foreign_vias(s[0], s[1], s[2], s[3], ip["net"], s[5]):
                             stem_clear = False
                             break
-                        steps_chk = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
-                        for k_c in range(1, steps_chk + 1):
-                            tt_c = k_c / steps_chk
-                            cx_c = s[0] + (s[2] - s[0]) * tt_c
-                            cy_c = s[1] + (s[3] - s[1]) * tt_c
-                            if math.hypot(cx_c - ip["x"], cy_c - ip["y"]) < (13.0 if is_6l else 18.0):
-                                continue
-                            sx_c, sy_c = int(round(cx_c / g_mil)), int(round(cy_c / g_mil))
-                            if 0 <= sx_c < nx and 0 <= sy_c < ny:
-                                ho_c = halo_owners[TOP][sx_c][sy_c]
-                                if ho_c and any(o != ip["net"] for o in ho_c):
-                                    stem_clear = False
-                                    break
-                        if not stem_clear:
-                            break
+                    if stem_clear and not _segs_clear_of_foreign_tracks(segs, ip["net"], _conn_clr):
+                        stem_clear = False
                     if not stem_clear:
                         continue
                     # Drop odd-rank (or ring 1 & 2 on 6L!) fine-pitch IC pins to BOT via so TOP channels stay wide open!
                     entry_lay = TOP
-                    want_bot_drop = ((rank % 3) in (1, 2)) if use_6l_compact_rings else (rank % 2 == 1)
+                    if is_coarse_mod or (use_6l_compact_rings and is_ultra_fine_side and len(s_pads) <= 6):
+                        want_bot_drop = (rank % 2 == 1)
+                    elif use_6l_compact_rings:
+                        want_bot_drop = ((rank % 3) in (1, 2))
+                    else:
+                        want_bot_drop = (rank % 2 == 1)
                     if has_inner_planes and want_bot_drop and via_allowed(gx, gy, ip["net"]):
                         vias_out.append({"net": ip["net"], "x": tx, "y": ty, "hole": via_hole, "diameter": via_od})
                         mark_via_cell(gx, gy, ip["net"])
-                        entry_lay = BOT
-                    usb_fanout_map[ip["idx"]] = (entry_lay, gx, gy, segs)  # type: ignore[assignment]
+                        entry_lay = IN2 if (is_6l and (not is_coarse_mod) and (rank % 3 == 2)) else (IN2 if (is_6l and is_coarse_mod and (rank % 4 == 3)) else BOT)
+                    usb_fanout_map[ip["idx"]] = (entry_lay, gx, gy, segs)
                     for s in segs:
                         _index_track_bucket(ip["net"], s[0], s[1], s[2], s[3], s[5])
                         steps_s = max(1, int(math.hypot(s[2] - s[0], s[3] - s[1]) / (g_mil * 0.5)) + 1)
@@ -1394,8 +1628,8 @@ def _route_pcb_single_pass(
                 nxt = (l, nx_, ny_)
                 if nxt not in targets and not cell_allowed(l, nx_, ny_, net, wide=wide):
                     continue
-                # Prefer Horizontal on TOP, Vertical on BOT
-                step_cost = 10 if ((l == TOP and dy == 0) or (l == BOT and dx == 0)) else 15
+                # Prefer Horizontal on TOP & IN2, Vertical on BOT
+                step_cost = 10 if ((l in (TOP, IN2) and dy == 0) or (l == BOT and dx == 0)) else 15
                 if track_owner[l][nx_][ny_] == net:
                     step_cost = 1  # reuse own net trace cheaply!
                 ng = g + step_cost
@@ -1405,15 +1639,19 @@ def _route_pcb_single_pass(
                     heapq.heappush(pq, (ng + h(nxt), ng, nxt))
 
             # Via layer switch (never place a via inside a THT drill hole! 3.5x penalty on crystal nets to keep 0-via Top Layer!)
-            ol = 1 - l
-            nxt_v = (ol, x, y)
             via_cost = 160 if _is_crystal_net(net) else 45
-            if not tht_via_block[x][y] and (nxt_v in targets or via_allowed(x, y, net)):
-                ng = g + via_cost
-                if ng < g_score.get(nxt_v, 10**9):
-                    g_score[nxt_v] = ng
-                    came[nxt_v] = cur
-                    heapq.heappush(pq, (ng + h(nxt_v), ng, nxt_v))
+            if not tht_via_block[x][y]:
+                for ol in sig_layer_ids:
+                    if ol == l:
+                        continue
+                    nxt_v = (ol, x, y)
+                    vc = via_cost + (8 if ol == IN2 else 0)
+                    if via_owner.get((x, y)) == net or via_allowed(x, y, net):
+                        ng = g + vc
+                        if ng < g_score.get(nxt_v, 10**9):
+                            g_score[nxt_v] = ng
+                            came[nxt_v] = cur
+                            heapq.heappush(pq, (ng + h(nxt_v), ng, nxt_v))
         return None
 
     def emit_seg(net: str, lay: int, x1: float, y1: float, x2: float, y2: float, w: float) -> None:
@@ -1422,7 +1660,7 @@ def _route_pcb_single_pass(
         rx1, ry1, rx2, ry2 = round(x1, 2), round(y1, 2), round(x2, 2), round(y2, 2)
         tracks_out.append({
             "net": net,
-            "layer": 1 if lay == TOP else 2,
+            "layer": 1 if lay == TOP else (2 if lay == BOT else 16),
             "x1": rx1,
             "y1": ry1,
             "x2": rx2,
@@ -1864,8 +2102,8 @@ def _route_pcb_single_pass(
         # Connect pads incrementally (Prim-like MST growth; decoupling C* pads near connected ICs prioritized!)
         connected_nodes: Set[Tuple[int, int, int]] = {(escapes[0][0], escapes[0][1], escapes[0][2])}
         if TOP in escapes[0][3]["layers"] and BOT in escapes[0][3]["layers"]:
-            connected_nodes.add((TOP, escapes[0][1], escapes[0][2]))
-            connected_nodes.add((BOT, escapes[0][1], escapes[0][2]))
+            for lay_t in sig_layer_ids:
+                connected_nodes.add((lay_t, escapes[0][1], escapes[0][2]))
         remaining = escapes[1:]
         while remaining:
             # Pick remaining pad closest to any connected node (bias close decoupling caps C* within 15 grid steps first!)
@@ -1893,8 +2131,9 @@ def _route_pcb_single_pass(
                 # Multi-quadrant escape rescue (throttled to 15,000 expansions/cand so dead-end pins never burn minutes!)
                 alt_w = min(seg_w, sig_w_fine) if g_mil <= 10.5 else min(seg_w, 6.0)
                 extra_targets: Dict[Tuple[int, int, int], List[Tuple[float, float, float, float, int, float]]] = {}
-                if len(plist) == 2 and escapes[0][3]["idx"] not in usb_fanout_map:
-                    for al_t, agx_t, agy_t, asegs_t in find_escape_candidates(escapes[0][3], net, alt_w, max_cands=3):
+                _e0p = escapes[0][3]
+                if len(plist) == 2 and not (_e0p["idx"] in usb_fanout_map and min(_e0p["hw"], _e0p["hh"]) <= 8.5):
+                    for al_t, agx_t, agy_t, asegs_t in find_escape_candidates(_e0p, net, alt_w, max_cands=3):
                         tnode = (al_t, agx_t, agy_t)
                         if tnode not in connected_nodes:
                             extra_targets[tnode] = asegs_t
@@ -1904,7 +2143,7 @@ def _route_pcb_single_pass(
                     if path:
                         seg_w = alt_w
                         seg_wide = False
-                if not path and rp["idx"] not in usb_fanout_map:
+                if not path and not (rp["idx"] in usb_fanout_map and min(rp["hw"], rp["hh"]) <= 8.5):
                     for al_s, agx_s, agy_s, asegs_s in find_escape_candidates(rp, net, alt_w, max_cands=4):
                         if (al_s, agx_s, agy_s) == start:
                             continue
@@ -1936,10 +2175,11 @@ def _route_pcb_single_pass(
             for i in range(1, len(path)):
                 cur = path[i]
                 if cur[0] != prev[0]:
-                    # Flush current layer segment, place via (22mil OD / 12mil drill = 5mil annular ring >= JLC 4mil!)
+                    # Flush current layer segment, place via only if no same-net via already exists at (prev[1], prev[2])!
                     emit_seg(net, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, seg_w)
-                    vias_out.append({"net": net, "x": prev[1] * g_mil, "y": prev[2] * g_mil, "hole": via_hole, "diameter": via_od})
-                    mark_via_cell(prev[1], prev[2], net)
+                    if (prev[1], prev[2]) not in via_cells:
+                        vias_out.append({"net": net, "x": prev[1] * g_mil, "y": prev[2] * g_mil, "hole": via_hole, "diameter": via_od})
+                        mark_via_cell(prev[1], prev[2], net)
                     seg_start = cur
                 else:
                     # Check direction change
@@ -1954,8 +2194,8 @@ def _route_pcb_single_pass(
                 prev = cur
             emit_seg(net, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, seg_w)
             if TOP in rp["layers"] and BOT in rp["layers"]:
-                connected_nodes.add((TOP, rx, ry))
-                connected_nodes.add((BOT, rx, ry))
+                for lay_t in sig_layer_ids:
+                    connected_nodes.add((lay_t, rx, ry))
 
     # 4/6-Layer Inner Power Plane Via-Stitching for all remaining external SMD power pads (after signals!)
     for pnet in skip_surface_pwrs:
@@ -2146,6 +2386,16 @@ def _route_pcb_single_pass(
                 vias_out.append({"net": "GND", "x": bgx * g_mil, "y": boundary_gy * g_mil, "hole": 12, "diameter": via_od})
                 mark_via_cell(bgx, boundary_gy, "GND")
                 gnd_via_count += 1
+
+    # Final safety guard: strictly deduplicate any coincident same-coordinate vias (prevents JLCEDA Hole-to-Hole DRC!)
+    _seen_via_xy: Set[Tuple[float, float]] = set()
+    _dedup_vias: List[Dict[str, Any]] = []
+    for _v in vias_out:
+        _vk = (round(float(_v["x"]), 1), round(float(_v["y"]), 1))
+        if _vk not in _seen_via_xy:
+            _seen_via_xy.add(_vk)
+            _dedup_vias.append(_v)
+    vias_out = _dedup_vias
 
     tracks_smoothed, chamfer_count = _chamfer_right_angles(tracks_out, vias_out, enriched)
 

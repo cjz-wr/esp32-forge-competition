@@ -117,7 +117,7 @@ python <S>/scripts/parallel_prep.py --name "<板名>" --blocks esp32s3_core w550
 python <S>/scripts/eda_bridge.py lcsc-info --lcsc C311983 C962342
 # 2. 【推荐极速 2 条命令全链路（防多轮碎片思考，严禁手写任何 hardware/*.py 辅助脚本！）】
 python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>
-python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers 4  # 6 层板传 --layers 6（自动启用双电源内电层 + 4mil/8-14mil 小过孔 + 盘中孔）
+python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers 4  # 6 层板传 --layers 6（自动启用 3 信号层 Top/L16/Bot + L15/L18 双地 + L17 电源 + 4mil 走线与 12/18mil 免费券过孔）
 # 3. 仅当视觉检查发现局部微调需要时，使用 3 秒单步微调命令（无需重跑全链路）：
 python <S>/scripts/sch_builder.py move-group --blueprint hardware/pages/page_1.json --session <UUID> --group "<功能>" --dx 40 --dy 0 --pins-out hardware/pages/pins_1.json
 python <S>/scripts/pcb_placer.py move-group --blueprint hardware/pcb_blueprint.json --refs U4,C20 --dx-mm 4 --dy-mm 0 --out hardware/pcb_blueprint.json
@@ -147,7 +147,7 @@ python <S>/scripts/troubleshoot_tree.py query --code SHOWDANDLING FLAGTONET
 | `scripts/sch_placer.py` | **弱模型防心算原理图摆件与自动分页引擎**：`auto` 按真实 `pins.json` 符号外框自动推开拥挤件+引脚对齐+10 格吸附；`align`/`distribute` 对齐/等距分布；**`split-pages` 在器件 `>48` 颗时自动按功能区拆多张 A3 图纸并生成跨页同名网络标** |
 | `scripts/sch_autofix.py` | 0.2 秒原理图离线体检与自动修复（`--auto-fit` 自动把器件吸附 10 格、撑大蓝框防越界、自动升 A3） |
 | `scripts/pcb_builder.py` | 零手写 JS PCB 编译器（`layout` 同步网表/板框/定位孔 `MH1~MH4`/摆件/模块角标，支持 **`--layers 4/6`** 自动切换多层叠构；`apply-route` 写入走线/过孔/表层与 **`Inner1(L15)=GND` + `Inner2(L16)=PWR` 内电层避天线覆铜** + **`auto_silkscreen` 自动避焊盘位号** + 原生 DRC） |
-| `scripts/pcb_router.py` | 确定性 **2/4/6 层** 45° A* 路由器（去耦短回路优先、晶振顶层 0 过孔、拆线重布 + 救援限流早停；**6 层模式自动启用双电源内电层 `L16/L17` + 嘉立创免费 `4 mil` 线宽 / `8-14 mil` 小过孔 / `6-12 mil` 盘中孔 VIP + 3 环紧致交错扇出**；4 层内层 GND 零割裂 + 主电源内电层） |
+| `scripts/pcb_router.py` | 确定性 **2/4/6 层** 45° A* 路由器（去耦短回路优先、晶振顶层 0 过孔、按器件独立连接器扇出、空心模组内外双向扇出、拆线重布 + 救援限流早停；**6 层模式自动启用工业级 3 信号层叠构 `Top / L15(GND) / L16(内层信号) / L17(+3V3电源) / L18(GND) / Bottom` + 嘉立创免费 `4 mil` 线宽与 `12/18 mil` 免费券过孔**，可选 `--microvia` 解锁 `8/14 mil` 微孔与 `6/12 mil` 盘中孔） |
 | `scripts/quick_scaffold.py` / `quick_inspect.py` / `run_gate.py` | 1 秒 ESP32 脚手架起盘 / 1 秒 8 门禁体检导航 / 分阶段门禁总控（`pre-eda` / `post-sch` / `post-pcb` / `pre-delivery`） |
 | `scripts/validate_esp32_rules.py` | ESP32 17 条硬规则校验（`R001~R017`：引脚/电源/CC/强电/10×10cm/自动烧录/模块 3D 尺寸） |
 | `scripts/schematic_layout_checker.py` / `pcb_layout_checker.py` / `silkscreen_checker.py` / `check_jlcpcb_dfm.py` | 质量优先模式全量确定性检查器（`SCH-L01~L10`、`PCB-Q01~Q13` 含高速 SI/PI、`S001~S005` 丝印自动避让、嘉立创 DFM 总检） |

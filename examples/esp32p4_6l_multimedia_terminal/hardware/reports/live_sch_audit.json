@@ -1,0 +1,73 @@
+{
+  "kind": "sch",
+  "sheetSize": "A3",
+  "activePageIndex": 5,
+  "zones": [
+    {
+      "title": "存储与交互：TF 卡 SDMMC + 四向按键 + WS2812",
+      "x0": 30,
+      "y0": 440,
+      "x1": 1360,
+      "y1": 1120
+    }
+  ],
+  "longNames": [],
+  "ercPassed": false,
+  "electricalErcPassed": true,
+  "ercCount": 1,
+  "electricalErcCount": 0,
+  "ercDetails": [
+    {
+      "type": "warn",
+      "rule": "ATTRMATCHCODE",
+      "primitives": [
+        {
+          "primitiveId": "859c597f2a442046",
+          "sheet": "3238f38f955c15ec",
+          "name": "LED1($1I35)"
+        },
+        {
+          "primitiveId": "0d1dd81a438b545c",
+          "sheet": "3d9b488f4414f5a4",
+          "name": "U1($2I3)"
+        },
+        {
+          "primitiveId": "f10b1411c70fe799",
+          "sheet": "3d9b488f4414f5a4",
+          "name": "J4($2I4)"
+        },
+        {
+          "primitiveId": "bb62a5d433e98da1",
+          "sheet": "3d9b488f4414f5a4",
+          "name": "ANT1($2I17)"
+        },
+        {
+          "primitiveId": "84f6ab48ac6590b4",
+          "sheet": "bb13ad36cb9e1ddf",
+          "name": "J1($3I3)"
+        },
+        {
+          "primitiveId": "6146992915b22422",
+          "sheet": "bb13ad36cb9e1ddf",
+          "name": "J2($3I4)"
+        },
+        {
+          "primitiveId": "417324c26365d39b",
+          "sheet": "d863f6b536824c1a",
+          "name": "MK1($4I12)"
+        },
+        {
+          "primitiveId": "2776f9b729750351",
+          "sheet": "d863f6b536824c1a",
+          "name": "SP1($4I20)"
+        }
+      ]
+    }
+  ],
+  "overlaps": {
+    "pageUuid": "9e42162d7dc625a3",
+    "checkedCount": 16,
+    "overlaps": [],
+    "uncheckedComponents": []
+  }
+}

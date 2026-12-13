@@ -728,22 +728,46 @@ class TestFastBuilders(unittest.TestCase):
         plan6 = route_pcb_from_pads(pads6, board_w=2952.8, board_h=2165.4, antenna_keepout_y=1800.0, layers=6)
         self.assertTrue(plan6["passed"], plan6)
         self.assertEqual(plan6["layers"], 6)
-        self.assertEqual(plan6["inner_power_nets"], ["+3V3", "+5V"])
+        self.assertEqual(plan6["signal_layers"], [1, 16, 2])
+        self.assertEqual(plan6["inner_power_nets"], ["+3V3"])
         self.assertEqual(
             plan6["inner_planes"],
             [
                 {"layer": 15, "net": "GND"},
-                {"layer": 16, "net": "+3V3"},
-                {"layer": 17, "net": "+5V"},
+                {"layer": 17, "net": "+3V3"},
                 {"layer": 18, "net": "GND"},
             ],
         )
         via_nets = {v["net"] for v in plan6["vias"]}
         self.assertIn("+3V3", via_nets)
-        self.assertIn("+5V", via_nets)
         self.assertIn("GND", via_nets)
-        # Verify both power rails were stitched via inner planes rather than routed as long 20mil surface buses!
-        self.assertTrue(all(t["width"] < 15.0 for t in plan6["tracks"] if t["net"] in ("+3V3", "+5V")))
+        # Verify primary power rail (+3V3) was stitched via L17 inner plane rather than routed as a long 20mil surface bus!
+        self.assertTrue(all(t["width"] < 15.0 for t in plan6["tracks"] if t["net"] == "+3V3"))
+
+        # Multi-connector regression: separate fine-pitch connectors on bottom (USB1, J1) and right (J2) edges
+        # MUST fan out per designator locally (never merge across the board into cross-board horizontal/vertical spears!)
+        pads_multi_conn = [
+            {"des": "USB1", "num": "A6", "net": "USB_DP", "x": 360.0, "y": 240.0, "layer": 1, "size": ["RECT", 11.8, 48.0]},
+            {"des": "USB1", "num": "A7", "net": "USB_DN", "x": 380.0, "y": 240.0, "layer": 1, "size": ["RECT", 11.8, 48.0]},
+            {"des": "J1", "num": "1", "net": "DSI_P", "x": 900.0, "y": 200.0, "layer": 1, "size": ["RECT", 11.8, 30.0]},
+            {"des": "J1", "num": "2", "net": "DSI_N", "x": 920.0, "y": 200.0, "layer": 1, "size": ["RECT", 11.8, 30.0]},
+            {"des": "J2", "num": "1", "net": "CSI_P", "x": 2700.0, "y": 500.0, "layer": 1, "size": ["RECT", 48.0, 11.8]},
+            {"des": "J2", "num": "2", "net": "CSI_N", "x": 2700.0, "y": 520.0, "layer": 1, "size": ["RECT", 48.0, 11.8]},
+            {"des": "U1", "num": "1", "net": "USB_DP", "x": 1400.0, "y": 1100.0, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "U1", "num": "2", "net": "USB_DN", "x": 1460.0, "y": 1100.0, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "U1", "num": "3", "net": "DSI_P", "x": 1520.0, "y": 1100.0, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "U1", "num": "4", "net": "DSI_N", "x": 1580.0, "y": 1100.0, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "U1", "num": "5", "net": "CSI_P", "x": 1640.0, "y": 1100.0, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "U1", "num": "6", "net": "CSI_N", "x": 1700.0, "y": 1100.0, "layer": 1, "size": ["RECT", 30, 30]},
+        ]
+        plan_mc = route_pcb_from_pads(pads_multi_conn, board_w=2952.8, board_h=2165.4, antenna_keepout_y=1900.0, layers=6)
+        self.assertTrue(plan_mc["passed"], plan_mc["failed_connections"])
+        # CSI_P and CSI_N on vertical J2 (x=2700) must fan out horizontally LEFT, never overlap vertically at x=2700!
+        csi_segs = [t for t in plan_mc["tracks"] if t["net"] in ("CSI_P", "CSI_N") and t["layer"] == 1 and abs(t["x1"] - 2700.0) < 1.0 and abs(t["x2"] - 2700.0) < 1.0]
+        self.assertEqual(csi_segs, [], f"Vertical J2 pins erroneously shot vertically along x=2700: {csi_segs}")
+        # Zero duplicate coincident vias across 3-signal-layer 6L routing (prevents JLCEDA Hole-to-Hole DRC!)
+        via_coords = [(round(v["x"], 1), round(v["y"], 1)) for v in plan_mc["vias"]]
+        self.assertEqual(len(via_coords), len(set(via_coords)), f"Duplicate coincident vias detected: {via_coords}")
 
         lay6 = build_layout_js(
             {"width_mm": 75, "height_mm": 55, "layers": 6, "components": {"U1": {"x_mm": 35, "y_mm": 25, "rot": 0}}}

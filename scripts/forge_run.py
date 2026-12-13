@@ -69,7 +69,7 @@ def build_stage_plan(
     circuit_path: Optional[Path],
     session: str,
     layers: int,
-    max_per_page: int = 45,
+    max_per_page: int = 30,
     skip_shrink_wrap: bool = False,
 ) -> Dict[str, Any]:
     hw = project_dir / "hardware"
@@ -113,7 +113,7 @@ def run_sch_stage(
     project_dir: Path,
     circuit_path: Path,
     session: str,
-    max_per_page: int = 45,
+    max_per_page: int = 30,
 ) -> Dict[str, Any]:
     t_stage = time.time()
     hw = project_dir / "hardware"
@@ -366,7 +366,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--circuit", help="Path to hardware/circuit.json (default: <project>/hardware/circuit.json)")
     parser.add_argument("--session", default="", help="Live JLCEDA session UUID (omit with --dry-run)")
     parser.add_argument("--layers", type=int, choices=[2, 4, 6], default=None, help="PCB copper layers (auto-read from circuit/pcb_blueprint if omitted)")
-    parser.add_argument("--max-per-page", type=int, default=45, help="Max schematic visual weight per A3 page (default: 45)")
+    parser.add_argument("--max-per-page", type=int, default=30, help="Max schematic visual weight per A3 page (default: 30)")
     parser.add_argument("--skip-shrink-wrap", action="store_true", help="Skip PCB auto-shrink-wrap")
     parser.add_argument("--dry-run", action="store_true", help="Print execution plan JSON without invoking JLCEDA")
     args = parser.parse_args(argv)

@@ -44,6 +44,18 @@
 
 > 完整 4 张 A3 原理图、原生 ERC/DRC 报告、6 层 Gerber/BOM/CPL 制造包与嘉立创盘中孔打板指南见 [`examples/h618_card_computer/`](examples/h618_card_computer/)。
 
+#### 3. ESP32-P4 六层 3 信号层多媒体交互终端（`ESP32P4-6L-Multimedia-Terminal` · **7 分 22 秒全自动一键成板 · 免费 `12/18 mil` 过孔**）
+
+为验证本 Skill 对 **ESP32-P4 + 0.4mm 超细间距 QFN + 双高速 MIPI FPC** 复杂 6 层板的**零人工全自动一键闭环能力**，通过 `forge_run.py --stage all --layers 6` 从零坐标 `circuit.json` 实机直出完整 5 页原理图与 6 层 PCB（**全程仅 7 分 22 秒：`442.4s`**，零手工调整）：
+- **核心硬件（74 颗 LCSC 官方库器件 / 68 网络 / `98×62mm` 圆角板）**：`ESP32-P4-Module-32MB`（88P 1.0mm 空心四边模组，自动启用奇数脚向内空腔打孔 + 偶数脚向外走顶层双向扇出）+ 40P 0.5mm `MIPI-DSI` 触控屏 + 24P 0.5mm 双排交错 `MIPI-CSI` 摄像头 + 0.4mm WQFN-20 `ES8311` 音频 Codec + `NS4168` 功放 + `TF-01A` 4-bit SDMMC + 16P Type-C + `SY8089` 2A Buck。
+- **工业级 6 层 3 信号层叠构 & 零加价过孔**：`L1 Top / L15(GND) / L16(屏蔽内层信号) / L17(+3V3 电源) / L18(GND) / L2 Bottom`；**5 页 A3 原理图原生电气 `ERC = 0`；6 层 PCB（1,396 段 45° 走线、265 处倒角、360 颗 `12/18 mil` 嘉立创免费券合规过孔、74/74 位号丝印 0 重叠、`gndPlaneViolations = []`）原生严格 `DRC = 0`（0 断线 / 0 间距 / 0 孔距）**，已导出完整 `Gerber.zip` / `BOM_LCSC.csv` / `PickAndPlace.csv` / `.epro2`。
+
+| 6 层 3 信号层 2D 实物渲染（`98×62mm` · 7 分 22 秒 · `DRC = 0`） | 5 页 A3 原理图实机渲染（原生电气 `ERC = 0`） |
+| :---: | :---: |
+| ![ESP32-P4 6L 2D 渲染图](examples/esp32p4_6l_multimedia_terminal/hardware/reports/pcb_2d_preview.png) | ![ESP32-P4 原理图预览](examples/esp32p4_6l_multimedia_terminal/hardware/reports/schematic_preview.png) |
+
+> 完整 7 分 22 秒分步实测记录、零坐标 `circuit.json`、原生 ERC/DRC 报告与 6 层 Gerber/BOM/CPL 制造包见 [`examples/esp32p4_6l_multimedia_terminal/`](examples/esp32p4_6l_multimedia_terminal/)。
+
 ### 跨平台极速与 4 层复杂工业板实机范例（WorkBuddy `hy4flash` & DeepSeek Harness `dsh`）
 
 为验证本 Skill 对**不同模型与不同 Agent 宿主**的零坐标一键成板与复杂 4 层工业板自主闭环能力，我们在 **Tencent WorkBuddy（`Hunyuan 4 Flash`）** 与 **DeepSeek Harness（`dsh`）** 上均独立实机跑通了 **4 层 66~73 器件工业网关** 与 **2 层 555 锂电呼吸灯** 全套工程（**零偷看、零手画、全部 `DRC=0` 导出可下单制造包**）：
@@ -90,7 +102,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（111 项确定性规则、零坐标多页编译、先删后移平铺导线防幽灵线、真 GPIO 引脚表导出、真实外壳包围盒与 NPTH 槽孔避让、4 层 20/12mil 过孔确定性路由、同心圆角覆铜、丝印、三档流水线、高速 SI/PI 与 DFM 基准测试）
+# 1. 运行全量单元测试（115 项确定性规则、零坐标多页编译、先删后移平铺导线防幽灵线、真 GPIO 引脚表导出、真实外壳包围盒与 NPTH 槽孔避让、6 层 3 信号层免费过孔确定性路由与多连接器独立扇出、同心圆角覆铜、丝印、三档流水线、高速 SI/PI 与 DFM 基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）

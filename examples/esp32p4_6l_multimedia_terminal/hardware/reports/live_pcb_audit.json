@@ -1,0 +1,36 @@
+{
+  "kind": "pcb",
+  "drcPassed": true,
+  "drcCount": 0,
+  "drcDetails": [],
+  "siPiAudit": {
+    "gndPlaneViolations": [],
+    "xtalMetrics": {},
+    "diffPairSkew": {
+      "MIC_IN_P/MIC_IN_N": 8.72,
+      "SPK_P/SPK_N": 5.35
+    },
+    "powerPlanes": [
+      {
+        "net": "GND",
+        "layer": 1
+      },
+      {
+        "net": "GND",
+        "layer": 2
+      },
+      {
+        "net": "GND",
+        "layer": 15
+      },
+      {
+        "net": "+3V3",
+        "layer": 17
+      },
+      {
+        "net": "GND",
+        "layer": 18
+      }
+    ]
+  }
+}

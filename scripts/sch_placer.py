@@ -517,7 +517,8 @@ def auto_place_schematic(
             if not moved_any_z:
                 break
 
-        # Sync updated disjoint zone boxes back into blueprint zones[]
+        # Sync updated disjoint zone boxes back into blueprint zones[] (always guarantee >= 20-unit corridor so validate_sch_blueprint never rejects!)
+        proposed: List[Optional[List[float]]] = []
         for zi, z in enumerate(zones_list):
             gb = _group_bbox(z_members[zi])
             if gb is not None:
@@ -531,7 +532,68 @@ def auto_place_schematic(
                     else:
                         zx1 = _snap(tb_lim[0] - 10.0)
                 if zx1 - zx0 >= 80.0 and zy1 - zy0 >= 80.0:
-                    z["x"], z["y"], z["w"], z["h"] = zx0, zy1, round(zx1 - zx0, 1), round(zy1 - zy0, 1)
+                    proposed.append([zx0, zy0, zx1, zy1])
+                else:
+                    proposed.append(None)
+            else:
+                proposed.append(None)
+        # Resolve any residual box-to-box overlap along the shallowest axis so every pair keeps >= 20-unit gap
+        for _trim_it in range(6):
+            any_trim = False
+            for i in range(len(proposed)):
+                bi = proposed[i]
+                if bi is None:
+                    continue
+                for j in range(i + 1, len(proposed)):
+                    bj = proposed[j]
+                    if bj is None:
+                        continue
+                    ox = min(bi[2], bj[2]) - max(bi[0], bj[0])
+                    oy = min(bi[3], bj[3]) - max(bi[1], bj[1])
+                    if ox > -20.0 and oy > -20.0:
+                        any_trim = True
+                        if ox <= oy:
+                            # Trim horizontally around midpoint
+                            if (bi[0] + bi[2]) <= (bj[0] + bj[2]):
+                                mid = _snap((bi[2] + bj[0]) / 2.0)
+                                bi[2] = max(bi[0] + 60.0, mid - 10.0)
+                                bj[0] = min(bj[2] - 60.0, mid + 10.0)
+                            else:
+                                mid = _snap((bj[2] + bi[0]) / 2.0)
+                                bj[2] = max(bj[0] + 60.0, mid - 10.0)
+                                bi[0] = min(bi[2] - 60.0, mid + 10.0)
+                        else:
+                            # Trim vertically around midpoint
+                            if (bi[1] + bi[3]) <= (bj[1] + bj[3]):
+                                mid = _snap((bi[3] + bj[1]) / 2.0)
+                                bi[3] = max(bi[1] + 60.0, mid - 10.0)
+                                bj[1] = min(bj[3] - 60.0, mid + 10.0)
+                            else:
+                                mid = _snap((bj[3] + bi[1]) / 2.0)
+                                bj[3] = max(bj[1] + 60.0, mid - 10.0)
+                                bi[1] = min(bi[3] - 60.0, mid + 10.0)
+            if not any_trim:
+                break
+        # Only write synced coordinates if pairwise strictly disjoint; otherwise preserve existing valid zone boxes for draw-zones!
+        all_disjoint = True
+        for i in range(len(proposed)):
+            bi = proposed[i]
+            if bi is None:
+                continue
+            for j in range(i + 1, len(proposed)):
+                bj = proposed[j]
+                if bj is None:
+                    continue
+                if min(bi[2], bj[2]) - max(bi[0], bj[0]) > -1.0 and min(bi[3], bj[3]) - max(bi[1], bj[1]) > -1.0:
+                    all_disjoint = False
+                    break
+            if not all_disjoint:
+                break
+        if all_disjoint:
+            for zi, z in enumerate(zones_list):
+                pb = proposed[zi]
+                if pb is not None and pb[2] - pb[0] >= 60.0 and pb[3] - pb[1] >= 60.0:
+                    z["x"], z["y"], z["w"], z["h"] = pb[0], pb[3], round(pb[2] - pb[0], 1), round(pb[3] - pb[1], 1)
                     if not z.get("refs") and z_members[zi]:
                         z["refs"] = [str(c.get("ref", "")) for c in z_members[zi]]
 
@@ -557,7 +619,7 @@ def auto_place_schematic(
 
 
 # Visual-weight map for multi-pin / tall symbols so split-pages gives ESP32 / W5500 / MagJack spacious sheets on try #1!
-_HUGE_SYMBOL_LCSCS = {"C2913202", "C2934560", "C5366877", "C701342", "C32843", "C12074"}
+_HUGE_SYMBOL_LCSCS = {"C2913202", "C2934560", "C5366877", "C701342", "C32843", "C12074", "C54946538", "C49166969", "C54928213"}
 _MED_SYMBOL_LCSCS = {"C970942", "C84681", "C165948", "C16581"}
 
 

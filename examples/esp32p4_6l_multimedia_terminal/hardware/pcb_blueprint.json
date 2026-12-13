@@ -1,0 +1,628 @@
+{
+  "width_mm": 98.0,
+  "height_mm": 62.0,
+  "layers": 6,
+  "corner_radius_mil": 118.0,
+  "free_prototype_eligible": true,
+  "assembly_mode": "discrete_smt",
+  "antenna_keepout_y": 2415.9,
+  "mounting_holes": [
+    {
+      "ref": "MH1",
+      "x": 140.0,
+      "y": 140.0,
+      "drill_mil": 88,
+      "pad_mil": 110,
+      "keepout_radius_mil": 118
+    },
+    {
+      "ref": "MH2",
+      "x": 3718.3,
+      "y": 140.0,
+      "drill_mil": 88,
+      "pad_mil": 110,
+      "keepout_radius_mil": 118
+    },
+    {
+      "ref": "MH3",
+      "x": 140.0,
+      "y": 2300.9,
+      "drill_mil": 88,
+      "pad_mil": 110,
+      "keepout_radius_mil": 118
+    },
+    {
+      "ref": "MH4",
+      "x": 3718.3,
+      "y": 2300.9,
+      "drill_mil": 88,
+      "pad_mil": 110,
+      "keepout_radius_mil": 118
+    }
+  ],
+  "module_courtyards": [],
+  "components": {
+    "J1": {
+      "x": 1154.3,
+      "y": 135.0,
+      "rot": 0,
+      "group": "DISPLAY",
+      "edge": "bottom",
+      "role": "edge_conn"
+    },
+    "J2": {
+      "x": 3728.7,
+      "y": 665.0,
+      "rot": 90,
+      "group": "DISPLAY",
+      "edge": "right",
+      "role": "edge_conn"
+    },
+    "J3": {
+      "x": 3553.9,
+      "y": 1806.7,
+      "rot": 90,
+      "group": "STORAGE",
+      "edge": "right",
+      "role": "edge_conn"
+    },
+    "J4": {
+      "x": 3045.3,
+      "y": 90.6,
+      "rot": 0,
+      "group": "MCU",
+      "edge": "bottom",
+      "role": "edge_conn"
+    },
+    "SP1": {
+      "x": 239.4,
+      "y": 494.5,
+      "rot": 270,
+      "group": "AUDIO",
+      "edge": "left",
+      "role": "edge_conn"
+    },
+    "SW1": {
+      "x": 144.5,
+      "y": 1998.0,
+      "rot": 270,
+      "group": "MCU",
+      "edge": "left",
+      "role": "edge_sw"
+    },
+    "SW2": {
+      "x": 144.5,
+      "y": 1244.1,
+      "rot": 270,
+      "group": "MCU",
+      "edge": "left",
+      "role": "edge_sw"
+    },
+    "SW3": {
+      "x": 2214.2,
+      "y": 144.5,
+      "rot": 0,
+      "group": "STORAGE",
+      "edge": "bottom",
+      "role": "edge_sw"
+    },
+    "SW4": {
+      "x": 2596.1,
+      "y": 144.5,
+      "rot": 0,
+      "group": "STORAGE",
+      "edge": "bottom",
+      "role": "edge_sw"
+    },
+    "SW5": {
+      "x": 3437.0,
+      "y": 145.7,
+      "rot": 0,
+      "group": "STORAGE",
+      "edge": "bottom",
+      "role": "edge_sw"
+    },
+    "SW6": {
+      "x": 1832.3,
+      "y": 144.5,
+      "rot": 0,
+      "group": "STORAGE",
+      "edge": "bottom",
+      "role": "edge_sw"
+    },
+    "USB1": {
+      "x": 477.6,
+      "y": 166.5,
+      "rot": 0,
+      "group": "PWR",
+      "edge": "bottom",
+      "role": "edge_conn"
+    },
+    "U1": {
+      "x": 2753.5,
+      "y": 1009.8,
+      "rot": 0,
+      "group": "MCU",
+      "role": "mcu_core"
+    },
+    "U2": {
+      "x": 1447.2,
+      "y": 463.8,
+      "rot": 0,
+      "group": "PWR",
+      "role": "power_loop"
+    },
+    "U3": {
+      "x": 1479.1,
+      "y": 1068.1,
+      "rot": 0,
+      "group": "AUDIO",
+      "role": "ic"
+    },
+    "U4": {
+      "x": 1846.9,
+      "y": 1446.9,
+      "rot": 0,
+      "group": "AUDIO",
+      "role": "ic"
+    },
+    "LED1": {
+      "x": 970.9,
+      "y": 2057.5,
+      "rot": 0,
+      "group": "PWR",
+      "role": "led"
+    },
+    "LED2": {
+      "x": 1208.3,
+      "y": 2074.8,
+      "rot": 0,
+      "group": "STORAGE",
+      "role": "led"
+    },
+    "Q1": {
+      "x": 1623.2,
+      "y": 606.3,
+      "rot": 0,
+      "group": "DISPLAY",
+      "near": "J1",
+      "role": "load_sw"
+    },
+    "ANT1": {
+      "x": 1929.1,
+      "y": 1697.6,
+      "rot": 0,
+      "group": "MCU",
+      "role": "edge"
+    },
+    "C1": {
+      "x": 1017.7,
+      "y": 802.0,
+      "rot": 0,
+      "group": "PWR",
+      "near": "D1",
+      "role": "decouple"
+    },
+    "C10": {
+      "x": 1457.9,
+      "y": 2057.1,
+      "rot": 90,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "C11": {
+      "x": 1588.2,
+      "y": 1663.0,
+      "rot": 90,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "C12": {
+      "x": 1504.7,
+      "y": 1772.4,
+      "rot": 90,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "C13": {
+      "x": 1366.5,
+      "y": 1663.0,
+      "rot": 90,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "C14": {
+      "x": 1613.0,
+      "y": 1341.3,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "C15": {
+      "x": 1186.6,
+      "y": 1358.7,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "decouple"
+    },
+    "C16": {
+      "x": 1242.5,
+      "y": 786.6,
+      "rot": 90,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "decouple"
+    },
+    "C17": {
+      "x": 1585.8,
+      "y": 781.1,
+      "rot": 90,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "decouple"
+    },
+    "C18": {
+      "x": 1492.5,
+      "y": 1555.5,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "decouple"
+    },
+    "C19": {
+      "x": 958.7,
+      "y": 1439.4,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "decouple"
+    },
+    "C2": {
+      "x": 1812.2,
+      "y": 558.7,
+      "rot": 0,
+      "group": "PWR",
+      "near": "U2",
+      "role": "decouple"
+    },
+    "C20": {
+      "x": 1121.7,
+      "y": 1491.7,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "decouple"
+    },
+    "C21": {
+      "x": 1453.5,
+      "y": 1448.0,
+      "rot": 90,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "decouple"
+    },
+    "C22": {
+      "x": 796.9,
+      "y": 1074.8,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "MK1",
+      "role": "decouple"
+    },
+    "C23": {
+      "x": 756.7,
+      "y": 1289.8,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "series"
+    },
+    "C24": {
+      "x": 1281.1,
+      "y": 1468.1,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U3",
+      "role": "series"
+    },
+    "C25": {
+      "x": 1786.6,
+      "y": 2052.0,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U4",
+      "role": "decouple"
+    },
+    "C26": {
+      "x": 1717.7,
+      "y": 1850.0,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U4",
+      "role": "decouple"
+    },
+    "C27": {
+      "x": 2718.1,
+      "y": 1893.3,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "J3",
+      "role": "decouple"
+    },
+    "C28": {
+      "x": 2718.1,
+      "y": 1783.5,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "J3",
+      "role": "decouple"
+    },
+    "C29": {
+      "x": 1151.2,
+      "y": 1894.5,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "LED2",
+      "role": "decouple"
+    },
+    "C3": {
+      "x": 1766.1,
+      "y": 745.7,
+      "rot": 0,
+      "group": "PWR",
+      "near": "U2",
+      "role": "decouple"
+    },
+    "C30": {
+      "x": 699.2,
+      "y": 799.2,
+      "rot": 90,
+      "group": "PWR",
+      "near": "USB1",
+      "role": "decouple"
+    },
+    "C4": {
+      "x": 1949.6,
+      "y": 679.1,
+      "rot": 0,
+      "group": "PWR",
+      "near": "U2",
+      "role": "decouple"
+    },
+    "C5": {
+      "x": 1005.9,
+      "y": 615.4,
+      "rot": 0,
+      "group": "PWR",
+      "near": "L1",
+      "role": "decouple"
+    },
+    "C6": {
+      "x": 1165.0,
+      "y": 1052.0,
+      "rot": 0,
+      "group": "PWR",
+      "near": "L1",
+      "role": "decouple"
+    },
+    "C9": {
+      "x": 2210.6,
+      "y": 1607.9,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "D1": {
+      "x": 1097.6,
+      "y": 429.1,
+      "rot": 0,
+      "group": "PWR",
+      "near": "USB1",
+      "role": "power_loop"
+    },
+    "D2": {
+      "x": 975.2,
+      "y": 1160.6,
+      "rot": 0,
+      "group": "PWR",
+      "near": "USB1",
+      "role": "guard"
+    },
+    "FB1": {
+      "x": 1015.4,
+      "y": 934.3,
+      "rot": 0,
+      "group": "PWR",
+      "role": "series"
+    },
+    "L1": {
+      "x": 1240.6,
+      "y": 623.6,
+      "rot": 0,
+      "group": "PWR",
+      "near": "U2",
+      "role": "power_loop"
+    },
+    "MK1": {
+      "x": 615.0,
+      "y": 1128.0,
+      "rot": 0,
+      "group": "AUDIO",
+      "role": "ic"
+    },
+    "R1": {
+      "x": 824.8,
+      "y": 685.4,
+      "rot": 0,
+      "group": "PWR",
+      "near": "U2",
+      "role": "power_loop"
+    },
+    "R10": {
+      "x": 2050.0,
+      "y": 1578.7,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U4",
+      "role": "pull_array"
+    },
+    "R11": {
+      "x": 2366.9,
+      "y": 418.1,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "pull_array"
+    },
+    "R12": {
+      "x": 2030.3,
+      "y": 389.0,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "pull_array"
+    },
+    "R13": {
+      "x": 2545.3,
+      "y": 2092.1,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "J3",
+      "role": "pull_array"
+    },
+    "R14": {
+      "x": 2407.5,
+      "y": 1993.7,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "J3",
+      "role": "pull_array"
+    },
+    "R15": {
+      "x": 2545.3,
+      "y": 1694.9,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "J3",
+      "role": "pull_array"
+    },
+    "R16": {
+      "x": 2476.4,
+      "y": 1895.3,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "J3",
+      "role": "pull_array"
+    },
+    "R17": {
+      "x": 2407.5,
+      "y": 1793.7,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "J3",
+      "role": "pull_array"
+    },
+    "R18": {
+      "x": 2368.5,
+      "y": 1603.9,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "J3",
+      "role": "pull_array"
+    },
+    "R19": {
+      "x": 1557.1,
+      "y": 1940.9,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "LED2",
+      "role": "series"
+    },
+    "R2": {
+      "x": 1139.8,
+      "y": 1255.5,
+      "rot": 0,
+      "group": "PWR",
+      "near": "U2",
+      "role": "power_loop"
+    },
+    "R20": {
+      "x": 833.1,
+      "y": 965.4,
+      "rot": 0,
+      "group": "PWR",
+      "near": "USB1",
+      "role": "guard"
+    },
+    "R21": {
+      "x": 913.8,
+      "y": 1313.0,
+      "rot": 0,
+      "group": "PWR",
+      "near": "USB1",
+      "role": "guard"
+    },
+    "R3": {
+      "x": 983.5,
+      "y": 1952.0,
+      "rot": 0,
+      "group": "PWR",
+      "role": "series"
+    },
+    "R4": {
+      "x": 2339.8,
+      "y": 320.1,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "pull_array"
+    },
+    "R5": {
+      "x": 2188.6,
+      "y": 418.9,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "pull_array"
+    },
+    "R6": {
+      "x": 1748.8,
+      "y": 1744.5,
+      "rot": 90,
+      "group": "MCU",
+      "near": "ANT1",
+      "role": "series"
+    },
+    "R7": {
+      "x": 1184.3,
+      "y": 1739.8,
+      "rot": 0,
+      "group": "DISPLAY",
+      "near": "Q1",
+      "role": "series"
+    },
+    "R8": {
+      "x": 1205.9,
+      "y": 1597.2,
+      "rot": 0,
+      "group": "DISPLAY",
+      "near": "Q1",
+      "role": "pull_array"
+    },
+    "R9": {
+      "x": 661.8,
+      "y": 969.3,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "MK1",
+      "role": "series"
+    }
+  }
+}
