@@ -552,7 +552,7 @@ def plan_silkscreen(board_data: Dict[str, Any]) -> Dict[str, Any]:
                 annotations.append(rec_f)
                 ann_id_seq += 1
 
-        # (3) Board title & version silkscreen (prefer open Top Silk pocket below antenna keepout, else Bottom Silk mirrored!)
+        # (3) Board title & version silkscreen (prefer open Top Silk pocket below antenna keepout, else Bottom Silk Layer 4!)
         if board_title:
             ant_y = float(board_data.get("antenna_keepout_y") or bh)
             top_y_max = min(bh - 140.0, ant_y - 80.0) if ant_y < bh - 100.0 else (bh - 140.0)
@@ -566,7 +566,7 @@ def plan_silkscreen(board_data: Dict[str, Any]) -> Dict[str, Any]:
                 grids[3], ann_id_seq, board_title, cands_top, FONT_TIERS_TITLE, 3, edge_margin_mil=35.0
             )
             if rec_t is None:
-                # Bottom silkscreen (layer 4, mirrored) almost always has wide-open unobstructed real estate!
+                # Bottom silkscreen (layer 4): JLCEDA Pro automatically mirrors Layer 4 for physical bottom readability!
                 cands_bot = [
                     (bw * fx, bh * fy, 0, abs(fx - 0.5) * 30.0 + abs(fy - 0.5) * 20.0)
                     for fy in (0.50, 0.35, 0.65, 0.22, 0.78)
@@ -1015,7 +1015,7 @@ if (annotations.length && eda.pcb_PrimitiveString && typeof eda.pcb_PrimitiveStr
         Number(ann.rot || 0),
         false,
         0,
-        lay === 4,
+        false,  // JLCEDA Pro auto-mirrors Layer 4 (BottomSilkScreen) for physical bottom readability; NEVER pass lay === 4!
         false
       );
       annotationsCreated++;

@@ -49,7 +49,7 @@
   - **`PCB-Q12`**：BGA/DDR 高速器件需审查去耦电容密度/距离及大电流电源平面/干线宽度；
   - **`PCB-Q13`**：晶振回路最短路径/0 过孔/下方禁布 + DDR/USB/ETH 高速差分对偏斜（≤0.25mm）+ 50Ω RF 微带线检查；同步审查 `eda_bridge.py audit-live` 返回的实时 `siPiAudit`，对裸片 BGA/LPDDR 未完成原厂逐脚审图时必须如实标注风险分级。
 - **丝印防重叠与完整功能标注强制门禁（`S001 ~ S005` + 量产丝印标注标准）**：
-  - **四类必标功能丝印（禁止只留冷冰冰的 `U1/J1/SW1` 位号！）**：① **板名与版本号**（如 `ESP32-S3-Hub v1.0`，顶层空位或底层镜像丝印）；② **全部排针/端子/电源/电池/喇叭座逐脚丝印**（`3V3/5V/GND/SCK/MOSI/TX/RX/+/-` 贴靠对应焊盘板内侧对齐，一眼可读防反插）；③ **对外接口/按键/拨动开关/状态灯功能丝印**（`USB-C 5V / RST / BOOT / PWR / TF CARD / LCD FPC / SPK / BAT / CHG / FULL`）；④ **清晰可辨的位号丝印**（可在 `circuit.json` 中通过 `"board_title"` 与 `"silkscreen_labels": {"SW1": "RST", ...}` 精确指定，缺省由 `scripts/pcb_silkscreen.py` 按真实网络自动推断并在 5mil 2D 位图上零重叠落位）。
+  - **四类必标功能丝印（禁止只留冷冰冰的 `U1/J1/SW1` 位号！）**：① **板名与版本号**（如 `ESP32-S3-Hub v1.0`，顶层空位或底层丝印 Layer 4；注意嘉立创 EDA 对底层丝印会自动按底面正读排布，`mirror` 必须保持 `false`，严禁重复镜像）；② **全部排针/端子/电源/电池/喇叭座逐脚丝印**（`3V3/5V/GND/SCK/MOSI/TX/RX/+/-` 贴靠对应焊盘板内侧对齐，一眼可读防反插）；③ **对外接口/按键/拨动开关/状态灯功能丝印**（`USB-C 5V / RST / BOOT / PWR / TF CARD / LCD FPC / SPK / BAT / CHG / FULL`）；④ **清晰可辨的位号丝印**（可在 `circuit.json` 中通过 `"board_title"` 与 `"silkscreen_labels": {"SW1": "RST", ...}` 精确指定，缺省由 `scripts/pcb_silkscreen.py` 按真实网络自动推断并在 5mil 2D 位图上零重叠落位）。
   - **防重叠硬门禁（`S001 ~ S005`）**：经 `scripts/pcb_silkscreen.py` + `scripts/silkscreen_checker.py` 达成 0 丝印互叠、0 压焊盘/过孔/元件本体/白框、0 超板框、正放（0°/90°，禁 180° 倒置）、字高 ≥22mil（推荐 26~36mil）/ 线宽 ≥4.5mil（推荐 5~6mil）。
 - **门禁脚本**：运行 `scripts/pcb_layout_checker.py` + `scripts/check_jlcpcb_dfm.py` + `scripts/silkscreen_checker.py` 达 **0 Error / 0 Warning**，原生 **DRC = 0 & 飞线 = 0**。
 

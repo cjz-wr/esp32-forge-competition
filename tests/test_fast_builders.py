@@ -1194,6 +1194,8 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("const safeGetAll =", js)
         self.assertIn("pcb_PrimitiveString.create", js)
         self.assertIn("replaceSet", js)
+        # JLCEDA Pro auto-mirrors Layer 4 BottomSilkScreen; NEVER pass lay === 4 as mirror flag!
+        self.assertNotIn("lay === 4", js)
         from pcb_silkscreen import DUMP_SILK_SCENE_JS, _infer_interface_callout
         self.assertIn("getState_Pads", DUMP_SILK_SCENE_JS)
         self.assertIn("pcb_PrimitivePolyline", DUMP_SILK_SCENE_JS)
