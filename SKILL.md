@@ -43,6 +43,7 @@ metadata:
 - 交付前实机核实 ERC、DRC、飞线均为零，保存 hardware/reports 下的 live_sch_audit.json、schematic_preview.png、live_pcb_audit.json、pcb_2d_preview.png。检查原理图、PCB 总图和四张局部图。未经验证不得宣称通过。
 
 ## 执行
+- 原理图阶段核对 `page_previews` 全部页面。若返回 `SCH_VISUAL_FAILED`，先查 `hardware/reports/schematic_visual_audit.json` 中的失败页和越框对象。仅在 `ready_for_pcb: true` 且逐页目检通过后进入 PCB。
 - **推荐统一唯一入口（弱模型/推理模型必选！）**：用 `scripts/forge.py`（自带 `.forge/state.json` 持久状态机 + 强制 ERC/DRC 门控 + `--brief` 极简返回）：`forge.py new --project . --name <板名>` → 写 15 行 `hardware/intent.json` 跑 `forge.py compose --project . --intent hardware/intent.json` → `forge.py run --project . --stage sch --brief` → `forge.py run --project . --stage pcb --brief` → `forge.py export --project .`（上下文丢失时一条 `forge.py status --project .` 立刻拿唯一 `next_cmd`；手调摆件后只跑 `forge.py reroute` 保留坐标重布，仅改丝印跑 3 秒 `forge.py silk`）。
 - 底层也可直接调 `netlist_to_board.py compose` / `subcircuits.py list`（14 积木块）与 `forge_run.py --stage sch|pcb|reroute|silk --resume --auto-heal --brief`。已确定六层可直推 `--layers 6`，不擅改用户指定层数。
 - PCB 丝印功能标注验收看 `silkscreen.annotations_created`、`annotation_texts` 和四象限图，核对板名、接口、引脚及极性，确认无遗漏、遮挡或重叠。

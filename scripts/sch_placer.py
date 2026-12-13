@@ -686,9 +686,12 @@ def split_schematic_pages(
         if len(clist) <= max_per_page:
             expanded_clusters.append((title, clist))
         else:
-            for k in range(0, len(clist), max_per_page):
-                part_idx = (k // max_per_page) + 1
-                expanded_clusters.append((f"{title} ({part_idx})", clist[k : k + max_per_page]))
+            # Keep existing page boundaries except for a single orphan.
+            chunks = [clist[k:k + max_per_page] for k in range(0, len(clist), max_per_page)]
+            if max_per_page >= 3 and len(chunks[-1]) == 1:
+                chunks[-1].insert(0, chunks[-2].pop())
+            for index, chunk in enumerate(chunks, 1):
+                expanded_clusters.append((f"{title} ({index})", chunk))
 
     page_buckets: List[List[Tuple[str, List[Dict[str, Any]]]]] = []
     cur_bucket: List[Tuple[str, List[Dict[str, Any]]]] = []

@@ -176,6 +176,7 @@ def run_sch_stage(
 
     # 3. Deterministic per-page build: place -> auto -> reposition -> wire --no-zones --auto-nc -> draw-zones
     page_reports: List[Dict[str, Any]] = []
+    preview_hashes = set()
     for idx, pf in enumerate(page_files, 1):
         bp_path = Path(pf)
         pins_path = pages_dir / f"pins_{idx}.json"
@@ -219,44 +220,85 @@ def run_sch_stage(
             return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_wire", "detail": r_wr, "timings": timings}
 
         dz_cmd = [py, str(SCRIPT_DIR / "sch_builder.py"), "draw-zones", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--out", str(bp_path)]
-        if idx < len(page_files):
-            dz_cmd.append("--skip-erc")
+        dz_cmd.append("--skip-erc")  # one authoritative project audit below
         r_dz = _run_step(f"p{idx}_draw_zones", dz_cmd, timeout_s=90)
         if not r_dz["ok"]:
             return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_draw_zones", "detail": r_dz, "timings": timings}
 
+        # Capture while this page is active. Intermediate captures use the
+        # visual-only audit path to avoid running a project ERC for every page.
+        last = idx == len(page_files)
+        audit_cmd = [py, str(SCRIPT_DIR / "eda_bridge.py"), "audit-live", "--session", session,
+                     "--kind", "sch", "--out-dir", str(reports_dir if last else reports_dir / f"page_{idx}")]
+        if not last:
+            audit_cmd.extend(["--stage", "place"])
+        r_aud = _run_step("audit_sch" if last else f"p{idx}_preview", audit_cmd, timeout_s=120)
+        timings[f"audit_page_{idx}_s"] = r_aud["elapsed_s"]
+        aud_val = r_aud.get("parsed") or {}
+        aud_sum = aud_val.get("summary") or {}
+        dz = r_dz.get("parsed") or {}
+        wr_val = r_wr.get("parsed") or {}
+        issues = []
+        for key in ("unresolved", "collisions"):
+            if wr_val.get(key):
+                issues.append(key)
+        if dz.get("zone_overflows") is None:
+            issues.append("missing_zone_report")
+        elif dz["zone_overflows"]:
+            issues.append("zone_overflows")
+        geometry = aud_sum.get("overlaps")
+        if not isinstance(geometry, dict) or "overlaps" not in geometry:
+            issues.append("missing_overlap_report")
+        elif geometry["overlaps"] or geometry.get("uncheckedComponents"):
+            issues.append("component_overlaps_or_unchecked")
+        preview = None
+        if not r_aud["ok"] or aud_sum.get("activePageIndex") != idx:
+            issues.append("wrong_or_missing_page")
+        elif aud_val.get("preview"):
+            source = Path(aud_val["preview"])
+            if source.is_file():
+                data = source.read_bytes()
+                if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    fingerprint = hashlib.sha256(data).digest()
+                    if fingerprint in preview_hashes:
+                        issues.append("duplicate_preview")
+                    preview_hashes.add(fingerprint)
+                    dest = reports_dir / f"schematic_page_{idx}.png"
+                    dest.write_bytes(data)
+                    preview = str(dest)
+        if not preview:
+            issues.append("missing_preview")
         p_sec = round(time.time() - tp0, 2)
         timings[f"page_{idx}_s"] = p_sec
-        wr_val = r_wr.get("parsed") or {}
-        page_reports.append(
-            {
-                "page": idx,
-                "elapsed_s": p_sec,
-                "unresolved": wr_val.get("unresolved", []),
-                "collisions": wr_val.get("collisions", []),
-                "electricalErcPassed": wr_val.get("electricalErcPassed"),
-            }
-        )
+        page_reports.append({
+            "page": idx, "elapsed_s": p_sec, "preview": preview, "issues": issues,
+            "zone_overflows": dz.get("zone_overflows", []), "overlaps": geometry,
+            "unresolved": wr_val.get("unresolved", []), "collisions": wr_val.get("collisions", []),
+            "electricalErcPassed": aud_sum.get("electricalErcPassed") if last else None,
+        })
 
-    # 4. Final live schematic ERC + PNG export
-    r_aud = _run_step(
-        "audit_sch",
-        [py, str(SCRIPT_DIR / "eda_bridge.py"), "audit-live", "--session", session, "--kind", "sch", "--out-dir", str(reports_dir)],
-        timeout_s=120,
-    )
-    timings["audit_sch_s"] = r_aud["elapsed_s"]
+    timings["audit_sch_s"] = sum(timings[f"audit_page_{idx}_s"] for idx in range(1, len(page_files) + 1))
+    visual_report = reports_dir / "schematic_visual_audit.json"
+    failed_pages = [p["page"] for p in page_reports if p["issues"]]
+    visual_report.write_text(json.dumps({"failed_pages": failed_pages, "pages": page_reports},
+                                        ensure_ascii=False, indent=2), encoding="utf-8")
     timings["sch_total_s"] = round(time.time() - t_stage, 2)
     aud_val = r_aud.get("parsed") or {}
     aud_sum = aud_val.get("summary") or {}
     cmp_val = r_cmp.get("parsed") or {}
     rec_layers = int(cmp_val.get("recommended_layers") or cmp_val.get("layers") or 2)
     elec_ok = bool(aud_sum.get("electricalErcPassed", aud_sum.get("ercPassed", False)))
-    sch_ok = bool(r_aud["ok"] and elec_ok)
+    erc_ok = bool(r_aud["ok"] and elec_ok and aud_sum.get("electricalErcCount", aud_sum.get("ercCount")) == 0)
+    sch_ok = erc_ok and not failed_pages
     rep_file = aud_val.get("report") or str(reports_dir / "live_sch_audit.json")
     if sch_ok:
         sch_state = "SCH_VERIFIED"
         blocked_stages: List[str] = []
         next_act = f"Inspect schematic PNG(s) once; if clean, run: python scripts/forge_run.py --stage pcb --project {project_dir} --session {session} --layers {rec_layers} --resume --auto-heal"
+    elif erc_ok:
+        sch_state = "SCH_VISUAL_FAILED"
+        blocked_stages = ["pcb", "manufacturing"]
+        next_act = f"REVIEW_SCHEMATIC: pages {failed_pages}, see {visual_report}"
     else:
         sch_state = "SCH_ERC_FAILED"
         blocked_stages = ["pcb", "manufacturing"]
@@ -275,7 +317,9 @@ def run_sch_stage(
         "ready_for_pcb": sch_ok,
         "recommended_layers": rec_layers,
         "layer_hint": cmp_val.get("layer_hint"),
-        "page_previews": aud_val.get("page_previews") or ([aud_val["preview"]] if aud_val.get("preview") else []),
+        "page_previews": [p["preview"] for p in page_reports if p["preview"]],
+        "visual_report": str(visual_report),
+        "failed_pages": failed_pages,
         "report": rep_file,
         "timings": timings,
         "next_action": next_act,
@@ -404,6 +448,9 @@ def summarize_brief(result: Dict[str, Any], full_report_path: Optional[Path] = N
         "state": result.get("state") or ("VERIFIED" if result.get("ok") else "FAILED"),
         "can_continue": bool(result.get("can_continue", result.get("ok"))),
     }
+    if result.get("failed_pages"):
+        out["failed_pages"] = result["failed_pages"]
+        out["visual_report"] = result["visual_report"]
     if result.get("blocked_stages"):
         out["blocked_stages"] = result["blocked_stages"]
     if result.get("failed_step"):
@@ -429,6 +476,7 @@ def summarize_brief(result: Dict[str, Any], full_report_path: Optional[Path] = N
         out["preview"] = result["preview_2d"]
     elif result.get("page_previews"):
         out["preview"] = result["page_previews"][0]
+        out["page_previews"] = result["page_previews"]
     for k in ("blocker_components", "recommended_action", "next_fix_cmd", "next_action"):
         if result.get(k):
             out[k] = result[k]
@@ -901,6 +949,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             "blocked_stages": ["pcb", "manufacturing"],
             "stage": "all",
             "next_action": res_sch.get("next_action"),
+            "failed_pages": res_sch.get("failed_pages", []),
+            "visual_report": res_sch.get("visual_report"),
             "sch": res_sch,
         }
         _emit_result(proj, out_fail, brief=args.brief)

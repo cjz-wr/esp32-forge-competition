@@ -683,6 +683,7 @@ def compile_wire_plan(
     # 3. Ground pins: process horizontal side GND groups BEFORE outer Power rails so outer Power rails
     #    always route strictly outside any GND upper-escape flag X/Y coordinates (ZERO GND/Power short!).
     used_gnd: set = set()
+    vertical_gnd = {}
     gnd_side_groups: Dict[Tuple[str, int], List[Tuple[float, float]]] = {}
     for item in bp.get("gnd_pins", []):
         if isinstance(item, dict):
@@ -702,16 +703,31 @@ def compile_wire_plan(
         dx, dy = _pin_dir(p.get("rot", 0))
         if dx != 0:
             gnd_side_groups.setdefault((ref, dx), []).append((px, py))
-        elif dy <= 0:
-            fy = round(py - custom_gnd_len, 1)
-            wires_out.append({"net": "GND", "seg": [px, py, px, fy]})
-            flags_out.append({"kind": "Ground", "net": "GND", "x": px, "y": fy, "rot": 0})
         else:
-            # Top-facing pin assigned to GND: escape up 10, jog right 20, drop down 20 so flag points DOWN cleanly
-            wires_out.append({"net": "GND", "seg": [px, py, px, py + 10.0]})
-            wires_out.append({"net": "GND", "seg": [px, py + 10.0, px + 20.0, py + 10.0]})
-            wires_out.append({"net": "GND", "seg": [px + 20.0, py + 10.0, px + 20.0, py - 10.0]})
-            flags_out.append({"kind": "Ground", "net": "GND", "x": px + 20.0, "y": py - 10.0, "rot": 0})
+            vertical_gnd.setdefault((ref, dy, py, custom_gnd_len), set()).add(px)
+
+    # Join only contiguous GND pins on the same face and symbol. Split at
+    # every pin so the editor sees explicit junctions rather than crossings.
+    for (ref, dy, py, length), xs in vertical_gnd.items():
+        runs = []
+        for x in sorted(xs):
+            if not runs or x - runs[-1][-1] > 10 or any(
+                y == py and runs[-1][-1] < px < x for px, y in all_pin_pts
+            ):
+                runs.append([])
+            runs[-1].append(x)
+        for run in runs:
+            fy = py - length if dy < 0 else py + 40
+            for x in run:
+                wires_out.append({"net": "GND", "seg": [x, py, x, fy]})
+            for left, right in zip(run, run[1:]):
+                wires_out.append({"net": "GND", "seg": [left, fy, right, fy]})
+            fx = run[-1]
+            if dy > 0:
+                # Keep the downward-facing symbol and its text above the body.
+                wires_out.append({"net": "GND", "seg": [fx, fy, fx + 30, fy]})
+                fx += 30
+            flags_out.append({"kind": "Ground", "net": "GND", "x": fx, "y": fy, "rot": 0})
 
     # Track the outermost upper-escape X-distance and top Y used by GND flags on each (ref, dx) side
     sheet_sz_u = str(bp.get("sheet_size", "A3")).upper()
@@ -2153,6 +2169,15 @@ for (const c of allComps) {{
   if (realBb) {{
     bb = [Math.min(bb[0], realBb[0]), Math.min(bb[1], realBb[1]), Math.max(bb[2], realBb[2]), Math.max(bb[3], realBb[3])];
   }}
+  // Some editor versions omit Name attributes from the component BBox; pad conservatively only when realBb stops tight at pins.
+  let caption = String((c.getState_Name && c.getState_Name()) || '');
+  if (caption.startsWith('={{')) {{
+    const properties = (c.getState_OtherProperty && c.getState_OtherProperty()) || {{}};
+    caption = String(properties[caption.slice(2, -1)] || properties.Value || '');
+  }}
+  if (!realBb || (realBb[2] - Math.max(...xs)) < 24) {{
+    bb[2] = Math.max(bb[2], cx + Math.min(120, Math.max(des.length, caption.length) * 5.2));
+  }}
   if (!partInfo[des]) {{
     partInfo[des] = {{ des, cx, cy, pts, bb }};
   }} else {{
@@ -2211,6 +2236,7 @@ for (let zi = 0; zi < zoneSpecs.length; zi++) {{
   }}
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const seedPts = [];
+  let content = null;
   for (const p of zParts) {{
     x0 = Math.min(x0, p.bb[0]); y0 = Math.min(y0, p.bb[1]);
     x1 = Math.max(x1, p.bb[2]); y1 = Math.max(y1, p.bb[3]);
@@ -2261,6 +2287,7 @@ for (let zi = 0; zi < zoneSpecs.length; zi++) {{
         y0 = Math.min(y0, lb.y - 10); y1 = Math.max(y1, lb.y + 14);
       }}
     }}
+    content = [x0, y0, x1, y1];
     x0 = Math.max(sheetLim[0], snapDown(x0 - cfg.pad));
     y0 = Math.max(sheetLim[1], snapDown(y0 - cfg.pad));
     x1 = Math.min(sheetLim[2], snapUp(x1 + cfg.pad));
@@ -2276,7 +2303,7 @@ for (let zi = 0; zi < zoneSpecs.length; zi++) {{
     else x1 = snapDown(tbLim[0] - 10);
   }}
   zoneBoxes.push({{
-    idx: zi,
+    idx: zi, content,
     title: String(z.title || ''),
     color: String(z.color || '#2563EB'),
     refs: zParts.map(p => p.des),
@@ -2313,18 +2340,49 @@ for (const api of [eda.sch_PrimitiveRectangle, eda.sch_PrimitiveText]) {{
   }} catch (e) {{}}
 }}
 
+// Keep the full engineering description in the blueprint. Only shorten
+// the rendered heading if it cannot fit after the final box separation.
+const titleWidth = text => Array.from(text).reduce((w, ch) =>
+  w + (ch.codePointAt(0) > 255 ? 16 : /[MW@]/.test(ch) ? 14 : 10), 0);
 const drawnZones = [];
 const zone_overflows = [];
+for (let i = 0; i < flagPts.length; i++) {{
+  const a = flagPts[i];
+  for (const b of flagPts.slice(i + 1)) {{
+    if (Math.abs(a.x - b.x) < 20 && Math.abs(a.y - b.y) < 10 && a.net === b.net)
+      zone_overflows.push({{kind: 'flag_overlap', net: a.net, positions: [[a.x,a.y],[b.x,b.y]]}});
+  }}
+}}
 for (const zb of zoneBoxes) {{
   const w = Math.max(60, Math.round((zb.x1 - zb.x0) * 10) / 10);
   const h = Math.max(60, Math.round((zb.y1 - zb.y0) * 10) / 10);
   await eda.sch_PrimitiveRectangle.create(zb.x0, zb.y1, w, h, 0, 0, zb.color, 'none', 1, 0, 'none');
   const tx = zb.x0 + 15;
   const ty = zb.y1 - 22;
-  if (zb.title) {{
-    await eda.sch_PrimitiveText.create(tx, ty, zb.title, 0, zb.color, null, 15, true, false, false);
+  if (zb.content) {{
+    const [left, bottom, right, top] = zb.content;
+    if (left < zb.x0 - 2 || bottom < zb.y0 - 2 || right > zb.x1 + 2 || top > zb.y1 - 20)
+      zone_overflows.push({{zone: zb.title, kind: 'content_clipped', bounds: zb.content}});
   }}
-  drawnZones.push({{ title: zb.title, x: zb.x0, y: zb.y1, w, h, tx, ty, refs: zb.refs }});
+  let displayTitle = zb.title;
+  if (zb.title) {{
+    const budget = w - 30;
+    const suffix = (zb.title.match(/ [(][0-9]+[)]$/) || [''])[0];
+    const category = zb.title.split(/[：:（(]/)[0].trim();
+    const short = (category === '交互' && zb.title.includes('触摸') ? '触摸按键接口' : category) + suffix;
+    if (titleWidth(displayTitle) > budget) displayTitle = short;
+    if (titleWidth(displayTitle) > budget) {{
+      const chars = Array.from(category);
+      while (chars.length && titleWidth(chars.join('') + '…' + suffix) > budget) chars.pop();
+      displayTitle = chars.length ? chars.join('') + '…' + suffix : '#' + (zb.idx + 1);
+      if (!chars.length) zone_overflows.push({{zone: zb.title, kind: 'title_too_wide', width: w}});
+    }}
+    const text = await eda.sch_PrimitiveText.create(tx, ty, displayTitle, 0, zb.color, null, 15, true, false, false);
+    const tb = text && text.getState_PrimitiveId ? await getRealBBox(text.getState_PrimitiveId()) : null;
+    if (tb && (tb[0] < zb.x0 - 2 || tb[2] > zb.x1 + 2 || tb[3] > zb.y1 + 2 || tb[1] < zb.y0 - 2))
+      zone_overflows.push({{zone: zb.title, kind: 'title_bbox', bounds: tb}});
+  }}
+  drawnZones.push({{ title: zb.title, displayTitle, x: zb.x0, y: zb.y1, w, h, tx, ty, refs: zb.refs }});
   // Detect any component whose real BBox still overflows its finalized blue zone border (e.g. after box split)
   // and emit exact 10-mil-snapped move-group dx/dy hint for Tier-1 visual polish!
   for (const r of (zb.refs || [])) {{
@@ -2723,7 +2781,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if res.get("ok") and isinstance(val, dict):
             if args.out and isinstance(val.get("drawnZones"), list):
                 bp_dz["zones"] = [
-                    {k: dz[k] for k in ("title", "x", "y", "w", "h", "tx", "ty", "refs") if k in dz}
+                    {k: dz[k] for k in ("title", "displayTitle", "x", "y", "w", "h", "tx", "ty", "refs") if k in dz}
                     for dz in val["drawnZones"]
                 ]
                 Path(args.out).write_text(json.dumps(bp_dz, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

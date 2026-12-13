@@ -104,6 +104,8 @@ def compute_next_cmd(project_dir: Path, st: Dict[str, Any]) -> str:
         return f"python scripts/forge.py compose --project {project_dir} --intent hardware/intent.json"
     if cur == "COMPOSED":
         return f"python scripts/forge.py run --project {project_dir} --stage sch --brief"
+    if cur == "SCH_VISUAL_FAILED":
+        return st.get("last_next_action") or f"Review {project_dir / 'hardware/reports/schematic_visual_audit.json'}"
     if cur == "SCH_ERC_FAILED":
         return f"python scripts/troubleshoot_tree.py diagnose --report {project_dir / 'hardware' / 'reports' / 'live_sch_audit.json'}"
     if cur == "SCH_VERIFIED":
@@ -234,6 +236,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if session != st.get("session_id"):
         st["session_id"] = session
 
+    if st.get("state") == "SCH_VISUAL_FAILED" and (
+        args.cmd == "reroute" or (args.cmd == "run" and args.stage == "pcb" and not args.force)
+    ):
+        print(json.dumps({"ok": False, "state": "SCH_VISUAL_FAILED", "can_continue": False,
+                          "blocked_stages": ["pcb", "manufacturing"], "next_cmd": compute_next_cmd(proj, st)}))
+        return 1
     if args.cmd == "run":
         if args.stage == "pcb" and st.get("state") == "SCH_ERC_FAILED" and not args.force:
             print(
