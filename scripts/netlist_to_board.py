@@ -279,13 +279,25 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
     into validated `sch_blueprint.json` + `pcb_blueprint.json`."""
     circuit = expand_circuit_blocks(circuit)
     project_name = str(circuit.get("project_name") or "ESP32-Forge-Board")
-    explicit_w = circuit.get("width_mm")
-    explicit_h = circuit.get("height_mm")
-    layers = int(circuit.get("layers", 2) or 2)
+    board_cfg = circuit.get("board") if isinstance(circuit.get("board"), dict) else {}
+    explicit_w = circuit.get("width_mm") if circuit.get("width_mm") is not None else board_cfg.get("width_mm")
+    explicit_h = circuit.get("height_mm") if circuit.get("height_mm") is not None else board_cfg.get("height_mm")
+    explicit_layers = circuit.get("layers") if circuit.get("layers") is not None else board_cfg.get("layers")
     assembly_mode = str(circuit.get("assembly_mode") or "discrete_smt")
     raw_parts = list(circuit.get("parts") or [])
     if not raw_parts:
         raise ValueError("circuit.json must define a non-empty 'parts' list.")
+    if explicit_layers is not None:
+        layers = int(explicit_layers)
+    else:
+        # Auto-select recommended layer count (2 / 4 / 6) when circuit.json omits explicit layers
+        # so dense 60+ part / fine-pitch boards default to 6L instead of trapping weak models on 2L!
+        _auto_advice = recommend_layer_count(
+            circuit,
+            {"components": {str(p.get("ref", i)): {} for i, p in enumerate(raw_parts)}, "nets": circuit.get("nets") or {}},
+            {"layers": 2},
+        )
+        layers = int(_auto_advice["recommended_layers"])
 
     # Resolve all LCSC IDs & group memberships (accepts list[{id,title}] or dict{id: title})
     parts: List[Dict[str, Any]] = []

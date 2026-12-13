@@ -1022,8 +1022,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         for cand in (proj / "hardware" / "pcb_blueprint.json", cpath):
             if cand.exists():
                 try:
-                    layers = int(json.loads(cand.read_text(encoding="utf-8")).get("layers", 2) or 2)
-                    break
+                    cdata = json.loads(cand.read_text(encoding="utf-8"))
+                    cand_l = cdata.get("layers")
+                    if cand_l is None and isinstance(cdata.get("board"), dict):
+                        cand_l = cdata["board"].get("layers")
+                    if cand_l is not None:
+                        layers = int(cand_l)
+                        break
                 except Exception:
                     pass
     layers = layers if layers in (2, 4, 6) else 2
@@ -1090,10 +1095,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         }
         _emit_result(proj, out_fail, brief=args.brief)
         return 1
+    pcb_layers = layers
+    if args.layers is None:
+        pbp = proj / "hardware" / "pcb_blueprint.json"
+        if pbp.exists():
+            try:
+                pl = int(json.loads(pbp.read_text(encoding="utf-8")).get("layers", pcb_layers) or pcb_layers)
+                if pl in (2, 4, 6):
+                    pcb_layers = pl
+            except Exception:
+                pass
     res_pcb = run_pcb_stage(
         proj,
         args.session,
-        layers=layers,
+        layers=pcb_layers,
         skip_shrink_wrap=args.skip_shrink_wrap,
         resume=args.resume,
         auto_heal=args.auto_heal,

@@ -512,6 +512,76 @@ class TestV191WeakModelGuards(unittest.TestCase):
         self.assertTrue(plan["passed"], plan.get("failed_connections"))
         self.assertEqual(plan["failed_connections"], [])
 
+    def test_sch_vertical_power_gnd_guard_auto_6l_layers_and_wroom_corridor_via_guard(self) -> None:
+        import netlist_to_board as ntb
+        import pcb_router as pr
+        import sch_builder as sb
+
+        # 1) sch_builder MUST NEVER short stacked/inverted vertical Power & GND pins (e.g. U2.7 GND at y=870 rot=270 & U2.8 +3V3 at y=860 rot=90)
+        pins_data = {
+            "components": [
+                {
+                    "ref": "U2",
+                    "x": 920.0,
+                    "y": 865.0,
+                    "pins": [
+                        {"num": "7", "name": "GND", "x": 930.0, "y": 870.0, "rot": 270},
+                        {"num": "8", "name": "VDD", "x": 930.0, "y": 860.0, "rot": 90},
+                        {"num": "1", "name": "SDA", "x": 860.0, "y": 865.0, "rot": 180},
+                    ],
+                }
+            ]
+        }
+        sch_bp = {
+            "sheet_size": "A3",
+            "power_rails": [{"net": "+3V3", "pins": [["U2", "8"]]}],
+            "gnd_pins": [["U2", "7"]],
+            "direct_wires": [],
+            "cross_labels": [],
+        }
+        wplan = sb.compile_wire_plan(sch_bp, pins_data)
+        self.assertEqual(wplan["collisions"], [], wplan["collisions"])
+
+        # 2) netlist_to_board auto-selects recommended 6L for dense >=60-part circuits when layers omitted,
+        #    honors board.layers, and still respects explicit layers=2!
+        dense_parts = [{"ref": "U1", "lcsc": "C2913202", "group": "mcu"}]
+        for i in range(1, 61):
+            dense_parts.append({"ref": f"R{i}", "part": "10k_0603", "group": "misc"})
+        _, pcb_auto6 = ntb.compile_circuit_to_blueprints({"project_name": "DenseAuto", "parts": dense_parts, "nets": {}})
+        self.assertEqual(pcb_auto6["layers"], 6)
+        _, pcb_board4 = ntb.compile_circuit_to_blueprints({"project_name": "BoardCfg4", "board": {"layers": 4}, "parts": dense_parts[:10], "nets": {}})
+        self.assertEqual(pcb_board4["layers"], 4)
+        _, pcb_exp2 = ntb.compile_circuit_to_blueprints({"project_name": "Explicit2", "layers": 2, "parts": dense_parts, "nets": {}})
+        self.assertEqual(pcb_exp2["layers"], 2)
+
+        # 3) Large >=20-pad module bottom row (ESP32-S3-WROOM-1 style): neighbor LCD_BL MUST NOT drop a via inside U1.21's escape throat!
+        wroom_pads = []
+        # 12 bottom-row pins at 50 mil pitch (y=2075, rot=90 -> hw=17.7, hh=29.55), plus 12 side pins so len >= 20
+        bot_nets = {17: "LCD_CS", 18: "SPI_SCK", 19: "SPI_MOSI", 21: "SPI_MISO", 24: "LCD_BL"}
+        for idx_p in range(15, 27):
+            wroom_pads.append({
+                "des": "U1", "num": str(idx_p), "net": bot_nets.get(idx_p, ""),
+                "x": 2038.0 + (idx_p - 15) * 50.0, "y": 2075.0, "rot": 90, "layer": 1, "size": ["RECT", 59.1, 35.4, 0],
+            })
+        for idx_s in range(1, 13):
+            wroom_pads.append({
+                "des": "U1", "num": str(idx_s), "net": "",
+                "x": 1968.5, "y": 2125.0 + idx_s * 50.0, "rot": 0, "layer": 1, "size": ["RECT", 59.1, 35.4, 0],
+            })
+        # Destinations intentionally cross left/right below U1 so LCD_BL wants to head left past U1.21
+        dests = [
+            ("J1", "1", "LCD_BL", 1700.0, 1400.0),
+            ("J1", "2", "SPI_MISO", 2400.0, 1100.0),
+            ("J1", "3", "SPI_MOSI", 2250.0, 1100.0),
+            ("J1", "4", "SPI_SCK", 2150.0, 1100.0),
+            ("J1", "5", "LCD_CS", 2050.0, 1100.0),
+        ]
+        for des, num, net, x, y in dests:
+            wroom_pads.append({"des": des, "num": num, "net": net, "x": x, "y": y, "rot": 0, "layer": 1, "size": ["RECT", 32.0, 32.0]})
+        wplan_pcb = pr.route_pcb_from_pads(wroom_pads, board_w=2992.0, board_h=2834.0, layers=6, antenna_keepout_y=2750.0)
+        self.assertTrue(wplan_pcb["passed"], wplan_pcb.get("failed_connections"))
+        self.assertEqual(wplan_pcb["failed_connections"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

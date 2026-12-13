@@ -622,6 +622,40 @@ def compile_wire_plan(
             if dx != 0:
                 side_pwr_y.setdefault((str(ref), dx), []).append(float(p["y"]))
 
+    # Precompute component centers and collision guards for vertical power/GND stubs
+    # (prevents inverted/stacked vertical symbol pins like QMI8658C U2.7/U2.8 from shorting +3V3 to GND!)
+    comp_cx_map: Dict[str, float] = {}
+    for ref_k, plist in pins_by_ref.items():
+        if plist:
+            comp_cx_map[ref_k] = (min(float(pp["x"]) for pp in plist) + max(float(pp["x"]) for pp in plist)) * 0.5
+
+    def _vert_seg_hits_foreign_pin(px: float, y_start: float, y_end: float) -> bool:
+        lo, hi = min(y_start, y_end), max(y_start, y_end)
+        for ox, oy in all_pin_pts:
+            if abs(ox - px) < 0.5 and abs(oy - y_start) > 0.5 and (lo - 0.5 <= oy <= hi + 0.5):
+                return True
+        return False
+
+    def _horiz_seg_hits_foreign_pin(py: float, x_start: float, x_end: float) -> bool:
+        lo, hi = min(x_start, x_end), max(x_start, x_end)
+        for ox, oy in all_pin_pts:
+            if abs(oy - py) < 0.5 and abs(ox - x_start) > 0.5 and (lo - 0.5 <= ox <= hi + 0.5):
+                return True
+        return False
+
+    def _emit_safe_horiz_netlabel(net_name: str, ref_name: str, px: float, py: float) -> None:
+        cx = comp_cx_map.get(ref_name, px)
+        pref_dir = 1 if px >= cx else -1
+        for d_try in (pref_dir, -pref_dir):
+            ex = round(px + d_try * 20.0, 1)
+            if not _horiz_seg_hits_foreign_pin(py, px, ex):
+                wires_out.append({"net": net_name, "seg": [px, py, ex, py]})
+                labels_out.append({"net": net_name, "x": ex, "y": py})
+                return
+        ex = round(px + pref_dir * 10.0, 1)
+        wires_out.append({"net": net_name, "seg": [px, py, ex, py]})
+        labels_out.append({"net": net_name, "x": ex, "y": py})
+
     # 2. Power rails: horizontal side pins escape outward & group onto clean collector rails;
     #    vertical pins group by (ref, dy) so adjacent pins (e.g. SW1 pin2=VBAT & pin3=VCC) fan out cleanly without text collision!
     pwr_side_groups: Dict[Tuple[str, str, int], List[Tuple[float, float]]] = {}
@@ -633,13 +667,19 @@ def compile_wire_plan(
         if dx != 0:
             pwr_side_groups.setdefault((net, ref, dx), []).append((px, py))
         elif dy >= 0:
-            pwr_vert_groups.setdefault((ref, 1), []).append((net, px, py))
+            if _vert_seg_hits_foreign_pin(px, py, round(py + pwr_stem_default, 1)):
+                _emit_safe_horiz_netlabel(net, ref, px, py)
+            else:
+                pwr_vert_groups.setdefault((ref, 1), []).append((net, px, py))
         else:
-            # Bottom-facing pin assigned to Power: escape down 10, jog right 20, turn up 20 so flag points UP cleanly
-            wires_out.append({"net": net, "seg": [px, py, px, py - 10.0]})
-            wires_out.append({"net": net, "seg": [px, py - 10.0, px + 20.0, py - 10.0]})
-            wires_out.append({"net": net, "seg": [px + 20.0, py - 10.0, px + 20.0, py + 10.0]})
-            flags_out.append({"kind": "Power", "net": net, "x": px + 20.0, "y": py + 10.0, "rot": 0})
+            if _vert_seg_hits_foreign_pin(px, py, round(py - 10.0, 1)):
+                _emit_safe_horiz_netlabel(net, ref, px, py)
+            else:
+                # Bottom-facing pin assigned to Power: escape down 10, jog right 20, turn up 20 so flag points UP cleanly
+                wires_out.append({"net": net, "seg": [px, py, px, py - 10.0]})
+                wires_out.append({"net": net, "seg": [px, py - 10.0, px + 20.0, py - 10.0]})
+                wires_out.append({"net": net, "seg": [px + 20.0, py - 10.0, px + 20.0, py + 10.0]})
+                flags_out.append({"kind": "Power", "net": net, "x": px + 20.0, "y": py + 10.0, "rot": 0})
 
     for (_, _dy), v_items in pwr_vert_groups.items():
         v_sorted = sorted(v_items, key=lambda it: it[1])
@@ -709,15 +749,21 @@ def compile_wire_plan(
     # Join only contiguous GND pins on the same face and symbol. Split at
     # every pin so the editor sees explicit junctions rather than crossings.
     for (ref, dy, py, length), xs in vertical_gnd.items():
-        runs = []
+        fy = py - length if dy < 0 else py + 40
+        safe_xs = []
         for x in sorted(xs):
+            if _vert_seg_hits_foreign_pin(x, py, fy):
+                _emit_safe_horiz_netlabel("GND", ref, x, py)
+            else:
+                safe_xs.append(x)
+        runs = []
+        for x in safe_xs:
             if not runs or x - runs[-1][-1] > 10 or any(
                 y == py and runs[-1][-1] < px < x for px, y in all_pin_pts
             ):
                 runs.append([])
             runs[-1].append(x)
         for run in runs:
-            fy = py - length if dy < 0 else py + 40
             for x in run:
                 wires_out.append({"net": "GND", "seg": [x, py, x, fy]})
             for left, right in zip(run, run[1:]):

@@ -829,17 +829,18 @@ def _route_pcb_single_pass(
     failed_connections: List[str] = []
 
     # Soft Top-layer Pin-Escape Protection Corridor for multi-pin SMD modules/ICs (>=8 pads, e.g. ESP32-WROOM / LQFP / FPC):
-    # Penalizes unrelated nets (+35) from running parallel across the first 2-3 grid cells directly outside dense SMD pin rows,
-    # preventing early horizontal Top traces from sealing off module bottom/side pins even on 4L/6L boards!
+    # Deepens to 60 mil (with 3-cell-wide throat) on large >=20-pad modules so neighbor nets NEVER slide sideways
+    # across an unrouted bottom/side pin mouth and drop a via directly in front of it!
     escape_corridor: List[List[Optional[Set[str]]]] = [[None] * ny for _ in range(nx)]
     _smd_by_des: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for _p in enriched:
         if BOT not in _p["layers"] and not _p.get("is_shell_ko") and _p.get("des"):
             _smd_by_des[str(_p["des"])].append(_p)
-    _corr_steps = 3 if g_mil <= 12.0 else 2
     for _cdes, _cpads in _smd_by_des.items():
         if len(_cpads) < 8:
             continue
+        _is_big_mod = len(_cpads) >= 20
+        _corr_steps = (6 if _is_big_mod else 3) if g_mil <= 12.0 else (4 if _is_big_mod else 2)
         _cx = (min(_p["x"] for _p in _cpads) + max(_p["x"] for _p in _cpads)) * 0.5
         _cy = (min(_p["y"] for _p in _cpads) + max(_p["y"] for _p in _cpads)) * 0.5
         for _p in _cpads:
@@ -858,14 +859,16 @@ def _route_pcb_single_pass(
             _bgx = int(round(_edge_px / g_mil))
             _bgy = int(round(_edge_py / g_mil))
             for _step in range(1, _corr_steps + 1):
-                _cgx = _bgx + _ox * _step
-                _cgy = _bgy + _oy * _step
-                if 0 <= _cgx < nx and 0 <= _cgy < ny:
-                    _cur_ec = escape_corridor[_cgx][_cgy]
-                    if _cur_ec is None:
-                        escape_corridor[_cgx][_cgy] = {_pnet}
-                    else:
-                        _cur_ec.add(_pnet)
+                _lat_offs = (-1, 0, 1) if (_is_big_mod and g_mil <= 12.0 and _step <= 4) else (0,)
+                for _lo in _lat_offs:
+                    _cgx = _bgx + _ox * _step + (_lo if _ox == 0 else 0)
+                    _cgy = _bgy + _oy * _step + (_lo if _oy == 0 else 0)
+                    if 0 <= _cgx < nx and 0 <= _cgy < ny:
+                        _cur_ec = escape_corridor[_cgx][_cgy]
+                        if _cur_ec is None:
+                            escape_corridor[_cgx][_cgy] = {_pnet}
+                        else:
+                            _cur_ec.add(_pnet)
 
     # Safety guard: antenna_keepout_y MUST NEVER cut across actual populated signal pads on the board!
     # (When ESP32-WROOM sits at top edge with antenna overhanging the top, its pads reach up to max_pad_y.)
@@ -1944,13 +1947,15 @@ def _route_pcb_single_pass(
                     came[nxt] = cur
                     heapq.heappush(pq, (ng + h(nxt), ng, nxt))
 
-            # Via layer switch (never place a via inside a THT drill hole! 3.5x penalty on crystal nets to keep 0-via Top Layer!)
+            # Via layer switch (never place a via inside a THT drill hole! Penalize foreign vias inside another pin's escape corridor!)
             if not tht_via_block[x][y]:
+                _ec_v = escape_corridor[x][y]
+                _ec_via_pen = 140 if (_ec_v is not None and net not in _ec_v) else 0
                 for ol in sig_layer_ids:
                     if ol == l:
                         continue
                     nxt_v = (ol, x, y)
-                    vc = via_cost + (8 if ol == IN2 else 0)
+                    vc = via_cost + (8 if ol == IN2 else 0) + _ec_via_pen
                     ng = g + vc
                     if ng >= g_score.get(nxt_v, 10**9):
                         continue
