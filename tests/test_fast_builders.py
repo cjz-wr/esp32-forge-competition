@@ -1194,6 +1194,12 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("const safeGetAll =", js)
         self.assertIn("pcb_PrimitiveString.create", js)
         self.assertIn("replaceSet", js)
+        from pcb_silkscreen import DUMP_SILK_SCENE_JS, _infer_interface_callout
+        self.assertIn("getState_Pads", DUMP_SILK_SCENE_JS)
+        self.assertIn("pcb_PrimitivePolyline", DUMP_SILK_SCENE_JS)
+        # Ordinary ICs / passives must NEVER get stray interface callouts
+        self.assertIsNone(_infer_interface_callout("U1", ["TOUCH1", "SPK_P"], {}))
+        self.assertIsNone(_infer_interface_callout("C_FPC1", ["LCD_DC"], {}))
 
 
 if __name__ == "__main__":

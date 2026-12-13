@@ -103,6 +103,9 @@ def _infer_interface_callout(des: str, nets: List[str], custom_labels: Dict[str,
     for k, v in custom_labels.items():
         if str(k).strip().upper() == du:
             return str(v).strip()[:16] or None
+    # Only physical interfaces, switches, and status LEDs receive callouts (never ICs/passives like U1/U6/C_FPC1!)
+    if not du.startswith(("USB", "J", "P", "H", "CON", "CN", "SW", "KEY", "BTN", "TF", "SD", "SP", "BT", "LED", "FPC", "RJ", "ETH", "ANT", "DC")):
+        return None
     net_blob = " ".join(str(n or "").upper() for n in nets)
     if du.startswith("USB"):
         return "USB-C 5V"
@@ -805,9 +808,26 @@ for (const l of (lines || [])) {
     silkLines.push({ layer: lay, x1, y1, x2, y2, width: Number(l.getState_LineWidth ? l.getState_LineWidth() : 5) });
   }
 }
+const polylines = await safeGetAll(eda.pcb_PrimitivePolyline);
+for (const pl of (polylines || [])) {
+  if (!pl) continue;
+  const lay = Number(pl.getState_Layer ? pl.getState_Layer() : 0);
+  if (lay !== 11) continue;
+  const pid_pl = pl.getState_PrimitiveId ? pl.getState_PrimitiveId() : null;
+  if (pid_pl && eda.pcb_Primitive && typeof eda.pcb_Primitive.getPrimitivesBBox === 'function') {
+    try {
+      const bb = await eda.pcb_Primitive.getPrimitivesBBox([pid_pl]);
+      if (bb && Number.isFinite(bb.minX) && Number.isFinite(bb.maxX)) {
+        ox0 = Math.min(ox0, bb.minX); oy0 = Math.min(oy0, bb.minY);
+        ox1 = Math.max(ox1, bb.maxX); oy1 = Math.max(oy1, bb.maxY);
+      }
+    } catch (e) {}
+  }
+}
 if (Number.isFinite(ox1) && ox1 > 100) { bw = ox1; bh = oy1; }
 const allPads = await safeGetAll(eda.pcb_PrimitivePad);
 const pads = [];
+const padById = {};
 const compPads = {};
 for (const p of (allPads || [])) {
   if (!p) continue;
@@ -817,10 +837,13 @@ for (const p of (allPads || [])) {
   const w = (Array.isArray(s) && s.length >= 3) ? (Number(s[1]) || 24) : 24;
   const h = (Array.isArray(s) && s.length >= 3) ? (Number(s[2]) || 24) : 24;
   const layer = Number(p.getState_Layer ? p.getState_Layer() : 1);
+  const primId = String(p.getState_PrimitiveId ? p.getState_PrimitiveId() : '');
   const pid = String(p.getState_ParentPrimitiveId ? p.getState_ParentPrimitiveId() : '');
   const net = String(p.getState_Net ? (p.getState_Net() || '') : '');
   const num = String(p.getState_Number ? (p.getState_Number() || '') : '');
-  pads.push({ x, y, w, h, layer, parent_id: pid, net, num });
+  const rec = { x, y, w, h, layer, parent_id: pid, net, num };
+  pads.push(rec);
+  if (primId) padById[primId] = rec;
   if (pid) {
     compPads[pid] = compPads[pid] || [Infinity, Infinity, -Infinity, -Infinity];
     compPads[pid][0] = Math.min(compPads[pid][0], x - w / 2);
@@ -837,6 +860,20 @@ for (const c of (allComps || [])) {
   const cid = String(c.getState_PrimitiveId ? c.getState_PrimitiveId() : '');
   const des = String(c.getState_Designator ? c.getState_Designator() : '');
   const layer = Number(c.getState_Layer ? c.getState_Layer() : 1);
+  const plist = c.getState_Pads ? (c.getState_Pads() || []) : [];
+  for (const r of plist) {
+    const sid = String(r && r.primitiveId !== undefined ? r.primitiveId : r);
+    const pe = padById[cid + sid] || padById[sid];
+    if (!pe) continue;
+    pe.parent_id = cid;
+    if (!pe.net && r && r.net) pe.net = String(r.net);
+    if (!pe.num && r && r.padNumber !== undefined) pe.num = String(r.padNumber);
+    compPads[cid] = compPads[cid] || [Infinity, Infinity, -Infinity, -Infinity];
+    compPads[cid][0] = Math.min(compPads[cid][0], pe.x - pe.w / 2);
+    compPads[cid][1] = Math.min(compPads[cid][1], pe.y - pe.h / 2);
+    compPads[cid][2] = Math.max(compPads[cid][2], pe.x + pe.w / 2);
+    compPads[cid][3] = Math.max(compPads[cid][3], pe.y + pe.h / 2);
+  }
   const pb = compPads[cid];
   if (pb && Number.isFinite(pb[0])) {
     let bb = pb;
