@@ -941,6 +941,42 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIn("overwriteCurrentRuleConfiguration", ap6_js)
         self.assertNotIn("overwriteCurrentRuleConfiguration", lay4_js)
 
+    def test_pcb_q07_inner_power_plane_stitch_and_ordinary_ic_edge_guard(self) -> None:
+        from pcb_layout_checker import check_pcb_layout
+        from pcb_placer import auto_place_pcb
+
+        # 1) 4-layer board with solid +3V3 inner plane (L16): a 110mil x 5.2mil sensor plane-stitch stub MUST pass PCB-Q07!
+        base_pcb = {
+            "board_w": 2400.0,
+            "board_h": 2000.0,
+            "antenna_keepout_y": 1800.0,
+            "layer_count": 4,
+            "tracks": [{"net": "+3V3", "layer": 1, "x1": 900.0, "y1": 900.0, "x2": 1010.0, "y2": 900.0, "width": 5.2}],
+            "vias": [],
+            "pads": [],
+            "components": [],
+        }
+        res_4l = check_pcb_layout({**base_pcb, "pours": [{"net": "GND", "layer": 15}, {"net": "+3V3", "layer": 16}]})
+        self.assertFalse(any(e["code"] == "PCB-Q07" for e in res_4l["errors"]), res_4l["errors"])
+        # Same 110mil x 5.2mil +3V3 trace on a 2-layer board (NO inner power plane) MUST still fail PCB-Q07!
+        res_2l = check_pcb_layout({**base_pcb, "layer_count": 2, "pours": []})
+        self.assertTrue(any(e["code"] == "PCB-Q07" for e in res_2l["errors"]), res_2l["errors"])
+
+        # 2) Ordinary IC (`role == "ic"` on U5) erroneously tagged with `edge: "bottom"` MUST stay inside the board!
+        bp_ic = {
+            "width_mm": 60.0,
+            "height_mm": 60.0,
+            "layers": 4,
+            "components": {
+                "U5": {"x_mm": 30.0, "y_mm": 30.0, "rot": 0, "role": "ic", "edge": "bottom"},
+                "J1": {"x_mm": 15.0, "y_mm": 30.0, "rot": 0, "role": "edge_conn", "edge": "bottom"},
+            },
+        }
+        out_ic, _ = auto_place_pcb(bp_ic, pads_data=None)
+        self.assertNotIn("edge", out_ic["components"]["U5"])
+        self.assertGreater(out_ic["components"]["U5"]["y_mm"], 8.0)
+        self.assertEqual(out_ic["components"]["J1"].get("edge"), "bottom")
+
 
 if __name__ == "__main__":
     unittest.main()

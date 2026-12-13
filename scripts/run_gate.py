@@ -157,6 +157,7 @@ def run_stage_gate(
         board = _load_json(project_dir / "spec" / "board_config.json")
         pcb_d = _load_json(pcb_path)
         silk_d = _load_json(silk_path) if silk_path.exists() else None
+        drc_rep = _load_json(project_dir / "hardware" / "reports" / "pcb_drc_report.json") or _load_json(project_dir / "hardware" / "reports" / "live_pcb_audit.json")
         if pcb_d is None and board is None:
             errors.append({
                 "code": "GATE-PCB-SNAP",
@@ -164,11 +165,22 @@ def run_stage_gate(
                 "fix_hint": f"Run `python scripts/eda_bridge.py snapshot-pcb --session <UUID> --out {pcb_path}` first.",
             })
         else:
+            if isinstance(pcb_d, dict):
+                pcb_d = dict(pcb_d)
+                if "layer_count" not in pcb_d and isinstance(board, dict) and board.get("layers"):
+                    pcb_d["layer_count"] = int(board["layers"])
+                if not pcb_d.get("pours"):
+                    live_planes = ((drc_rep or {}).get("siPiAudit") or {}).get("powerPlanes") or []
+                    if live_planes:
+                        pcb_d["pours"] = live_planes
+                    else:
+                        rp_d = _load_json(project_dir / "hardware" / "route_plan.json") or {}
+                        if rp_d.get("inner_planes"):
+                            pcb_d["pours"] = rp_d["inner_planes"]
             dfm = run_jlcpcb_dfm(pcb_data=pcb_d, silk_data=silk_d, board_config=board)
             details["jlcpcb_dfm"] = dfm["sections"]
             errors.extend(dfm["errors"])
             warnings.extend(dfm["warnings"])
-        drc_rep = _load_json(project_dir / "hardware" / "reports" / "pcb_drc_report.json") or _load_json(project_dir / "hardware" / "reports" / "live_pcb_audit.json")
         if drc_rep is not None:
             drc_ok = bool(drc_rep.get("drcPassed", drc_rep.get("passed", True)))
             details["native_drc"] = {"passed": drc_ok}

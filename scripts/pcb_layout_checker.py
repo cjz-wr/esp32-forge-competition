@@ -443,6 +443,16 @@ def check_pcb_layout(
     thin_power_trunk_count = 0
     edge_violation_count = 0
 
+    # Identify power rails backed by a dedicated solid inner copper plane (L15..L18 on 4L/6L boards):
+    # short <= 260mil single-pin IC/sensor via-stitch drops into an inner power plane are NOT main trunks!
+    _inner_layer_tokens = {"15", "16", "17", "18", "inner1", "inner2", "inner3", "inner4", "in1", "in2", "in3", "in4"}
+    inner_power_plane_nets: Set[str] = set()
+    for _pr in (data.get("pours") or []) + (data.get("inner_planes") or []):
+        _pnet = str(_pr.get("net", "")).strip().upper()
+        _play = str(_pr.get("layer", "")).strip().lower()
+        if _pnet and _pnet != "GND" and _play in _inner_layer_tokens:
+            inner_power_plane_nets.add(_pnet)
+
     for t in tracks:
         w = float(t.get("width", 0.0))
         net = str(t.get("net", ""))
@@ -457,8 +467,10 @@ def check_pcb_layout(
                     "message": f"Track on '{net}' width {w}mil < {min_track_w}mil minimum manufacturable width.",
                 }
             )
-        # PCB-Q07: Main power trunk width (allow short <= 90mil fine-pitch USB1/IC pin fanout necks at 6~12mil)
-        if net in power_nets and seg_len > 90.0:
+        # PCB-Q07: Main power trunk width (allow <= 90mil fine-pitch fanout necks on 2L, or <= 260mil single-pin via-stitch drops
+        # when this power rail already has a dedicated solid inner copper plane on 4L/6L!)
+        trunk_len_floor = 260.0 if net.strip().upper() in inner_power_plane_nets else 90.0
+        if net in power_nets and seg_len > trunk_len_floor:
             if w < 12.0:
                 thin_power_trunk_count += 1
                 errors.append(

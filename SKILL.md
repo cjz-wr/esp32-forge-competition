@@ -107,7 +107,7 @@ metadata:
 ### 3.1 弱模型 / 实机 CLI 避坑速查（详见 [`references/jlceda-cli-cookbook.md`](references/jlceda-cli-cookbook.md)）
 - **1 秒起盘 / 1 秒体检**：ESP32 绿地项目可用 `scripts/quick_scaffold.py` 1 秒生成合规骨架；任何时刻迷路跑 `scripts/quick_inspect.py --project <dir>` 看红绿灯与精确下一步命令；
 - **全在线 / 半离线先探测**：多项目并行先用 `eda_bridge.py session-bind --match <项目名>` 防串台，再用 `eda_bridge.py env-info` 查模式（全在线模式交付前须导出 `.eprj3` 备份）；
-- **安全 API 与视觉批量移件铁律**：`openProject()` 必须独立一次 `invoke`（直接用 `eda_bridge.py create-project` 自动处理重载）；标 `NC` 只能用 `pinObj.setState_NoConnected(true); await pinObj.done()`；自动烧录三极管必选 NPN `C2149`（SS8050），严禁误选 PNP `C2150`；**原理图摆件/连线完成后，严禁再把多页二次重拆或手写 `reframe_zones.py` / `compact_layout.py` 盲改坐标**，遇到局部拥挤/偏边直接用 3 秒 `sch_builder.py move-group --group/--refs --dx/--dy --pins-out pins.json`；**只要原理图 `electricalErcPassed: true`（仅剩嘉立创无害前缀提醒 `ATTRMATCHCODE`），严禁返工原理图，立刻进入 PCB！**
+- **安全 API、电源预算与防误标铁律**：`openProject()` 必须独立一次 `invoke`（直接用 `eda_bridge.py create-project` 自动处理重载）；标 `NC` 只能用 `pinObj.setState_NoConnected(true); await pinObj.done()`；自动烧录三极管必选 NPN `C2149`（SS8050），严禁误选 PNP `C2150`；**ESP32 + D 类功放/LCD 背光等重载方案 3.3V 电源必选 ≥1A 稳压（如 `SY8089` / `AMS1117-3.3`），严禁只用 500mA `ME6211` 拖功放（`NS4168` 建议接 `5V`/`VBAT_SW`）**；**普通 IC（`role: "ic"`）严禁写 `"edge"` 贴死板边，且严禁手动改 `route_plan.json` 硬加粗细间距传感器的内层电源打孔引线**；**原理图摆件/连线完成后，严禁再把多页二次重拆或手写 `reframe_zones.py` / `compact_layout.py` 盲改坐标**，遇到局部拥挤/偏边直接用 3 秒 `sch_builder.py move-group --group/--refs --dx/--dy --pins-out pins.json`；**只要原理图 `electricalErcPassed: true`（仅剩嘉立创无害前缀提醒 `ATTRMATCHCODE`），严禁返工原理图，立刻进入 PCB！**
 
 ### 3.2 高频命令精确参数速查（免跑 `--help` / `rg`，拿来即用！）
 ```bash

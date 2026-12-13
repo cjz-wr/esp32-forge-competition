@@ -151,6 +151,10 @@ def _mounting_holes_mm(bp: Dict[str, Any], pads_data: Optional[Dict[str, Any]]) 
 
 
 def _is_edge_part(des: str, entry: Dict[str, Any]) -> bool:
+    # Ordinary non-MCU ICs (explicit role=="ic" on U*, e.g. NS4168/TTP223) must stay inside the board,
+    # never snapped flush against the board edge even if mistakenly tagged with `edge`!
+    if str(entry.get("role", "")).strip().lower() == "ic" and des.upper().startswith("U") and not entry.get("allow_edge_ic"):
+        return False
     if entry.get("edge"):
         return True
     return des.upper().startswith(EDGE_PREFIXES)
@@ -721,10 +725,14 @@ def auto_place_pcb(
         return -1.2
 
     # 1. Snap explicit edge-tagged parts flush with their designated board edge & auto-slot multi-connector edges
+    #    (Strip mistaken `edge` tags from ordinary non-MCU `role=="ic"` chips so bare SOP/QFN ICs stay inside the board!)
     snapped_edges: List[str] = []
     for r in refs:
         edge = comps[r].get("edge")
         if edge in ("left", "right", "top", "bottom"):
+            if not _is_edge_part(r, comps[r]):
+                comps[r].pop("edge", None)
+                continue
             ovh = _default_edge_overhang(r, comps[r])
             out, _ = snap_component_to_edge(out, r, edge, pads_data=pads_data, overhang_mm=ovh)
             comps = out["components"]
