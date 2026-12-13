@@ -173,7 +173,7 @@ class TestV190Optimizations(unittest.TestCase):
             bp_p.write_text(json.dumps({"width_mm": 60, "height_mm": 50, "layers": 4, "components": {}}), encoding="utf-8")
             pads_p.write_text(json.dumps({"pads": [], "layers": 4}), encoding="utf-8")
             route_p.write_text(json.dumps({"passed": True, "layers": 4, "tracks": [], "vias": []}), encoding="utf-8")
-            stamp_p.write_text(fr._forge_route_signature(pads_p, route_p, 4), encoding="ascii")
+            stamp_p.write_text(fr._forge_route_signature(pads_p, route_p, 4, session="sess1"), encoding="ascii")
 
             called_steps = []
 

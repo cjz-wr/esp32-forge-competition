@@ -60,8 +60,9 @@ python <S>/scripts/troubleshoot_tree.py query --code SHOWDANDLING FLAGTONET
 
 | 脚本 | 职责 |
 | :--- | :--- |
-| `scripts/board_composer.py` | **🚀 高层声明式一键整板组合器（v1.9，专为慢思考模型砍 80% 写网表耗时）**：把 15 行 `intent.json`（`mcu/power/modules/extra_parts`）在 0.05s 自动编排为 14 积木块 + 零冲突 ESP32-S3/C3 物理引脚与 GPIO 分配（自动避开 Strapping/USB/PSRAM）+ 电源路径拼接 + `circuit.json` 与双蓝图（亦可通过 `netlist_to_board.py compose` 调用） |
-| `scripts/forge_run.py` | **⚡ 单命令端到端确定性总控引擎（v1.9：支持 `--resume` 路由缓存 / `--auto-heal` 安全自愈 / `--stage silk` 3 秒丝印快刷）**：`--stage sch` 1 条命令跑完编译/权重拆页/逐页画图/ERC 审计；`--stage pcb --layers 2\|4\|6 --resume --auto-heal` 1 条命令跑完导入/缩板/细间距布线/安全局部挪件自愈/2D 位图丝印与功能标注/DRC 渲染 |
+| `scripts/forge.py` | **🧭 统一轻量唯一入口与状态机（v2.0，专为弱模型/小上下文设计）**：`new / compose / run / reroute / silk / export / status`，自动维护 `.forge/state.json` 持久状态与会话 ID，强制 ERC/DRC 门控防跳过，配合 `--brief` 仅输出 `<200 Token` 摘要与唯一 `next_cmd` |
+| `scripts/board_composer.py` | **🚀 高层声明式一键整板组合器（v1.9.1，含严格字段拼写校验与安全类型归一化）**：把 15 行 `intent.json`（`mcu/power/modules/extra_parts`）在 0.05s 自动编排为 14 积木块 + 零冲突 ESP32-S3/C3 物理引脚与 GPIO 分配（自动避开 Strapping/USB/PSRAM）+ 电源路径拼接 + `circuit.json` 与双蓝图（亦可通过 `netlist_to_board.py compose` 调用） |
+| `scripts/forge_run.py` | **⚡ 单命令端到端确定性总控引擎（v1.9.1：全上游依赖 `--resume` 缓存 / `--stage reroute` 保留手调摆件重布 / `--auto-heal` 安全自愈 / `--stage silk` 3 秒丝印快刷 / `--brief` 极简返回）**：严格门控 ERC 失败阻断 PCB，全链路确定性执行 |
 | `scripts/troubleshoot_tree.py` | **🌳 树型故障诊断与硬件避坑速查引擎（配套 [`references/troubleshooting-tree.md`](troubleshooting-tree.md)）**：`tree`/`query`/`diagnose` 0.01s 把嘉立创 ERC/DRC 代码（`SHOWDANDLING`/`FLAGTONET`/`GLOBALNETSHORTED`/`Clearance`/`SilkToPad` 等）映射成精确根因与 1 条修复命令（已自动内嵌于 `audit-live` 报错输出） |
 | `scripts/parts_cache.py` | **跨平台共享 SQLite 零件缓存（130+ 2/4 层种子 + 越用越快）& 三级符号自省引擎**：`search`（0.01s 本地参数搜）、`inspect`（并发抽真实 `(pinNumber, pinName)` + `footprint_mm` + `needs_datasheet` 智能门控） |
 | `scripts/subcircuits.py` | **14 个已实测参数化积木块引擎**：`esp32s3_core / esp32c3_core / typec_5v_cc / tp4056_dw01_lipo / buck_24v_5v / buck_5v_3v3_sy8089 / power_path_or_5v / ldo_5v_3v3 / w5500_magjack / rs485_iso / rs485_noniso / spi_display_hdr / audio_ns4168_spk / tf_card_spi`，支持 `"uses"` 一行展开、**主控永远确定性锁定 `U1`**、`gpio` 直连简写与 PCB 语义角色 |

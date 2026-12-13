@@ -25,6 +25,7 @@ Python deterministically handles in ~0.05s:
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
 import sys
@@ -179,48 +180,166 @@ class _GpioAllocator:
         raise ValueError(f"Out of free safe GPIOs on MCU when allocating net {net_name!r} (already allocated {len(self.used_pins)} signals).")
 
 
-def _parse_power_specs(raw_power: Any) -> List[str]:
+ALLOWED_INTENT_KEYS = {
+    "project_name",
+    "board_title",
+    "mcu",
+    "power",
+    "modules",
+    "layers",
+    "width_mm",
+    "height_mm",
+    "assembly_mode",
+    "extra_parts",
+    "extra_nets",
+    "extra_groups",
+    "extra_gpio",
+    "nc_pins",
+    "silkscreen_labels",
+    "requirements",
+}
+
+
+def _parse_power_specs(raw_power: Any, normalizations: Optional[List[str]] = None) -> List[str]:
     if raw_power is None:
         return ["typec"]
-    items = [t.strip() for t in re.split(r"[,+\s]+", raw_power) if t.strip()] if isinstance(raw_power, str) else list(raw_power)
+    if isinstance(raw_power, str):
+        items = [t.strip() for t in re.split(r"[,+\s]+", raw_power) if t.strip()]
+        if normalizations is not None:
+            normalizations.append(f"power {raw_power!r} -> {items}")
+    elif isinstance(raw_power, list):
+        items = list(raw_power)
+    else:
+        raise ValueError(f"Invalid 'power' type ({type(raw_power).__name__}); expected list or string like 'typec+lipo'.")
     out: List[str] = []
+    valid_power = ("typec", "lipo", "buck_24v", "buck_3v3", "ldo_3v3")
     for it in items:
         norm = str(it).strip().lower().replace("-", "_")
         norm = POWER_ALIASES.get(norm, norm)
-        if norm not in ("typec", "lipo", "buck_24v", "buck_3v3", "ldo_3v3"):
-            raise ValueError(f"Unknown power option {it!r}. Supported: typec, lipo, buck_24v, buck_3v3, ldo_3v3.")
+        if norm not in valid_power:
+            close = difflib.get_close_matches(norm, list(valid_power) + list(POWER_ALIASES), n=2, cutoff=0.6)
+            hint = f" Did you mean {close[0]!r}?" if close else ""
+            raise ValueError(f"Unknown power option {it!r}.{hint} Supported: {', '.join(valid_power)}.")
         if norm not in out:
             out.append(norm)
     return out or ["typec"]
 
 
-def _parse_module_specs(raw_modules: Any) -> List[Tuple[str, int]]:
+def _parse_module_specs(raw_modules: Any, normalizations: Optional[List[str]] = None) -> List[Tuple[str, int]]:
+    if raw_modules is None:
+        return []
+    if isinstance(raw_modules, str):
+        raw_list = [t.strip() for t in re.split(r"[,+]+", raw_modules) if t.strip()]
+        if normalizations is not None:
+            normalizations.append(f"modules {raw_modules!r} -> {raw_list}")
+    elif isinstance(raw_modules, list):
+        raw_list = list(raw_modules)
+    else:
+        raise ValueError(f"Invalid 'modules' type ({type(raw_modules).__name__}); expected list of module names.")
     out: List[Tuple[str, int]] = []
-    for raw in (raw_modules or []):
+    all_known = sorted(set(MODULE_CATALOG) | set(MODULE_ALIASES))
+    for raw in raw_list:
         s = str(raw).strip().lower().replace("-", "_")
-        m = re.match(r"^([a-z0-9_.]+)\s*\*\s*(\d+)$", s)
+        if not s:
+            continue
+        m = re.match(r"^([a-z0-9_.]+)\s*\*\s*(-?\d+)$", s)
         if m:
-            base, count = m.group(1), max(1, int(m.group(2)))
+            base, count = m.group(1), int(m.group(2))
+            if count < 1 or count > 16:
+                raise ValueError(f"Invalid module count {count} in {raw!r}; count must be between 1 and 16.")
         else:
             base, count = s, 1
         norm = MODULE_ALIASES.get(base, base)
         if norm not in MODULE_CATALOG:
-            raise ValueError(f"Unknown module {raw!r}. Available: {sorted(MODULE_CATALOG)}")
+            close = difflib.get_close_matches(base, all_known, n=2, cutoff=0.6)
+            close_hint = f" Did you mean {close[0]!r}?" if close else ""
+            raise ValueError(
+                f"Unknown built-in module {raw!r}.{close_hint} Available built-in modules: {sorted(MODULE_CATALOG)}. "
+                f"For custom/unlisted ICs (e.g. sht30/bme280/mpu6050), inspect the real LCSC symbol via "
+                f"`python scripts/eda_bridge.py inspect-parts --parts {base}` and attach it using "
+                f"`extra_parts` + `extra_nets` + `extra_gpio` in intent.json!"
+            )
         out.append((norm, count))
     return out
 
 
+def _parse_layers_spec(raw_layers: Any, normalizations: Optional[List[str]] = None) -> Any:
+    """Validate and safely coerce layers: returns 2, 4, 6, or 'auto'. Never silently downgrades invalid integers like 3!"""
+    if raw_layers is None:
+        return "auto"
+    if isinstance(raw_layers, bool):
+        raise ValueError(f"Invalid layers={raw_layers!r}; supported values are 2, 4, 6, or 'auto'.")
+    if isinstance(raw_layers, int):
+        if raw_layers in (2, 4, 6):
+            return raw_layers
+        raise ValueError(f"Invalid layers={raw_layers}; supported PCB copper layer counts are 2, 4, 6, or 'auto'.")
+    if isinstance(raw_layers, str):
+        s = raw_layers.strip().lower()
+        if s in ("", "auto"):
+            return "auto"
+        m = re.match(r"^(\d+)\s*l?$", s)
+        if m:
+            val = int(m.group(1))
+            if val in (2, 4, 6):
+                if normalizations is not None:
+                    normalizations.append(f"layers {raw_layers!r} -> {val}")
+                return val
+            raise ValueError(f"Invalid layers={raw_layers!r}; supported PCB copper layer counts are 2, 4, 6, or 'auto'.")
+    raise ValueError(f"Invalid layers={raw_layers!r}; supported PCB copper layer counts are 2, 4, 6, or 'auto'.")
+
+
+def _validate_intent_schema(intent: Dict[str, Any], normalizations: List[str]) -> Tuple[Optional[float], Optional[float]]:
+    """Catch typos in top-level keys (e.g. 'moduels' instead of 'modules') and partial dimensions before composing!"""
+    if not isinstance(intent, dict):
+        raise ValueError(f"Intent must be a JSON object, got {type(intent).__name__}.")
+    unknown_keys = [k for k in intent.keys() if k not in ALLOWED_INTENT_KEYS]
+    if unknown_keys:
+        hints = []
+        for uk in unknown_keys:
+            close = difflib.get_close_matches(str(uk), sorted(ALLOWED_INTENT_KEYS), n=1, cutoff=0.55)
+            hints.append(f"{uk!r} (did you mean {close[0]!r}?)" if close else repr(uk))
+        raise ValueError(
+            f"Unknown intent.json field(s): {', '.join(hints)}. Allowed fields: {sorted(ALLOWED_INTENT_KEYS)}."
+        )
+    has_w = intent.get("width_mm") is not None
+    has_h = intent.get("height_mm") is not None
+    if has_w != has_h:
+        raise ValueError(
+            "Both 'width_mm' and 'height_mm' must be specified together (or omit both to let ESP32-Forge auto-size compactly)."
+        )
+    w_mm: Optional[float] = None
+    h_mm: Optional[float] = None
+    if has_w and has_h:
+        try:
+            w_mm = float(intent["width_mm"])
+            h_mm = float(intent["height_mm"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid width_mm/height_mm: {exc}") from exc
+        if isinstance(intent["width_mm"], str) or isinstance(intent["height_mm"], str):
+            normalizations.append(f"dimensions -> {w_mm}x{h_mm}mm")
+        if w_mm < 20.0 or h_mm < 20.0:
+            raise ValueError(f"Board size {w_mm}x{h_mm}mm is too small (minimum 20x20mm).")
+    return w_mm, h_mm
+
+
 def compose_circuit_from_intent(intent: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Compile a ~15-line declarative board intent into a complete verified circuit.json + allocation report."""
+    normalizations: List[str] = []
+    w_mm, h_mm = _validate_intent_schema(intent, normalizations)
     project_name = str(intent.get("project_name") or "ESP32-Board").strip()
     mcu_raw = str(intent.get("mcu") or "esp32s3").strip().lower().replace("-", "").replace("_", "")
     if mcu_raw not in MCU_GPIO_POOLS:
-        raise ValueError(f"Unsupported mcu {intent.get('mcu')!r}. Supported: {sorted(MCU_GPIO_POOLS)}")
+        close = difflib.get_close_matches(mcu_raw, sorted(MCU_GPIO_POOLS), n=1, cutoff=0.5)
+        hint = f" Did you mean {close[0]!r}?" if close else ""
+        raise ValueError(f"Unsupported mcu {intent.get('mcu')!r}.{hint} Supported: {sorted(MCU_GPIO_POOLS)}")
+    if intent.get("mcu") and str(intent.get("mcu")).strip() != mcu_raw:
+        normalizations.append(f"mcu {intent.get('mcu')!r} -> {mcu_raw!r}")
     mcu_meta = MCU_GPIO_POOLS[mcu_raw]
     alloc = _GpioAllocator(mcu_raw)
 
-    power_list = _parse_power_specs(intent.get("power"))
-    mod_list = _parse_module_specs(intent.get("modules"))
+    parsed_layers = _parse_layers_spec(intent.get("layers", "auto"), normalizations)
+    power_list = _parse_power_specs(intent.get("power"), normalizations)
+    mod_list = _parse_module_specs(intent.get("modules"), normalizations)
     mod_names = {m for m, _ in mod_list}
 
     # Reserve any user-pinned extra_gpio first so auto-allocation never collides with explicit requests
@@ -439,10 +558,9 @@ def compose_circuit_from_intent(intent: Dict[str, Any]) -> Tuple[Dict[str, Any],
     # Bind finalized physical-pin map onto MCU core block
     mcu_use["gpio"] = dict(alloc.pin_map)
 
-    # Resolve layer count ("auto" vs explicit 2/4/6)
-    raw_layers = intent.get("layers", "auto")
-    if isinstance(raw_layers, int) and raw_layers in (2, 4, 6):
-        layers = raw_layers
+    # Resolve layer count ("auto" vs validated 2/4/6)
+    if isinstance(parsed_layers, int) and parsed_layers in (2, 4, 6):
+        layers = parsed_layers
     else:
         from subcircuits import expand_circuit_blocks  # noqa: E402
 
@@ -467,9 +585,9 @@ def compose_circuit_from_intent(intent: Dict[str, Any]) -> Tuple[Dict[str, Any],
         "nets": nets,
         "silkscreen_labels": silk_labels,
     }
-    if intent.get("width_mm") and intent.get("height_mm"):
-        circuit["width_mm"] = float(intent["width_mm"])
-        circuit["height_mm"] = float(intent["height_mm"])
+    if w_mm is not None and h_mm is not None:
+        circuit["width_mm"] = w_mm
+        circuit["height_mm"] = h_mm
     if intent.get("nc_pins"):
         circuit["nc_pins"] = list(intent["nc_pins"])
 
@@ -481,6 +599,7 @@ def compose_circuit_from_intent(intent: Dict[str, Any]) -> Tuple[Dict[str, Any],
         "selected_blocks": [u["block"] for u in uses],
         "gpio_count": len(alloc.net_map),
         "gpio_assignments": alloc.net_map,
+        "normalizations": normalizations,
     }
     return circuit, report
 

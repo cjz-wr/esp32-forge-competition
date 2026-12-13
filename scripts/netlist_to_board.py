@@ -1115,8 +1115,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         if not args.intent or not args.project:
             parser.error("compose requires --intent and --project (or --list-modules)")
-        intent_obj = json.loads(Path(args.intent).read_text(encoding="utf-8-sig"))
-        circuit_obj, compose_report = compose_circuit_from_intent(intent_obj)
+        try:
+            intent_obj = json.loads(Path(args.intent).read_text(encoding="utf-8-sig"))
+            circuit_obj, compose_report = compose_circuit_from_intent(intent_obj)
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"ok": False, "stage": "intent_validation", "error": str(exc)}, ensure_ascii=False, indent=2))
+            return 1
         proj = Path(args.project).resolve()
         hw = proj / "hardware"
         hw.mkdir(parents=True, exist_ok=True)
