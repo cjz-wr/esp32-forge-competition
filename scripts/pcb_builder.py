@@ -160,6 +160,18 @@ if ({layers} >= 4 && eda.pcb_Layer && typeof eda.pcb_Layer.setTheNumberOfCopperL
 }}
 {rules_6l_js}
 if ({'false' if skip_import else 'true'}) {{
+  // Guard against JLCEDA Pro `/` hierarchical page-name bug: any `/` or `\\` in a schematic page name
+  // makes importChanges() assign `UNIQUE*` IDs on PCB that permanently trigger DRC `Netlist Error`!
+  if (eda.dmt_Schematic && typeof eda.dmt_Schematic.getAllSchematicPagesInfo === 'function' && typeof eda.dmt_Schematic.modifySchematicPageName === 'function') {{
+    const _schPgs = (await eda.dmt_Schematic.getAllSchematicPagesInfo().catch(() => []) || []).filter(Boolean);
+    for (const _pg of _schPgs) {{
+      const _nm = String(_pg.name || '');
+      if (/[/\\\\]/.test(_nm) && _pg.uuid) {{
+        const _cleanNm = _nm.replace(/[/\\\\]+/g, '_').replace(/^_+|_+$/g, '') || 'Sheet';
+        await eda.dmt_Schematic.modifySchematicPageName(_pg.uuid, _cleanNm).catch(() => {{}});
+      }}
+    }}
+  }}
   let importOk = false;
   for (let attempt = 0; attempt < 2 && !importOk; attempt++) {{
     try {{

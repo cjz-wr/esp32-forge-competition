@@ -287,6 +287,48 @@ def _route_hints(report: Dict[str, Any]) -> Dict[str, Any]:
     return {key: report[key] for key in keys if key in report}
 
 
+def _needs_netlist_resync(hw: Path, pads_path: Path, reports_dir: Path) -> bool:
+    """Detect when Schematic->PCB netlist/Unique-ID import MUST run even under --stage reroute (--keep-placement).
+    Triggers when:
+    1) pcb_pads.json does not exist yet;
+    2) Any schematic artifact (sch_blueprint.json, pages/page_*.json, live_sch_audit.json) is newer than pcb_pads.json
+       (re-running `sch_builder.py place` recreates component Unique IDs in JLCEDA Pro!);
+    3) The previous live_pcb_audit.json reported a `Netlist Error` (Schematic<->PCB Unique ID mismatch).
+    """
+    if not pads_path.exists():
+        return True
+    try:
+        pads_mtime = pads_path.stat().st_mtime
+    except OSError:
+        return True
+
+    sch_candidates: List[Path] = [hw / "sch_blueprint.json", reports_dir / "live_sch_audit.json"]
+    pages_dir = hw / "pages"
+    if pages_dir.is_dir():
+        sch_candidates.extend(sorted(pages_dir.glob("page_*.json")))
+    for cand in sch_candidates:
+        if cand.exists():
+            try:
+                if cand.stat().st_mtime > pads_mtime + 1e-6:
+                    return True
+            except OSError:
+                continue
+
+    pcb_audit = reports_dir / "live_pcb_audit.json"
+    if pcb_audit.exists():
+        try:
+            raw = json.loads(pcb_audit.read_text(encoding="utf-8-sig"))
+            details = raw.get("drcDetails") or (raw.get("summary") or {}).get("drcDetails") or []
+            for item in details:
+                if isinstance(item, dict):
+                    hay = " ".join(str(item.get(k) or "") for k in ("name", "rule", "type", "message")).lower()
+                    if "netlist" in hay:
+                        return True
+        except Exception:
+            pass
+    return False
+
+
 def _forge_route_signature(pads_path: Path, route_path: Path, layers: int, *, session: str = "") -> str:
     """Full upstream dependency SHA-256 signature for --resume cache invalidation.
     Hashes router + ALL upstream design files (circuit.json, sch_blueprint.json, pcb_blueprint.json)
@@ -331,6 +373,8 @@ def summarize_brief(result: Dict[str, Any], full_report_path: Optional[Path] = N
         out["unrouted"] = result["failed_connections_count"]
     if result.get("route_reused"):
         out["route_reused"] = True
+    if result.get("netlist_resynced"):
+        out["netlist_resynced"] = True
     if result.get("silkscreen"):
         sk = result["silkscreen"]
         out["silk_annotations"] = sk.get("annotations_created", 0)
@@ -428,10 +472,12 @@ def run_pcb_stage(
     timings: Dict[str, float] = {}
     auto_val: Dict[str, Any] = {}
     route_reused = False
+    needs_resync = _needs_netlist_resync(hw, pads_path, reports_dir)
+    netlist_resynced = False
     heal_history: List[Dict[str, Any]] = []
 
-    # Fast check: under --resume, reuse route_plan.json ONLY when ALL upstream inputs (circuit/sch/pcb_blueprint/pads/router/layers/session) match!
-    if resume and pads_path.exists() and route_path.exists() and route_stamp.exists():
+    # Fast check: under --resume, reuse route_plan.json ONLY when ALL upstream inputs match AND no schematic netlist resync is pending!
+    if resume and not needs_resync and pads_path.exists() and route_path.exists() and route_stamp.exists():
         try:
             if route_stamp.read_text(encoding="ascii").strip() == _forge_route_signature(pads_path, route_path, layers, session=session):
                 cached_plan = json.loads(route_path.read_text(encoding="utf-8"))
@@ -470,12 +516,18 @@ def run_pcb_stage(
                 return {"ok": False, "state": "PCB_PLACER_FAILED", "can_continue": False, "stage": "pcb", "failed_step": "pcb_placer_auto", "detail": r_auto, "timings": timings}
             auto_val = r_auto.get("parsed") or {}
 
-        # 3. Fast 3s skip-import refresh (preserves manual placement when keep_placement=True!)
-        r_lay2 = _run_step(
-            "pcb_layout_refresh",
-            [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--skip-import", "--pads-out", str(pads_path)],
-            timeout_s=120,
-        )
+        # 3. Refresh PCB placement & dump fresh pads.
+        # Under keep_placement=True (--stage reroute): normally use fast 3s `--skip-import`,
+        # EXCEPT when schematic files are newer than pcb_pads.json or live_pcb_audit reported a `Netlist Error`
+        # (e.g. Unique ID recreated after `sch_builder.py place`): automatically omit `--skip-import` so
+        # `importChanges()` syncs Unique IDs AND immediately repositions all parts back to exact pcb_blueprint.json coords!
+        refresh_cmd = [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers)]
+        if not keep_placement or not needs_resync:
+            refresh_cmd.append("--skip-import")
+        else:
+            netlist_resynced = True
+        refresh_cmd.extend(["--pads-out", str(pads_path)])
+        r_lay2 = _run_step("pcb_layout_refresh", refresh_cmd, timeout_s=150 if netlist_resynced else 120)
         timings["pcb_refresh_s"] = r_lay2["elapsed_s"]
         if not keep_placement and not r_lay2["ok"] and (r_lay2.get("parsed") or {}).get("body_overlaps"):
             cleanup = _run_step(
@@ -651,6 +703,7 @@ def run_pcb_stage(
         "stage": "reroute" if keep_placement else "pcb",
         "layers": layers,
         "keep_placement": keep_placement,
+        "netlist_resynced": netlist_resynced,
         "route_reused": route_reused,
         "board_mm": (auto_val.get("after_score") or {}).get("board_mm"),
         "board_utilization_pct": (auto_val.get("after_score") or {}).get("board_utilization_pct"),

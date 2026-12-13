@@ -135,7 +135,9 @@ def build_place_js(
     # Prevents double-stacking 70+ overlapping components when re-placing a page after fixing circuit.json!
     clear_existing = False if append else bool(bp.get("clear_existing_components", True))
     eff_page_idx = max(1, int(page_index or bp.get("page_index", 1)))
-    eff_page_name = str(page_name or bp.get("page_name", "")).strip()
+    # Strip `/` and `\` from schematic page names: JLCEDA Pro treats `/` as a hierarchical path separator,
+    # causing importChanges() to synthesize `UNIQUE*` PCB IDs that permanently trigger DRC `Netlist Error`!
+    eff_page_name = re.sub(r"[/\\]+", "_", str(page_name or bp.get("page_name", "")).strip()).strip("_")
     spec_json = json.dumps(
         [
             {

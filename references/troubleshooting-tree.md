@@ -38,7 +38,8 @@ ESP32-Forge 决策树
 │   ├── PCB-DRC-02  CLEARANCE / 导线或焊盘到覆铜/板边间距报错
 │   ├── PCB-DRC-03  ANNULAR_RING / HOLE_TO_HOLE (过孔孔环过小/Type-C 槽孔)
 │   ├── PCB-DRC-04  PAD_TO_INTERNAL_PLANE (4层内电层隔离/孤岛/割裂)
-│   └── PCB-DRC-05  SILK_TO_PAD / 丝印压焊盘/压白框/字符重叠/倒立字
+│   ├── PCB-DRC-05  SILK_TO_PAD / 丝印压焊盘/压白框/字符重叠/倒立字
+│   └── PCB-DRC-06  NETLIST ERROR / 原理图与PCB元件 Unique ID 失配（弹窗移除/增加同名元件）
 └── [4] HW-SIGN 投板前硬件电路“致命雷”速查树（实物一次性点亮把关）
     ├── HW-SIGN-01  24V→5V Buck (TPS54302/MP1584 浪涌/热回路/分压)
     ├── HW-SIGN-02  隔离 RS485 (B0505S + CA-IS3082WX 隔离带/终端/TVS)
@@ -98,6 +99,7 @@ ESP32-Forge 决策树
 | **PCB-DRC-03** | **`ANNULAR_RING`** / **`HOLE_TO_HOLE`** | 过孔孔环 `< 6mil`（0.15mm）或过孔贴通孔太近（`< 0.2mm`）；Type-C 槽孔环宽天然偏窄 | 统一用安全过孔 `外径 24mil / 内径 12mil`（0.6/0.3mm），避开 Type-C 壳体槽孔区 |
 | **PCB-DRC-04** | **`PAD_TO_INTERNAL_PLANE`** / 内电层孤岛（4层板） | 信号线误打入内层切割了 `Inner1(GND)`，或通孔太密切出孤岛 | 严禁在内层 `L15/L16` 走普通信号线；保持 `Inner1=整面 GND`、`Inner2=整面主电源`，修改后重建内电层 |
 | **PCB-DRC-05** | **`SILK_TO_PAD`** / 丝印压焊盘/白框/重叠/倒立 | 默认丝印盖在焊盘/器件白框下，或字号太大放不下原地摆烂 | 直接运行 **`python scripts/pcb_silkscreen.py fix --session <UUID>`**（2D 5mil 位图避全部焊盘/过孔/安装孔/本体/白色丝印框/大字 + 仅 `0°/90°` + 阶梯缩字号 + 局部拆移重排，`apply-route` 已自动内置） |
+| **PCB-DRC-06** | **`NETLIST ERROR`** / DRC 弹窗提示“移除元件 Cxx / 增加元件 Cxx” | ① **多页原理图页名含斜杠 `/`**（如 `P3_惯性/气压/湿度传感`），嘉立创专业版 `importChanges()` 会误把 `/` 当作层次化子图分隔符，给 PCB 端生成 `UNIQUE*` 假 ID，与原理图 `gge*` 永久失配（即使刚导入也会报 `Netlist Error`！）；② 或重跑 `sch_builder.py place` 重建 Unique ID 后 PCB 仍用 `--skip-import`；**切勿在 GUI 里直接点“应用修改”** | 去掉原理图页名里的 `/`（`sch_placer.py`/`sch_builder.py`/`pcb_builder.py` 已内置自动清洗为 `_`），然后跑 **`python scripts/forge_run.py --stage reroute --project . --session <UUID>`**（自动同步真实 `gge*` Unique ID 并按 `pcb_blueprint.json` 精准归位，不重跑自动摆件，一次清零 `DRC = 0`） |
 
 ---
 

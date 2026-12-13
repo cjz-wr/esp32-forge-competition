@@ -201,6 +201,95 @@ class TestV191WeakModelGuards(unittest.TestCase):
             self.assertEqual(st_ok["state"], "PCB_VERIFIED")
             self.assertIn("forge.py export", st_ok["next_cmd"])
 
+    def test_reroute_auto_resyncs_netlist_on_stale_sch_or_netlist_error_and_troubleshoot_maps_it(self) -> None:
+        import os
+        import forge_run as fr
+        import troubleshoot_tree as tt
+
+        # 1) troubleshoot_tree MUST map "NETLIST ERROR" to PCB-DRC-06 (never UNMAPPED)
+        diag = tt.diagnose_audit_report({"kind": "pcb", "drcDetails": [{"name": "Netlist Error", "count": 1}]})
+        self.assertEqual(diag["diagnoses"][0]["node_id"], "PCB-DRC-06")
+        self.assertIn("--stage reroute", diag["diagnoses"][0]["fix_cmd"])
+
+        # 2) run_pcb_stage(keep_placement=True):
+        #    (a) When pcb_pads.json is newer than sch_blueprint.json and no Netlist Error -> keeps --skip-import
+        #    (b) When sch_blueprint.json is newer than pcb_pads.json -> omits --skip-import & sets netlist_resynced=True
+        #    (c) When live_pcb_audit.json has Netlist Error (even with --resume!) -> omits --skip-import & sets netlist_resynced=True
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            hw = proj / "hardware"
+            rep = hw / "reports"
+            rep.mkdir(parents=True)
+            sch_p = hw / "sch_blueprint.json"
+            bp_p = hw / "pcb_blueprint.json"
+            pads_p = hw / "pcb_pads.json"
+            route_p = hw / "route_plan.json"
+            sch_p.write_text("{}", encoding="utf-8")
+            bp_p.write_text(json.dumps({"width_mm": 60, "height_mm": 50, "layers": 6, "components": {}}), encoding="utf-8")
+            pads_p.write_text(json.dumps({"pads": []}), encoding="utf-8")
+            route_p.write_text(json.dumps({"passed": True, "failed_connections": []}), encoding="utf-8")
+            os.utime(sch_p, (1000.0, 1000.0))
+            os.utime(pads_p, (2000.0, 2000.0))
+
+            seen_cmds = []
+
+            def fake_step(name, cmd, timeout_s=240):
+                seen_cmds.append((name, list(cmd)))
+                if name == "pcb_layout_refresh":
+                    return {"step": name, "ok": True, "returncode": 0, "elapsed_s": 0.1, "parsed": {"ok": True, "body_overlaps": []}}
+                if name == "pcb_route":
+                    route_p.write_text(json.dumps({"passed": True, "failed_connections": []}), encoding="utf-8")
+                    return {"step": name, "ok": True, "returncode": 0, "elapsed_s": 0.1, "parsed": {"passed": True, "failed_connections": []}}
+                if name == "pcb_apply_route":
+                    return {"step": name, "ok": True, "returncode": 0, "elapsed_s": 0.1, "parsed": {"ok": True, "bitmap_silkscreen": {"ok": True, "applied": 10, "annotations_created": 5}}}
+                if name == "audit_pcb":
+                    return {"step": name, "ok": True, "returncode": 0, "elapsed_s": 0.1, "parsed": {"summary": {"drcPassed": True, "drcCount": 0}}}
+                raise AssertionError(f"Unexpected step {name}")
+
+            # Case (a): fresh pads, clean audit -> fast --skip-import
+            with mock.patch.object(fr, "_run_step", side_effect=fake_step):
+                res_a = fr.run_pcb_stage(proj, "s1", layers=6, keep_placement=True)
+            self.assertTrue(res_a["ok"])
+            self.assertFalse(res_a["netlist_resynced"])
+            self.assertIn("--skip-import", seen_cmds[0][1])
+
+            # Case (b): sch_blueprint.json newer than pcb_pads.json -> auto drop --skip-import, still skip pcb_placer_auto!
+            seen_cmds.clear()
+            os.utime(sch_p, (3000.0, 3000.0))
+            with mock.patch.object(fr, "_run_step", side_effect=fake_step):
+                res_b = fr.run_pcb_stage(proj, "s1", layers=6, keep_placement=True)
+            self.assertTrue(res_b["ok"])
+            self.assertTrue(res_b["netlist_resynced"])
+            self.assertEqual([n for n, _ in seen_cmds], ["pcb_layout_refresh", "pcb_route", "pcb_apply_route", "audit_pcb"])
+            self.assertNotIn("--skip-import", seen_cmds[0][1])
+
+            # Case (c): live_pcb_audit.json reports Netlist Error -> auto drop --skip-import even under --resume!
+            seen_cmds.clear()
+            os.utime(sch_p, (1000.0, 1000.0))
+            os.utime(pads_p, (2000.0, 2000.0))
+            (hw / ".forge_pcb_route.sha256").write_text(fr._forge_route_signature(pads_p, route_p, 6, session="s1"), encoding="ascii")
+            (rep / "live_pcb_audit.json").write_text(json.dumps({"kind": "pcb", "drcPassed": False, "drcCount": 1, "drcDetails": [{"name": "Netlist Error", "count": 1}]}), encoding="utf-8")
+            with mock.patch.object(fr, "_run_step", side_effect=fake_step):
+                res_c = fr.run_pcb_stage(proj, "s1", layers=6, keep_placement=True, resume=True)
+            self.assertTrue(res_c["ok"])
+            self.assertTrue(res_c["netlist_resynced"])
+            self.assertEqual(seen_cmds[0][0], "pcb_layout_refresh")
+            self.assertNotIn("--skip-import", seen_cmds[0][1])
+
+    def test_schematic_page_name_slash_sanitization_prevents_jlceda_netlist_error(self) -> None:
+        import pcb_builder as pb
+        import sch_builder as sb
+
+        # 1) sch_builder.build_place_js strips `/` and `\` from page_name so JLCEDA Pro never mangles PCB Unique IDs!
+        js_sch = sb.build_place_js({"components": [], "page_name": "P3_惯性/气压/湿度传感"}, page_index=3)
+        self.assertIn("P3_惯性_气压_湿度传感", js_sch)
+        self.assertNotIn("P3_惯性/气压/湿度传感", js_sch)
+
+        # 2) pcb_builder.build_layout_js (skip_import=False) auto-sanitizes existing `/` schematic page names before importChanges()!
+        js_pcb = pb.build_layout_js({"width_mm": 60, "height_mm": 50, "layers": 6, "components": {}}, skip_import=False)
+        self.assertIn("modifySchematicPageName", js_pcb)
+        self.assertIn("importChanges", js_pcb)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -808,6 +808,9 @@ def split_schematic_pages(
             key=lambda item: (sum(_comp_visual_weight(c) for c in item[1]), len(item[1])),
         )[0]
         clean_title = re.sub(r"\s*\(\d+\)\s*$", "", str(dominant_title)).strip() or str(dominant_title)
+        # JLCEDA Pro V4.1.x treats `/` or `\` in schematic page names as hierarchical sheet separators,
+        # which mangles PCB Unique IDs into `UNIQUE*` during importChanges() and triggers a permanent Netlist Error!
+        clean_title = re.sub(r"[/\\]+", "_", clean_title).strip("_") or f"Sheet{pi}"
         pages.append(
             {
                 "sheet_size": "A3",

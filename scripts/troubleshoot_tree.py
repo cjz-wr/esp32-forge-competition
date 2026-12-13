@@ -224,6 +224,19 @@ TROUBLESHOOT_NODES: List[Dict[str, Any]] = [
         ],
         "fix_cmd": "python <S>/scripts/pcb_silkscreen.py fix --session <UUID> --out hardware/reports/silkscreen_report.json",
     },
+    {
+        "id": "PCB-DRC-06",
+        "branch": "PCB-DRC",
+        "codes": ["NETLIST ERROR", "NETLIST_ERROR", "NETLIST_MISMATCH", "UNIQUE_ID_MISMATCH", "IMPORT_CHANGES"],
+        "title": "Netlist Error: Schematic<->PCB Unique ID mismatch (GUI prompts 'Remove Cxx / Add Cxx')",
+        "cause": "1) Schematic page name contains `/` or `\\` (e.g. `P3_惯性/气压/湿度传感`), causing JLCEDA Pro `importChanges()` to treat `/` as a hierarchical sheet separator and synthesize `UNIQUE*` PCB IDs that never match schematic `gge*` IDs! 2) Or re-running `sch_builder.py place` recreated schematic Unique IDs while PCB refreshed with `--skip-import`.",
+        "fix_steps": [
+            "Do NOT click 'Apply Changes' blindly in the JLCEDA GUI (it drops recreated components off-board and breaks placement/tracks).",
+            "Remove any `/` or `\\` from schematic page names (`sch_placer.py`/`sch_builder.py`/`pcb_builder.py` now auto-sanitize them to `_`).",
+            "Run `forge_run.py --stage reroute --project . --session <UUID>` (auto-sanitizes page names, drops `--skip-import` to sync real `gge*` Unique IDs, restores exact `pcb_blueprint.json` coords without `pcb_placer auto`, then re-applies tracks & pours to DRC=0).",
+        ],
+        "fix_cmd": "python <S>/scripts/forge_run.py --stage reroute --project . --session <UUID>",
+    },
     # --- [4] HW-SIGN ---
     {
         "id": "HW-SIGN-01",
