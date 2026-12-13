@@ -68,11 +68,15 @@ def _build_symbol_extents(
             oy = float(pinfo.get("y", comp.get("y", 0.0)))
             dxs = [float(p["x"]) - ox for p in pinfo["pins"]]
             dys = [float(p["y"]) - oy for p in pinfo["pins"]]
-            # Add symbol body + designator/value text breathing padding around pins
+            # Add symbol body + designator/value text breathing padding around pins.
+            # Tall RF modules / large ICs (>=24 pins, e.g. ESP32-S3-WROOM-1) have an antenna/body box
+            # extending ~70-85 mil ABOVE their highest pin — reserve 95 mil top headroom so they never
+            # punch through the blue zone title bar or A3 top frame!
+            top_pad = 95.0 if len(pinfo["pins"]) >= 24 else 32.0
             left = max(25.0, -min(dxs) + 15.0)
             right = max(25.0, max(dxs) + 15.0)
             bottom = max(25.0, -min(dys) + 22.0)
-            top = max(25.0, max(dys) + 22.0)
+            top = max(25.0, max(dys) + top_pad)
             extents[ref] = (round(left, 1), round(bottom, 1), round(right, 1), round(top, 1))
         else:
             ref_u = ref.upper()

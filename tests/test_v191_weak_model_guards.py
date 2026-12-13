@@ -348,6 +348,47 @@ class TestV191WeakModelGuards(unittest.TestCase):
             nbrs = fr._nearest_movable_neighbors(pp, ["SPI_SCK: U1.20"], ("USB", "J", "ETH", "RJ", "TF", "SD", "SW", "BT", "SP"))
             self.assertEqual(nbrs, ["C5", "U11"])
 
+    def test_sch_placer_tall_module_headroom_and_zone_overflow_auto_heal(self) -> None:
+        import forge_run as fr
+        import sch_placer as sp
+
+        # 1) Tall >=24-pin RF module (ESP32-S3-WROOM-1) MUST reserve >= 95 mil top headroom above highest pin!
+        pins_u1 = [{"num": str(i), "x": 1000.0 + (i % 2) * 100.0, "y": 900.0 + (i // 2) * 10.0} for i in range(1, 42)]
+        bp = {"sheet_size": "A3", "components": [{"ref": "U1", "x": 1050.0, "y": 1000.0}]}
+        ext = sp._build_symbol_extents(bp, {"components": [{"ref": "U1", "x": 1050.0, "y": 1000.0, "pins": pins_u1}]})
+        # Highest pin dy = +100.0 -> top extent MUST be >= 195.0 (100 + 95)
+        self.assertGreaterEqual(ext["U1"][3], 195.0)
+        sp._clamp_to_sheet(bp["components"][0], ext["U1"], "A3")
+        # Clamped U1 y + top_extent MUST stay <= 1080 (well below A3 1140 top frame!)
+        self.assertLessEqual(bp["components"][0]["y"] + ext["U1"][3], 1085.0)
+
+        # 2) forge_run.run_sch_stage auto-heals zone_overflows carrying suggested_move_group!
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            (proj / "hardware").mkdir(parents=True)
+            seen = []
+
+            def fake_sch(name, cmd, timeout_s=240):
+                seen.append(name)
+                if name == "split_pages":
+                    return {"ok": True, "parsed": {"page_files": [str(proj / "hardware" / "p1.json")]}, "elapsed_s": 0.1}
+                if name == "p1_draw_zones":
+                    return {"ok": True, "parsed": {"zone_overflows": [{"ref": "U1", "suggested_move_group": {"dx": 0, "dy": -50}}]}, "elapsed_s": 0.1}
+                if name == "p1_overflow_heal_zones":
+                    return {"ok": True, "parsed": {"zone_overflows": []}, "elapsed_s": 0.1}
+                if name == "audit_sch":
+                    png = proj / "hardware" / "p1.png"
+                    png.write_bytes(b"\x89PNG\r\n\x1a\n1")
+                    return {"ok": True, "parsed": {"preview": str(png), "summary": {"activePageIndex": 1, "electricalErcPassed": True, "electricalErcCount": 0, "overlaps": {"overlaps": []}}}, "elapsed_s": 0.1}
+                return {"ok": True, "parsed": {"ok": True}, "elapsed_s": 0.1}
+
+            with mock.patch.object(fr, "_run_step", side_effect=fake_sch):
+                res = fr.run_sch_stage(proj, proj / "hardware" / "circuit.json", "s1")
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["state"], "SCH_VERIFIED")
+            self.assertIn("p1_overflow_heal_move", seen)
+            self.assertIn("p1_overflow_heal_zones", seen)
+
 
 if __name__ == "__main__":
     unittest.main()

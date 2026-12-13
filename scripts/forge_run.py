@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -32,12 +33,16 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 
 def _run_step(name: str, cmd: List[str], timeout_s: int = 240) -> Dict[str, Any]:
     t0 = time.time()
+    child_env = os.environ.copy()
+    child_env["PYTHONUTF8"] = "1"
+    child_env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.run(
         cmd,
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=child_env,
         timeout=timeout_s,
     )
     elapsed = round(time.time() - t0, 2)
@@ -215,7 +220,10 @@ def run_sch_stage(
 
         # Skip redundant full-project ERC on intermediate pages 1..N-1 (step 4 `audit-live` runs authoritative global ERC!)
         wire_cmd = [py, str(SCRIPT_DIR / "sch_builder.py"), "wire", "--blueprint", str(bp_path), "--pins", str(pins_path), "--session", session, "--no-zones", "--auto-nc", "--skip-erc"]
-        r_wr = _run_step(f"p{idx}_wire", wire_cmd, timeout_s=150)
+        r_wr = _run_step(f"p{idx}_wire", wire_cmd, timeout_s=180)
+        if not r_wr["ok"] and r_wr.get("returncode") == 3:
+            # Retry once on transient JLCEDA Pro IPC cold-start timeout (returncode 3)
+            r_wr = _run_step(f"p{idx}_wire_retry", wire_cmd, timeout_s=180)
         if not r_wr["ok"]:
             return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_wire", "detail": r_wr, "timings": timings}
 
@@ -224,6 +232,35 @@ def run_sch_stage(
         r_dz = _run_step(f"p{idx}_draw_zones", dz_cmd, timeout_s=90)
         if not r_dz["ok"]:
             return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_draw_zones", "detail": r_dz, "timings": timings}
+
+        # Single-round bounded auto-heal for zone_overflows carrying exact suggested_move_group hints (e.g. tall U1 poking above zone top)
+        dz_parsed = r_dz.get("parsed") or {}
+        ov_shifts: Dict[Tuple[float, float], List[str]] = {}
+        for ov in (dz_parsed.get("zone_overflows") or []):
+            if isinstance(ov, dict) and ov.get("ref") and isinstance(ov.get("suggested_move_group"), dict):
+                smg = ov["suggested_move_group"]
+                sdx, sdy = float(smg.get("dx", 0.0)), float(smg.get("dy", 0.0))
+                if abs(sdx) >= 10.0 or abs(sdy) >= 10.0:
+                    ov_shifts.setdefault((sdx, sdy), []).append(str(ov["ref"]))
+        if ov_shifts:
+            moved_any = False
+            for (sdx, sdy), srefs in ov_shifts.items():
+                r_smv = _run_step(
+                    f"p{idx}_overflow_heal_move",
+                    [py, str(SCRIPT_DIR / "sch_builder.py"), "move-group", "--blueprint", str(bp_path), "--refs", ",".join(srefs),
+                     "--dx", str(int(round(sdx))), "--dy", str(int(round(sdy))), "--page-index", str(idx),
+                     "--session", session, "--pins-out", str(pins_path), "--out", str(bp_path)],
+                    timeout_s=90,
+                )
+                if r_smv["ok"]:
+                    moved_any = True
+            if moved_any:
+                r_wr_h = _run_step(f"p{idx}_overflow_heal_wire", wire_cmd, timeout_s=180)
+                if r_wr_h["ok"]:
+                    r_wr = r_wr_h
+                    r_dz_h = _run_step(f"p{idx}_overflow_heal_zones", dz_cmd, timeout_s=90)
+                    if r_dz_h["ok"]:
+                        r_dz = r_dz_h
 
         # Capture while this page is active. Intermediate captures use the
         # visual-only audit path to avoid running a project ERC for every page.
