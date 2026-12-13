@@ -1,0 +1,187 @@
+﻿{
+  "ok": true,
+  "returncode": 0,
+  "command": [
+    "D:\\lceda-pro\\lceda-pro.EXE",
+    "invoke",
+    "--session",
+    "d66299db-5978-4bf2-8332-da3d18385060",
+    "--ext-uuid",
+    "eda",
+    "--timeout",
+    "60000",
+    "--code",
+    "const ss = await eda.pcb_PrimitiveString.getAll(); const out = []; for (const s of ss) { out.push({t: s.getState_Text ? s.getState_Text() : '', L: s.getState_Layer ? s.getState_Layer() : null, x: s.getState_X ? Math.round(s.getState_X()) : null, y: s.getState_Y ? Math.round(s.getState_Y()) : null}); } return out;"
+  ],
+  "parsed": {
+    "ok": true,
+    "value": [
+      {
+        "t": "FPC",
+        "L": 3,
+        "x": 464,
+        "y": 1988
+      },
+      {
+        "t": "esp32s3-handheld v1.0",
+        "L": 3,
+        "x": 1615,
+        "y": 398
+      },
+      {
+        "t": "BATP",
+        "L": 3,
+        "x": 2377,
+        "y": 1445
+      },
+      {
+        "t": "BATN",
+        "L": 3,
+        "x": 2377,
+        "y": 1524
+      },
+      {
+        "t": "GND",
+        "L": 3,
+        "x": 199,
+        "y": 1411
+      },
+      {
+        "t": "3V3",
+        "L": 3,
+        "x": 199,
+        "y": 1311
+      },
+      {
+        "t": "DC",
+        "L": 3,
+        "x": 188,
+        "y": 911
+      },
+      {
+        "t": "CS",
+        "L": 3,
+        "x": 188,
+        "y": 811
+      },
+      {
+        "t": "BLK",
+        "L": 3,
+        "x": 199,
+        "y": 711
+      },
+      {
+        "t": "T1",
+        "L": 3,
+        "x": 258,
+        "y": 2541
+      },
+      {
+        "t": "T2",
+        "L": 3,
+        "x": 258,
+        "y": 2441
+      },
+      {
+        "t": "GND",
+        "L": 3,
+        "x": 269,
+        "y": 2341
+      },
+      {
+        "t": "SP+",
+        "L": 3,
+        "x": 1007,
+        "y": 487
+      },
+      {
+        "t": "SP-",
+        "L": 3,
+        "x": 1086,
+        "y": 487
+      },
+      {
+        "t": "BAT",
+        "L": 3,
+        "x": 2122,
+        "y": 1718
+      },
+      {
+        "t": "LCD",
+        "L": 3,
+        "x": 87,
+        "y": 1500
+      },
+      {
+        "t": "LCD FPC",
+        "L": 3,
+        "x": 314,
+        "y": 1896
+      },
+      {
+        "t": "TOUCH",
+        "L": 3,
+        "x": 294,
+        "y": 2630
+      },
+      {
+        "t": "CHG",
+        "L": 3,
+        "x": 1553,
+        "y": 1735
+      },
+      {
+        "t": "FULL",
+        "L": 3,
+        "x": 1063,
+        "y": 1731
+      },
+      {
+        "t": "SPK",
+        "L": 3,
+        "x": 828,
+        "y": 243
+      },
+      {
+        "t": "RST",
+        "L": 3,
+        "x": 2244,
+        "y": 527
+      },
+      {
+        "t": "BOOT",
+        "L": 3,
+        "x": 2244,
+        "y": 921
+      },
+      {
+        "t": "PWR",
+        "L": 3,
+        "x": 114,
+        "y": 249
+      },
+      {
+        "t": "TF CARD",
+        "L": 3,
+        "x": 2425,
+        "y": 2421
+      },
+      {
+        "t": "USB-C 5V",
+        "L": 3,
+        "x": 499,
+        "y": 334
+      },
+      {
+        "t": "ESP32-S3 HANDHELD v1.0",
+        "L": 4,
+        "x": 1243,
+        "y": 625
+      }
+    ],
+    "logs": [],
+    "durationMs": 2
+  },
+  "stdout": "",
+  "stderr": ""
+}

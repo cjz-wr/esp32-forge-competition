@@ -1,0 +1,325 @@
+{
+  "project_name": "ESP32-S3-Handheld",
+  "layers": 4,
+  "assembly_mode": "discrete_smt",
+  "has_esp32_antenna": true,
+  "groups": {
+    "MCU": "ESP32-S3 主控",
+    "USB": "USB-C 供电与下载",
+    "CHARGE": "锂电池充电与保护",
+    "PWR_MUX": "电源路径切换",
+    "PWR_3V3": "3.3V 降压",
+    "AUDIO": "I2S 音频输出",
+    "DISPLAY": "LCD 屏 FPC + 排针",
+    "STORAGE": "microSD 存储",
+    "SENSOR": "惯性/气压/湿度传感",
+    "TOUCH": "原生触摸按键预留"
+  },
+  "uses": [
+    {
+      "block": "esp32s3_core",
+      "group": "MCU",
+      "ports": {
+        "3V3": "+3V3",
+        "GND": "GND",
+        "USB_DN": "USB_DN",
+        "USB_DP": "USB_DP",
+        "EN": "ESP_EN",
+        "IO0": "ESP_BOOT"
+      },
+      "gpio": {
+        "4": "IMU_INT",
+        "5": "I2C_SCL",
+        "6": "I2C_SDA",
+        "7": "AMP_CTRL",
+        "8": "I2S_BCLK",
+        "9": "I2S_LRCK",
+        "10": "I2S_DOUT",
+        "11": "LCD_BL",
+        "12": "LCD_RST",
+        "17": "LCD_DC",
+        "18": "LCD_CS",
+        "19": "SPI_MOSI",
+        "20": "SPI_SCK",
+        "21": "SPI_MISO",
+        "22": "SD_CS",
+        "23": "BARO_INT",
+        "38": "TOUCH2",
+        "39": "TOUCH1"
+      }
+    },
+    {
+      "block": "typec_5v_cc",
+      "group": "USB",
+      "ports": {
+        "VBUS": "VBUS",
+        "GND": "GND",
+        "DN": "USB_DN",
+        "DP": "USB_DP"
+      }
+    },
+    {
+      "block": "tp4056_dw01_lipo",
+      "group": "CHARGE",
+      "ports": {
+        "VBUS": "VBUS",
+        "VBAT_SW": "VBAT_SW",
+        "GND": "GND"
+      }
+    },
+    {
+      "block": "power_path_or_5v",
+      "group": "PWR_MUX",
+      "ports": {
+        "VBUS": "VBUS",
+        "VBAT_SW": "VBAT_SW",
+        "VSYS": "VSYS",
+        "GND": "GND"
+      }
+    },
+    {
+      "block": "buck_5v_3v3_sy8089",
+      "group": "PWR_3V3",
+      "ports": {
+        "VIN": "VSYS",
+        "3V3": "+3V3",
+        "GND": "GND"
+      }
+    },
+    {
+      "block": "audio_ns4168_spk",
+      "group": "AUDIO",
+      "ports": {
+        "VDD": "VSYS",
+        "GND": "GND",
+        "BCLK": "I2S_BCLK",
+        "LRCK": "I2S_LRCK",
+        "DOUT": "I2S_DOUT",
+        "CTRL": "AMP_CTRL"
+      }
+    },
+    {
+      "block": "spi_display_hdr",
+      "group": "DISPLAY",
+      "ports": {
+        "3V3": "+3V3",
+        "GND": "GND",
+        "SCK": "SPI_SCK",
+        "MOSI": "SPI_MOSI",
+        "RST": "LCD_RST",
+        "DC": "LCD_DC",
+        "CS": "LCD_CS",
+        "BL_PWM": "LCD_BL"
+      }
+    },
+    {
+      "block": "tf_card_spi",
+      "group": "STORAGE",
+      "ports": {
+        "3V3": "+3V3",
+        "GND": "GND",
+        "SCK": "SPI_SCK",
+        "MOSI": "SPI_MOSI",
+        "MISO": "SPI_MISO",
+        "CS": "SD_CS"
+      }
+    }
+  ],
+  "parts": [
+    {
+      "ref": "J_FPC1",
+      "lcsc": "C7430270",
+      "group": "DISPLAY",
+      "edge": "left",
+      "role": "edge_conn"
+    },
+    {
+      "ref": "C_FPC1",
+      "part": "100nf_0603",
+      "group": "DISPLAY",
+      "near": "J_FPC1",
+      "role": "decouple"
+    },
+    {
+      "ref": "R_BL_SER",
+      "part": "0r_0603",
+      "group": "DISPLAY",
+      "near": "J_FPC1",
+      "role": "series"
+    },
+    {
+      "ref": "U_IMU",
+      "lcsc": "C5368700",
+      "group": "SENSOR",
+      "role": "ic"
+    },
+    {
+      "ref": "C_IMU1",
+      "part": "100nf_0603",
+      "group": "SENSOR",
+      "near": "U_IMU",
+      "role": "decouple"
+    },
+    {
+      "ref": "C_IMU2",
+      "part": "1uf_0603",
+      "group": "SENSOR",
+      "near": "U_IMU",
+      "role": "decouple"
+    },
+    {
+      "ref": "U_BARO",
+      "lcsc": "C2684802",
+      "group": "SENSOR",
+      "role": "ic"
+    },
+    {
+      "ref": "C_BARO",
+      "part": "100nf_0603",
+      "group": "SENSOR",
+      "near": "U_BARO",
+      "role": "decouple"
+    },
+    {
+      "ref": "U_HUM",
+      "lcsc": "C45924513",
+      "group": "SENSOR",
+      "role": "ic"
+    },
+    {
+      "ref": "C_HUM",
+      "part": "100nf_0603",
+      "group": "SENSOR",
+      "near": "U_HUM",
+      "role": "decouple"
+    },
+    {
+      "ref": "R_I2C1",
+      "part": "4.7k_0603",
+      "group": "SENSOR",
+      "near": "U_IMU",
+      "role": "pull_array"
+    },
+    {
+      "ref": "R_I2C2",
+      "part": "4.7k_0603",
+      "group": "SENSOR",
+      "near": "U_IMU",
+      "role": "pull_array"
+    },
+    {
+      "ref": "J_TOUCH",
+      "part": "hdr_1x3",
+      "group": "TOUCH",
+      "edge": "right",
+      "role": "edge_conn"
+    }
+  ],
+  "nets": {
+    "+3V3": [
+      ["R_BL_SER", "1"],
+      ["R_I2C1", "1"],
+      ["R_I2C2", "1"],
+      ["U_IMU", "5"],
+      ["U_IMU", "8"],
+      ["U_IMU", "12"],
+      ["C_IMU1", "1"],
+      ["C_IMU2", "1"],
+      ["U_BARO", "1"],
+      ["U_BARO", "6"],
+      ["U_BARO", "10"],
+      ["C_BARO", "1"],
+      ["U_HUM", "3"],
+      ["C_HUM", "1"],
+      ["J_FPC1", "3"],
+      ["J_FPC1", "4"],
+      ["C_FPC1", "1"]
+    ],
+    "GND": [
+      ["U_IMU", "1"],
+      ["U_IMU", "6"],
+      ["U_IMU", "7"],
+      ["C_IMU1", "2"],
+      ["C_IMU2", "2"],
+      ["U_BARO", "3"],
+      ["U_BARO", "5"],
+      ["U_BARO", "8"],
+      ["U_BARO", "9"],
+      ["C_BARO", "2"],
+      ["U_HUM", "4"],
+      ["U_HUM", "5"],
+      ["C_HUM", "2"],
+      ["J_FPC1", "1"],
+      ["J_FPC1", "2"],
+      ["J_FPC1", "25"],
+      ["J_FPC1", "26"],
+      ["C_FPC1", "2"],
+      ["J_TOUCH", "3"]
+    ],
+    "LCDA_LIM": [
+      ["R_BL_SER", "2"],
+      ["J_FPC1", "20"]
+    ],
+    "LCD_BL_K": [
+      ["J_FPC1", "21"],
+      ["J_FPC1", "22"],
+      ["J_FPC1", "23"],
+      ["J_FPC1", "24"]
+    ],
+    "LCD_CS": [
+      ["J_FPC1", "5"]
+    ],
+    "LCD_DC": [
+      ["J_FPC1", "6"]
+    ],
+    "SPI_SCK": [
+      ["J_FPC1", "7"]
+    ],
+    "SPI_MOSI": [
+      ["J_FPC1", "8"]
+    ],
+    "LCD_RST": [
+      ["J_FPC1", "9"]
+    ],
+    "I2C_SCL": [
+      ["U_IMU", "13"],
+      ["U_BARO", "2"],
+      ["U_HUM", "2"],
+      ["R_I2C2", "2"]
+    ],
+    "I2C_SDA": [
+      ["U_IMU", "14"],
+      ["U_BARO", "4"],
+      ["U_HUM", "1"],
+      ["R_I2C1", "2"]
+    ],
+    "IMU_INT": [
+      ["U_IMU", "4"]
+    ],
+    "BARO_INT": [
+      ["U_BARO", "7"]
+    ],
+    "TOUCH1": [
+      ["J_TOUCH", "1"]
+    ],
+    "TOUCH2": [
+      ["J_TOUCH", "2"]
+    ]
+  },
+  "nc_pins": [
+    ["J_FPC1", "10"], ["J_FPC1", "11"], ["J_FPC1", "12"], ["J_FPC1", "13"],
+    ["J_FPC1", "14"], ["J_FPC1", "15"], ["J_FPC1", "16"], ["J_FPC1", "17"],
+    ["J_FPC1", "18"], ["J_FPC1", "19"],
+    ["U_IMU", "2"], ["U_IMU", "3"], ["U_IMU", "9"], ["U_IMU", "10"], ["U_IMU", "11"],
+    ["U1", "15"], ["U1", "16"], ["U1", "24"], ["U1", "25"], ["U1", "26"],
+    ["U1", "28"], ["U1", "29"], ["U1", "30"], ["U1", "31"], ["U1", "32"],
+    ["U1", "33"], ["U1", "34"], ["U1", "35"], ["U1", "36"], ["U1", "37"]
+  ],
+  "notes": [
+    "1. ESP32-S3-Handheld: 4-layer handheld mainboard (LCD FPC + 2.54 header, I2S audio, 6-axis IMU, barometer, humidity, microSD, LiPo/USB power, native touch pads).",
+    "2. I2C bus: BMI323 @0x68 (SDO=GND), BMP390L @0x76 (SDO=GND), SHT40 @0x44, shared 4.7k pull-ups.",
+    "3. Native touch: TOUCH1=GPIO1 (pin39), TOUCH2=GPIO2 (pin38); J_TOUCH 1x3 header exposes电极焊盘, 后续可直接贴铜箔触摸按键.",
+    "4. FPC 24P pinout follows common SPI-24P TFT order (1/2 GND, 3/4 3V3, 5 CS, 6 DC, 7 SCK, 8 MOSI, 9 RST, 20 LEDA, 21-24 LEDK); 核对实际屏幕 datasheet 后可微调.",
+    "5. Backlight: AO3400A low-side FET driven by LCD_BL(GPIO18); LEDA 经 0R 占位可换限流电阻."
+  ]
+}

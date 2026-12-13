@@ -56,6 +56,18 @@
 
 > 完整 7 分 22 秒分步实测记录、零坐标 `circuit.json`、原生 ERC/DRC 报告与 6 层 Gerber/BOM/CPL 制造包见 [`examples/esp32p4_6l_multimedia_terminal/`](examples/esp32p4_6l_multimedia_terminal/)。
 
+#### 4. ESP32-S3 六层手持多功能板（`ESP32-S3-Handheld v1.0` · DeepSeek Harness `dsh` 全自主实机成板 · **26 条全量顶层功能丝印 0 重叠**）
+
+在 **DeepSeek Harness (`dsh`)** 单代理宿主上，直接调用本 Skill 14 积木块与 `forge_run.py --stage sch/pcb --layers 6` + 2D 位图功能丝印引擎实机生成的 **6 层紧致手持终端板（`63.0 × 72.0 mm`，嘉立创 6 层 10×10cm 免费打样窗口内）**：
+- **核心硬件（65 颗 LCSC 官方库器件 / 36 种实料）**：`ESP32-S3-WROOM-1-N16R8` + 24P 0.5mm LCD FPC 与 1×8P 2.54 排针双屏口（含 `AO3400A` PWM 背光）+ `NS4168` 3W I2S 功放 + `BMI323` 六轴 IMU + `BMP390L` 气压 + `SHT40` 温湿度 + `TF-01A` MicroSD + `TP4056 / DW01A / FS8205A` 锂电保护 + 双 `SS34` OR-ing 电源路径 + `SY8089` 2A Buck + 原生触摸 3P 扩展。
+- **量产级丝印标注 & 电气双零**：**3 页 A3 原理图原生电气 `ERC = 0`；6 层 3 信号层 PCB（`Top / L15(GND) / L16(Sig) / L17(+3V3) / L18(GND) / Bottom`，`12/18 mil` 免费过孔）实现 `Connection Error = 0`（0 飞线）与 `Clearance Error = 0`（0 碰撞）**；**65/65 位号 + 26 条功能丝印**（`ESP32-S3 HANDHELD v1.0`、`TOUCH / T1 / T2 / GND`、`LCD FPC`、`LCD / GND / 3V3 / DC / CS / BLK`、`USB-C 5V`、`SPK / SP+ / SP-`、`BAT / BATP / BATN`、`TF CARD`、`PWR / RST / BOOT / CHG / FULL`）全部落在 Top Silk（Layer 3）且 **`pad / via / silk_line / text_overlaps = 0`**，已导出完整 `Gerber.zip` / `BOM_LCSC.csv` / `PickAndPlace.csv` / `.epro2`。
+
+| 6 层手持板 2D 实物渲染（`63×72mm` · 26 条功能丝印 0 重叠） | 3 页 A3 原理图实机渲染（原生电气 `ERC = 0`） |
+| :---: | :---: |
+| ![ESP32-S3 手持板 2D 渲染图](examples/esp32s3_6l_handheld_deepseek_dsh/hardware/reports/pcb_2d_preview.png) | ![ESP32-S3 手持板原理图预览](examples/esp32s3_6l_handheld_deepseek_dsh/hardware/reports/schematic_preview.png) |
+
+> 完整设计说明、GPIO 映射表、零坐标 `circuit.json`、3 页原理图、原生 ERC/DRC 与丝印审计报告、6 层 Gerber/BOM/CPL/.epro2 制造包见 [`examples/esp32s3_6l_handheld_deepseek_dsh/`](examples/esp32s3_6l_handheld_deepseek_dsh/)。
+
 ### 跨平台极速与 4 层复杂工业板实机范例（WorkBuddy `hy4flash` & DeepSeek Harness `dsh`）
 
 为验证本 Skill 对**不同模型与不同 Agent 宿主**的零坐标一键成板与复杂 4 层工业板自主闭环能力，我们在 **Tencent WorkBuddy（`Hunyuan 4 Flash`）** 与 **DeepSeek Harness（`dsh`）** 上均独立实机跑通了 **4 层 66~73 器件工业网关** 与 **2 层 555 锂电呼吸灯** 全套工程（**零偷看、零手画、全部 `DRC=0` 导出可下单制造包**）：
@@ -102,7 +114,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（115 项确定性规则、零坐标多页编译、先删后移平铺导线防幽灵线、真 GPIO 引脚表导出、真实外壳包围盒与 NPTH 槽孔避让、6 层 3 信号层免费过孔确定性路由与多连接器独立扇出、同心圆角覆铜、丝印、三档流水线、高速 SI/PI 与 DFM 基准测试）
+# 1. 运行全量单元测试（132 项确定性规则、L1 内存缓存、高层声明式 board_composer + 自动零冲突 GPIO、零坐标多页编译、先删后移平铺导线、真 GPIO 引脚表导出、6 层 3 信号层免费过孔确定性路由与安全自愈、2D 位图功能丝印标注、三档流水线、高速 SI/PI 与 DFM 基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）

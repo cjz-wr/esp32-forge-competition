@@ -1,0 +1,86 @@
+{
+  "kind": "sch",
+  "sheetSize": "A3",
+  "activePageIndex": 3,
+  "zones": [
+    {
+      "title": "I2S 音频输出",
+      "x0": 80,
+      "y0": 850,
+      "x1": 620,
+      "y1": 1140
+    },
+    {
+      "title": "LCD 屏 FPC + 排针",
+      "x0": 800,
+      "y0": 760,
+      "x1": 1430,
+      "y1": 1140
+    },
+    {
+      "title": "microSD 存储",
+      "x0": 80,
+      "y0": 440,
+      "x1": 620,
+      "y1": 830
+    },
+    {
+      "title": "惯性/气压/湿度传感",
+      "x0": 810,
+      "y0": 200,
+      "x1": 1420,
+      "y1": 730
+    },
+    {
+      "title": "原生触摸按键预留",
+      "x0": 90,
+      "y0": 240,
+      "x1": 210,
+      "y1": 410
+    }
+  ],
+  "longNames": [],
+  "ercPassed": false,
+  "electricalErcPassed": true,
+  "ercCount": 1,
+  "electricalErcCount": 0,
+  "ercDetails": [
+    {
+      "type": "warn",
+      "rule": "ATTRMATCHCODE",
+      "primitives": [
+        {
+          "primitiveId": "8841d54e0cf151a1",
+          "sheet": "9daad7dd13bb8e44",
+          "name": "U2($2I53)"
+        },
+        {
+          "primitiveId": "a807fbded1e8ae9c",
+          "sheet": "9daad7dd13bb8e44",
+          "name": "BT1($2I56)"
+        },
+        {
+          "primitiveId": "c6d3f49cf045bba6",
+          "sheet": "9daad7dd13bb8e44",
+          "name": "LED2($2I61)"
+        },
+        {
+          "primitiveId": "e5a71b8a220e91ce",
+          "sheet": "ff97b98e52a7602f",
+          "name": "SP1($3I7)"
+        },
+        {
+          "primitiveId": "a69649a4eb65fec1",
+          "sheet": "ff97b98e52a7602f",
+          "name": "J_FPC1($3I8)"
+        }
+      ]
+    }
+  ],
+  "overlaps": {
+    "pageUuid": "ff97b98e52a7602f",
+    "checkedCount": 27,
+    "overlaps": [],
+    "uncheckedComponents": []
+  }
+}

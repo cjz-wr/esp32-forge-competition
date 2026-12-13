@@ -1,0 +1,49 @@
+{
+  "kind": "pcb",
+  "drcPassed": false,
+  "drcCount": 1,
+  "drcDetails": [
+    {
+      "name": "Netlist Error",
+      "count": 1,
+      "samples": [
+        {
+          "net": "Netlist Error",
+          "type": "Netlist Error",
+          "obj1": "Schematic Netlist",
+          "obj2": "PCB Netlist"
+        }
+      ]
+    }
+  ],
+  "siPiAudit": {
+    "gndPlaneViolations": [],
+    "xtalMetrics": {},
+    "diffPairSkew": {
+      "SPK_P/SPK_N": 2.89,
+      "BAT_P/BAT_N": 58.36
+    },
+    "powerPlanes": [
+      {
+        "net": "GND",
+        "layer": 1
+      },
+      {
+        "net": "GND",
+        "layer": 2
+      },
+      {
+        "net": "GND",
+        "layer": 15
+      },
+      {
+        "net": "+3V3",
+        "layer": 17
+      },
+      {
+        "net": "GND",
+        "layer": 18
+      }
+    ]
+  }
+}

@@ -1,0 +1,567 @@
+{
+  "sheet_size": "A3",
+  "page_index": 1,
+  "page_name": "P1_ESP32-S3 主控",
+  "clear_existing_components": true,
+  "components": [
+    {
+      "ref": "U1",
+      "lcsc": "C2913202",
+      "x": 230.0,
+      "y": 990.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "R1",
+      "lcsc": "C25804",
+      "x": 490.0,
+      "y": 1030.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "C1",
+      "lcsc": "C15849",
+      "x": 830.0,
+      "y": 1030.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "C2",
+      "lcsc": "C14663",
+      "x": 1170.0,
+      "y": 1030.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "C3",
+      "lcsc": "C15850",
+      "x": 150.0,
+      "y": 740.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "SW1",
+      "lcsc": "C318884",
+      "x": 490.0,
+      "y": 890.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "SW2",
+      "lcsc": "C318884",
+      "x": 830.0,
+      "y": 890.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "USB1",
+      "lcsc": "C165948",
+      "x": 180.0,
+      "y": 510.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "R2",
+      "lcsc": "C23186",
+      "x": 600.0,
+      "y": 550.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "R3",
+      "lcsc": "C23186",
+      "x": 1050.0,
+      "y": 550.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "D1",
+      "lcsc": "C151305",
+      "x": 200.0,
+      "y": 320.0,
+      "rot": 0,
+      "mirror": false
+    },
+    {
+      "ref": "C4",
+      "lcsc": "C15850",
+      "x": 600.0,
+      "y": 410.0,
+      "rot": 0,
+      "mirror": false
+    }
+  ],
+  "zones": [
+    {
+      "title": "ESP32-S3 主控",
+      "x": 30,
+      "y": 1140,
+      "w": 1230,
+      "h": 470,
+      "tx": 45,
+      "ty": 1118,
+      "refs": [
+        "U1",
+        "R1",
+        "C1",
+        "C2",
+        "C3",
+        "SW1",
+        "SW2"
+      ]
+    },
+    {
+      "title": "USB-C 供电与下载",
+      "x": 40,
+      "y": 650,
+      "w": 1100,
+      "h": 390,
+      "tx": 55,
+      "ty": 628,
+      "refs": [
+        "USB1",
+        "R2",
+        "R3",
+        "D1",
+        "C4"
+      ]
+    }
+  ],
+  "wires": [],
+  "cross_labels": [
+    {
+      "net": "LCD_CS",
+      "pins": [
+        [
+          "U1",
+          "18"
+        ]
+      ]
+    },
+    {
+      "net": "LCD_DC",
+      "pins": [
+        [
+          "U1",
+          "17"
+        ]
+      ]
+    },
+    {
+      "net": "SPI_SCK",
+      "pins": [
+        [
+          "U1",
+          "20"
+        ]
+      ]
+    },
+    {
+      "net": "SPI_MOSI",
+      "pins": [
+        [
+          "U1",
+          "19"
+        ]
+      ]
+    },
+    {
+      "net": "LCD_RST",
+      "pins": [
+        [
+          "U1",
+          "12"
+        ]
+      ]
+    },
+    {
+      "net": "I2C_SCL",
+      "pins": [
+        [
+          "U1",
+          "5"
+        ]
+      ]
+    },
+    {
+      "net": "I2C_SDA",
+      "pins": [
+        [
+          "U1",
+          "6"
+        ]
+      ]
+    },
+    {
+      "net": "IMU_INT",
+      "pins": [
+        [
+          "U1",
+          "4"
+        ]
+      ]
+    },
+    {
+      "net": "BARO_INT",
+      "pins": [
+        [
+          "U1",
+          "23"
+        ]
+      ]
+    },
+    {
+      "net": "TOUCH1",
+      "pins": [
+        [
+          "U1",
+          "39"
+        ]
+      ]
+    },
+    {
+      "net": "TOUCH2",
+      "pins": [
+        [
+          "U1",
+          "38"
+        ]
+      ]
+    },
+    {
+      "net": "ESP_EN",
+      "pins": [
+        [
+          "U1",
+          "3"
+        ],
+        [
+          "R1",
+          "2"
+        ],
+        [
+          "C1",
+          "1"
+        ],
+        [
+          "SW1",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "ESP_BOOT",
+      "pins": [
+        [
+          "U1",
+          "27"
+        ],
+        [
+          "SW2",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "USB_DN",
+      "pins": [
+        [
+          "U1",
+          "13"
+        ],
+        [
+          "USB1",
+          "A7"
+        ],
+        [
+          "USB1",
+          "B7"
+        ],
+        [
+          "D1",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "USB_DP",
+      "pins": [
+        [
+          "U1",
+          "14"
+        ],
+        [
+          "USB1",
+          "A6"
+        ],
+        [
+          "USB1",
+          "B6"
+        ],
+        [
+          "D1",
+          "3"
+        ]
+      ]
+    },
+    {
+      "net": "AMP_CTRL",
+      "pins": [
+        [
+          "U1",
+          "7"
+        ]
+      ]
+    },
+    {
+      "net": "I2S_BCLK",
+      "pins": [
+        [
+          "U1",
+          "8"
+        ]
+      ]
+    },
+    {
+      "net": "I2S_LRCK",
+      "pins": [
+        [
+          "U1",
+          "9"
+        ]
+      ]
+    },
+    {
+      "net": "I2S_DOUT",
+      "pins": [
+        [
+          "U1",
+          "10"
+        ]
+      ]
+    },
+    {
+      "net": "LCD_BL",
+      "pins": [
+        [
+          "U1",
+          "11"
+        ]
+      ]
+    },
+    {
+      "net": "SPI_MISO",
+      "pins": [
+        [
+          "U1",
+          "21"
+        ]
+      ]
+    },
+    {
+      "net": "SD_CS",
+      "pins": [
+        [
+          "U1",
+          "22"
+        ]
+      ]
+    },
+    {
+      "net": "CC1",
+      "pins": [
+        [
+          "USB1",
+          "A5"
+        ],
+        [
+          "R2",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "CC2",
+      "pins": [
+        [
+          "USB1",
+          "B5"
+        ],
+        [
+          "R3",
+          "1"
+        ]
+      ]
+    }
+  ],
+  "power_rails": [
+    {
+      "net": "+3V3",
+      "pins": [
+        [
+          "U1",
+          "2"
+        ],
+        [
+          "R1",
+          "1"
+        ],
+        [
+          "C2",
+          "1"
+        ],
+        [
+          "C3",
+          "1"
+        ]
+      ]
+    },
+    {
+      "net": "VBUS",
+      "pins": [
+        [
+          "USB1",
+          "A4B9"
+        ],
+        [
+          "USB1",
+          "B4A9"
+        ],
+        [
+          "D1",
+          "5"
+        ],
+        [
+          "C4",
+          "1"
+        ]
+      ]
+    }
+  ],
+  "gnd_pins": [
+    [
+      "U1",
+      "1"
+    ],
+    [
+      "U1",
+      "40"
+    ],
+    [
+      "U1",
+      "41"
+    ],
+    [
+      "C1",
+      "2"
+    ],
+    [
+      "C2",
+      "2"
+    ],
+    [
+      "C3",
+      "2"
+    ],
+    [
+      "SW1",
+      "3"
+    ],
+    [
+      "SW2",
+      "3"
+    ],
+    [
+      "USB1",
+      "A1B12"
+    ],
+    [
+      "USB1",
+      "B1A12"
+    ],
+    [
+      "USB1",
+      "1"
+    ],
+    [
+      "USB1",
+      "2"
+    ],
+    [
+      "USB1",
+      "3"
+    ],
+    [
+      "USB1",
+      "4"
+    ],
+    [
+      "R2",
+      "2"
+    ],
+    [
+      "R3",
+      "2"
+    ],
+    [
+      "D1",
+      "2"
+    ],
+    [
+      "C4",
+      "2"
+    ]
+  ],
+  "nc_pins": {
+    "U1": [
+      "15",
+      "16",
+      "24",
+      "25",
+      "26",
+      "28",
+      "29",
+      "30",
+      "31",
+      "32",
+      "33",
+      "34",
+      "35",
+      "36",
+      "37"
+    ],
+    "USB1": [
+      "A8",
+      "B8"
+    ],
+    "D1": [
+      "4",
+      "6"
+    ]
+  },
+  "notes": [
+    "1. ESP32-S3-Handheld: 4-layer handheld mainboard (LCD FPC + 2.54 header, I2S audio, 6-axis IMU, barometer, humidity, microSD, LiPo/USB power, native touch pads).",
+    "2. I2C bus: BMI323 @0x68 (SDO=GND), BMP390L @0x76 (SDO=GND), SHT40 @0x44, shared 4.7k pull-ups.",
+    "3. Native touch: TOUCH1=GPIO1 (pin39), TOUCH2=GPIO2 (pin38); J_TOUCH 1x3 header exposes电极焊盘, 后续可直接贴铜箔触摸按键.",
+    "4. FPC 24P pinout follows common SPI-24P TFT order (1/2 GND, 3/4 3V3, 5 CS, 6 DC, 7 SCK, 8 MOSI, 9 RST, 20 LEDA, 21-24 LEDK); 核对实际屏幕 datasheet 后可微调.",
+    "5. Backlight: AO3400A low-side FET driven by LCD_BL(GPIO18); LEDA 经 0R 占位可换限流电阻."
+  ],
+  "title_block": {
+    "Title": "ESP32-S3-Handheld",
+    "Version": "V1.0",
+    "Size": "A3",
+    "Drawed": "ESP32-Forge",
+    "Reviewed": "Auto-Compiled",
+    "Sheet": "1/3"
+  }
+}

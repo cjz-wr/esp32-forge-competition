@@ -1,0 +1,558 @@
+{
+  "width_mm": 63.0,
+  "height_mm": 72.0,
+  "layers": 4,
+  "corner_radius_mil": 118.0,
+  "free_prototype_eligible": true,
+  "assembly_mode": "discrete_smt",
+  "antenna_keepout_y": 2414.7,
+  "mounting_holes": [
+    {
+      "ref": "MH1",
+      "x": 140.0,
+      "y": 140.0,
+      "drill_mil": 88,
+      "pad_mil": 110,
+      "keepout_radius_mil": 118
+    },
+    {
+      "ref": "MH2",
+      "x": 2222.2,
+      "y": 140.0,
+      "drill_mil": 88,
+      "pad_mil": 110,
+      "keepout_radius_mil": 118
+    },
+    {
+      "ref": "MH3",
+      "x": 140.0,
+      "y": 2694.6,
+      "drill_mil": 88,
+      "pad_mil": 110,
+      "keepout_radius_mil": 118
+    },
+    {
+      "ref": "MH4",
+      "x": 2354.3,
+      "y": 2736.2,
+      "drill_mil": 88,
+      "pad_mil": 110,
+      "keepout_radius_mil": 118
+    }
+  ],
+  "module_courtyards": [],
+  "components": {
+    "U1": {
+      "x": 1181.1,
+      "y": 2425.6,
+      "rot": 0,
+      "group": "MCU",
+      "edge": "top",
+      "role": "mcu_core"
+    },
+    "BT1": {
+      "x": 2126.0,
+      "y": 1484.3,
+      "rot": 90,
+      "group": "CHARGE",
+      "edge": "right",
+      "role": "edge_conn"
+    },
+    "J1": {
+      "x": 86.6,
+      "y": 1060.6,
+      "rot": 270,
+      "group": "DISPLAY",
+      "edge": "left",
+      "role": "edge_conn"
+    },
+    "J_FPC1": {
+      "x": 126.0,
+      "y": 1896.1,
+      "rot": 270,
+      "group": "DISPLAY",
+      "edge": "left",
+      "role": "edge_conn"
+    },
+    "J_TOUCH": {
+      "x": 157.5,
+      "y": 2440.9,
+      "rot": 270,
+      "group": "TOUCH",
+      "edge": "right",
+      "role": "edge_conn"
+    },
+    "SP1": {
+      "x": 1046.1,
+      "y": 239.4,
+      "rot": 0,
+      "group": "AUDIO",
+      "edge": "bottom",
+      "role": "edge_conn"
+    },
+    "SW1": {
+      "x": 2244.1,
+      "y": 354.3,
+      "rot": 90,
+      "group": "MCU",
+      "edge": "right",
+      "role": "edge_sw"
+    },
+    "SW2": {
+      "x": 2244.1,
+      "y": 748.0,
+      "rot": 90,
+      "group": "MCU",
+      "edge": "right",
+      "role": "edge_sw"
+    },
+    "SW3": {
+      "x": 137.4,
+      "y": 448.8,
+      "rot": 270,
+      "group": "CHARGE",
+      "edge": "left",
+      "role": "edge_sw"
+    },
+    "TF1": {
+      "x": 2007.9,
+      "y": 2421.3,
+      "rot": 90,
+      "group": "STORAGE",
+      "edge": "bottom",
+      "role": "edge_conn"
+    },
+    "USB1": {
+      "x": 499.2,
+      "y": 166.1,
+      "rot": 0,
+      "group": "USB",
+      "edge": "bottom",
+      "role": "edge_conn"
+    },
+    "U2": {
+      "x": 1783.1,
+      "y": 1449.6,
+      "rot": 0,
+      "group": "CHARGE",
+      "role": "ic"
+    },
+    "U3": {
+      "x": 1786.2,
+      "y": 1702.4,
+      "rot": 0,
+      "group": "CHARGE",
+      "role": "ic"
+    },
+    "U4": {
+      "x": 1693.7,
+      "y": 2019.7,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "U3",
+      "role": "ic"
+    },
+    "U5": {
+      "x": 1575.2,
+      "y": 1156.7,
+      "rot": 0,
+      "group": "PWR_3V3",
+      "role": "ic"
+    },
+    "U6": {
+      "x": 1098.0,
+      "y": 1438.2,
+      "rot": 0,
+      "group": "AUDIO",
+      "role": "ic"
+    },
+    "U_BARO": {
+      "x": 861.8,
+      "y": 1322.4,
+      "rot": 0,
+      "group": "SENSOR",
+      "role": "ic"
+    },
+    "U_HUM": {
+      "x": 1292.5,
+      "y": 1435.0,
+      "rot": 0,
+      "group": "SENSOR",
+      "role": "ic"
+    },
+    "U_IMU": {
+      "x": 583.5,
+      "y": 1265.7,
+      "rot": 0,
+      "group": "SENSOR",
+      "role": "ic"
+    },
+    "LED1": {
+      "x": 1557.5,
+      "y": 1668.1,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "U2",
+      "role": "indicator"
+    },
+    "LED2": {
+      "x": 1192.9,
+      "y": 1665.0,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "U2",
+      "role": "indicator"
+    },
+    "Q1": {
+      "x": 702.4,
+      "y": 1533.9,
+      "rot": 0,
+      "group": "DISPLAY",
+      "near": "J1",
+      "role": "ic"
+    },
+    "C1": {
+      "x": 1348.0,
+      "y": 1556.3,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "C10": {
+      "x": 1531.5,
+      "y": 1473.6,
+      "rot": 0,
+      "group": "PWR_3V3",
+      "near": "U5",
+      "role": "decouple"
+    },
+    "C11": {
+      "x": 1333.1,
+      "y": 705.5,
+      "rot": 0,
+      "group": "PWR_3V3",
+      "near": "L1",
+      "role": "decouple"
+    },
+    "C12": {
+      "x": 1239.4,
+      "y": 1207.1,
+      "rot": 0,
+      "group": "PWR_3V3",
+      "near": "L1",
+      "role": "decouple"
+    },
+    "C13": {
+      "x": 1131.5,
+      "y": 1092.1,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U6",
+      "role": "decouple"
+    },
+    "C14": {
+      "x": 1323.6,
+      "y": 1326.0,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U6",
+      "role": "decouple"
+    },
+    "C15": {
+      "x": 421.7,
+      "y": 1538.6,
+      "rot": 90,
+      "group": "DISPLAY",
+      "near": "J1",
+      "role": "decouple"
+    },
+    "C16": {
+      "x": 536.6,
+      "y": 1539.0,
+      "rot": 90,
+      "group": "DISPLAY",
+      "near": "J1",
+      "role": "decouple"
+    },
+    "C17": {
+      "x": 1477.2,
+      "y": 864.6,
+      "rot": 90,
+      "group": "STORAGE",
+      "near": "TF1",
+      "role": "decouple"
+    },
+    "C18": {
+      "x": 1603.9,
+      "y": 766.5,
+      "rot": 90,
+      "group": "STORAGE",
+      "near": "TF1",
+      "role": "decouple"
+    },
+    "C2": {
+      "x": 913.0,
+      "y": 1908.3,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "C3": {
+      "x": 729.5,
+      "y": 1807.5,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "decouple"
+    },
+    "C4": {
+      "x": 465.0,
+      "y": 963.4,
+      "rot": 90,
+      "group": "USB",
+      "near": "USB1",
+      "role": "decouple"
+    },
+    "C5": {
+      "x": 1493.3,
+      "y": 1822.4,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "U2",
+      "role": "decouple"
+    },
+    "C6": {
+      "x": 1999.2,
+      "y": 1768.9,
+      "rot": 90,
+      "group": "CHARGE",
+      "near": "U2",
+      "role": "decouple"
+    },
+    "C7": {
+      "x": 1857.5,
+      "y": 1844.9,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "U3",
+      "role": "decouple"
+    },
+    "C8": {
+      "x": 1926.4,
+      "y": 1065.7,
+      "rot": 0,
+      "group": "PWR_MUX",
+      "near": "D2",
+      "role": "decouple"
+    },
+    "C9": {
+      "x": 1486.6,
+      "y": 1300.8,
+      "rot": 0,
+      "group": "PWR_MUX",
+      "near": "D2",
+      "role": "decouple"
+    },
+    "C_BARO": {
+      "x": 1060.6,
+      "y": 1218.5,
+      "rot": 0,
+      "group": "SENSOR",
+      "near": "U_BARO",
+      "role": "decouple"
+    },
+    "C_FPC1": {
+      "x": 464.2,
+      "y": 1893.7,
+      "rot": 90,
+      "group": "DISPLAY",
+      "near": "J_FPC1",
+      "role": "decouple"
+    },
+    "C_HUM": {
+      "x": 1402.4,
+      "y": 1119.3,
+      "rot": 0,
+      "group": "SENSOR",
+      "near": "U_HUM",
+      "role": "decouple"
+    },
+    "C_IMU1": {
+      "x": 789.4,
+      "y": 944.5,
+      "rot": 0,
+      "group": "SENSOR",
+      "near": "U_IMU",
+      "role": "decouple"
+    },
+    "C_IMU2": {
+      "x": 310.2,
+      "y": 1377.6,
+      "rot": 0,
+      "group": "SENSOR",
+      "near": "U_IMU",
+      "role": "decouple"
+    },
+    "D1": {
+      "x": 624.4,
+      "y": 798.8,
+      "rot": 0,
+      "group": "USB",
+      "near": "USB1",
+      "role": "guard"
+    },
+    "D2": {
+      "x": 1810.6,
+      "y": 824.0,
+      "rot": 0,
+      "group": "PWR_MUX",
+      "role": "power_loop"
+    },
+    "D3": {
+      "x": 2025.6,
+      "y": 1206.3,
+      "rot": 0,
+      "group": "PWR_MUX",
+      "near": "D2",
+      "role": "power_loop"
+    },
+    "L1": {
+      "x": 1058.3,
+      "y": 926.8,
+      "rot": 0,
+      "group": "PWR_3V3",
+      "near": "U5",
+      "role": "power_loop"
+    },
+    "R1": {
+      "x": 1351.6,
+      "y": 1711.4,
+      "rot": 0,
+      "group": "MCU",
+      "near": "U1",
+      "role": "pull_array"
+    },
+    "R10": {
+      "x": 1251.2,
+      "y": 969.7,
+      "rot": 0,
+      "group": "PWR_3V3",
+      "near": "U5",
+      "role": "pull_array"
+    },
+    "R11": {
+      "x": 903.1,
+      "y": 1204.7,
+      "rot": 0,
+      "group": "AUDIO",
+      "near": "U6",
+      "role": "pull_array"
+    },
+    "R12": {
+      "x": 617.7,
+      "y": 1696.5,
+      "rot": 0,
+      "group": "DISPLAY",
+      "near": "Q1",
+      "role": "pull_array"
+    },
+    "R13": {
+      "x": 1745.3,
+      "y": 1053.9,
+      "rot": 0,
+      "group": "STORAGE",
+      "near": "TF1",
+      "role": "pull_array"
+    },
+    "R2": {
+      "x": 312.2,
+      "y": 1116.1,
+      "rot": 0,
+      "group": "USB",
+      "near": "USB1",
+      "role": "guard"
+    },
+    "R3": {
+      "x": 830.7,
+      "y": 1103.1,
+      "rot": 0,
+      "group": "USB",
+      "near": "USB1",
+      "role": "guard"
+    },
+    "R4": {
+      "x": 1312.2,
+      "y": 1898.4,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "U2",
+      "role": "pull_array"
+    },
+    "R5": {
+      "x": 872.8,
+      "y": 839.0,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "LED1",
+      "role": "series"
+    },
+    "R6": {
+      "x": 1616.5,
+      "y": 952.4,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "LED2",
+      "role": "series"
+    },
+    "R7": {
+      "x": 1031.1,
+      "y": 763.4,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "U3",
+      "role": "series"
+    },
+    "R8": {
+      "x": 1245.7,
+      "y": 819.7,
+      "rot": 0,
+      "group": "CHARGE",
+      "near": "U3",
+      "role": "series"
+    },
+    "R9": {
+      "x": 1409.4,
+      "y": 1013.8,
+      "rot": 0,
+      "group": "PWR_3V3",
+      "near": "U5",
+      "role": "pull_array"
+    },
+    "R_BL_SER": {
+      "x": 459.4,
+      "y": 1764.2,
+      "rot": 0,
+      "group": "DISPLAY",
+      "near": "J_FPC1",
+      "role": "series"
+    },
+    "R_I2C1": {
+      "x": 885.0,
+      "y": 1669.3,
+      "rot": 0,
+      "group": "SENSOR",
+      "near": "U_IMU",
+      "role": "pull_array"
+    },
+    "R_I2C2": {
+      "x": 868.5,
+      "y": 1476.0,
+      "rot": 0,
+      "group": "SENSOR",
+      "near": "U_IMU",
+      "role": "pull_array"
+    }
+  }
+}
