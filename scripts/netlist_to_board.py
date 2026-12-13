@@ -1064,6 +1064,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_cmp.add_argument("--project", required=True, help="Target project directory (writes hardware/sch_blueprint.json & pcb_blueprint.json)")
     p_cmp.add_argument("--pinmap-out", help="Optional path to also export deterministic true-GPIO spec/pinmap.json")
 
+    p_comp = sub.add_parser("compose", help="Compile a ~15-line high-level intent.json -> hardware/circuit.json + validated blueprints (auto GPIO + power stitching!)")
+    p_comp.add_argument("--intent", help="Path to compact intent.json")
+    p_comp.add_argument("--project", help="Target project directory (writes hardware/circuit.json, sch/pcb_blueprint.json & pinmap_auto.json)")
+    p_comp.add_argument("--list-modules", action="store_true", help="List supported high-level modules, MCUs, and power options")
+
     p_pm = sub.add_parser("export-pinmap", help="Deterministically export true-GPIO spec/pinmap.json from circuit.json (zero pin-vs-GPIO hallucination)")
     p_pm.add_argument("--circuit", required=True, help="Path to compact circuit.json")
     p_pm.add_argument("--out", required=True, help="Output path for schema-valid spec/pinmap.json")
@@ -1090,6 +1095,38 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "templates":
         return list_boards(args.filter, args.check)
+
+    if args.cmd == "compose":
+        from board_composer import MODULE_CATALOG, MCU_GPIO_POOLS, compose_circuit_from_intent  # noqa: E402
+
+        if args.list_modules:
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "mcus": sorted(MCU_GPIO_POOLS),
+                        "power_options": ["typec", "lipo", "buck_24v", "buck_3v3", "ldo_3v3"],
+                        "modules": MODULE_CATALOG,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        if not args.intent or not args.project:
+            parser.error("compose requires --intent and --project (or --list-modules)")
+        intent_obj = json.loads(Path(args.intent).read_text(encoding="utf-8-sig"))
+        circuit_obj, compose_report = compose_circuit_from_intent(intent_obj)
+        proj = Path(args.project).resolve()
+        hw = proj / "hardware"
+        hw.mkdir(parents=True, exist_ok=True)
+        circuit_path = hw / "circuit.json"
+        circuit_path.write_text(json.dumps(circuit_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        rc = main(["compile", "--circuit", str(circuit_path), "--project", str(proj)])
+        if rc == 0:
+            compose_report_path = hw / "compose_report.json"
+            compose_report_path.write_text(json.dumps(compose_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return rc
 
     if args.cmd == "from-template":
         path = BOARD_DIR / f"{args.template}.json" if args.template else Path(args.circuit)

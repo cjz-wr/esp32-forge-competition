@@ -271,6 +271,7 @@ def _seed_db_if_needed(conn: sqlite3.Connection) -> None:
             to_insert,
         )
         conn.commit()
+    clear_memory_cache()
 
 
 def _pin_sort_key(pin: Dict[str, str]) -> Tuple[int, int, str]:
@@ -491,6 +492,7 @@ def upsert_part(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None:
         ),
     )
     conn.commit()
+    clear_memory_cache()
 
 
 def search_local_cache(
@@ -678,28 +680,57 @@ def inspect_parts(
         conn.close()
 
 
+_SEED_FP_BY_LCSC: Dict[str, Tuple[float, float]] = {
+    info["lcsc"].upper(): (float(info["fp_mm"][0]), float(info["fp_mm"][1]))
+    for info in SEED_PARTS.values()
+    if info.get("lcsc") and info.get("fp_mm")
+}
+_L1_FP_CACHE: Dict[Tuple[str, int, str], Optional[Tuple[float, float]]] = {}
+_L1_PINS_CACHE: Dict[Tuple[str, int, str], Optional[List[Dict[str, str]]]] = {}
+
+
+def clear_memory_cache() -> None:
+    """Clear L1 in-memory part footprint & pinout caches (automatically invoked on SQLite upserts)."""
+    _L1_FP_CACHE.clear()
+    _L1_PINS_CACHE.clear()
+
+
+def _db_mtime_ns(p: Path) -> int:
+    try:
+        return p.stat().st_mtime_ns
+    except OSError:
+        return -1
+
+
 def get_cached_footprint_mm(lcsc: str, db_path: Optional[str] = None) -> Optional[Tuple[float, float]]:
-    """Fast helper used by netlist_to_board.py to obtain real PCB footprint dimensions (mm)."""
+    """Fast L1-memory + L2-SQLite helper used by netlist_to_board.py to obtain real PCB footprint dimensions (mm)."""
     cid = str(lcsc or "").strip().upper()
     if not cid:
         return None
-    for info in SEED_PARTS.values():
-        if info["lcsc"].upper() == cid and info.get("fp_mm"):
-            return (float(info["fp_mm"][0]), float(info["fp_mm"][1]))
-    try:
-        p = resolve_cache_path(db_path)
-        if not p.exists():
-            return None
-        conn = sqlite3.connect(str(p), timeout=2.0)
-        row = conn.execute(
-            "SELECT footprint_w_mm, footprint_h_mm FROM parts WHERE lcsc = ?", (cid,)
-        ).fetchone()
-        conn.close()
-        if row and row[0] and row[1]:
-            return (float(row[0]), float(row[1]))
-    except Exception:
-        return None
-    return None
+    seed_fp = _SEED_FP_BY_LCSC.get(cid)
+    if seed_fp is not None:
+        return seed_fp
+    p = resolve_cache_path(db_path)
+    mtime = _db_mtime_ns(p)
+    key = (str(p), mtime, cid)
+    if key in _L1_FP_CACHE:
+        return _L1_FP_CACHE[key]
+    res: Optional[Tuple[float, float]] = None
+    if mtime >= 0:
+        try:
+            conn = sqlite3.connect(str(p), timeout=2.0)
+            try:
+                row = conn.execute(
+                    "SELECT footprint_w_mm, footprint_h_mm FROM parts WHERE lcsc = ?", (cid,)
+                ).fetchone()
+            finally:
+                conn.close()
+            if row and row[0] and row[1]:
+                res = (float(row[0]), float(row[1]))
+        except Exception:
+            res = None
+    _L1_FP_CACHE[key] = res
+    return res
 
 
 # Offline fallback maximum pin count for common seed ICs when SQLite pin cache hasn't been fetched yet
@@ -725,28 +756,38 @@ _SEED_PIN_COUNT_HINTS: Dict[str, int] = {
 
 
 def get_cached_pins(lcsc: str, db_path: Optional[str] = None) -> Optional[List[Dict[str, str]]]:
-    """0.001s purely offline SQLite pinout lookup for compile-time pin sanity checking (zero network calls!)."""
+    """L1-memory + L2-SQLite purely offline pinout lookup for compile-time pin sanity checking (zero network calls!)."""
     cid = str(lcsc or "").strip().upper()
     if not cid:
         return None
-    try:
-        p = resolve_cache_path(db_path)
-        if p.exists():
+    p = resolve_cache_path(db_path)
+    mtime = _db_mtime_ns(p)
+    key = (str(p), mtime, cid)
+    if key in _L1_PINS_CACHE:
+        cached = _L1_PINS_CACHE[key]
+        return list(cached) if cached is not None else None
+    res: Optional[List[Dict[str, str]]] = None
+    if mtime >= 0:
+        try:
             conn = sqlite3.connect(str(p), timeout=2.0)
-            row = conn.execute(
-                "SELECT pins_json, pin_count FROM parts WHERE lcsc = ?", (cid,)
-            ).fetchone()
-            conn.close()
+            try:
+                row = conn.execute(
+                    "SELECT pins_json, pin_count FROM parts WHERE lcsc = ?", (cid,)
+                ).fetchone()
+            finally:
+                conn.close()
             if row and row[0]:
                 pins = json.loads(row[0])
                 if isinstance(pins, list) and len(pins) > 0:
-                    return pins
-    except Exception:
-        pass
-    hint_n = _SEED_PIN_COUNT_HINTS.get(cid)
-    if hint_n:
-        return [{"num": str(i), "name": ""} for i in range(1, hint_n + 1)]
-    return None
+                    res = pins
+        except Exception:
+            pass
+    if res is None:
+        hint_n = _SEED_PIN_COUNT_HINTS.get(cid)
+        if hint_n:
+            res = [{"num": str(i), "name": ""} for i in range(1, hint_n + 1)]
+    _L1_PINS_CACHE[key] = res
+    return list(res) if res is not None else None
 
 
 def main(argv: Optional[List[str]] = None) -> int:

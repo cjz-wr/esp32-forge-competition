@@ -19,12 +19,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -103,6 +104,13 @@ def build_stage_plan(
                 {"step": "pcb_layout_refresh", "cmd": [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(hw / "pcb_blueprint.json"), "--session", session or "<UUID>", "--layers", str(layers), "--skip-import", "--pads-out", str(hw / "pcb_pads.json")]},
                 {"step": "pcb_route", "cmd": [py, str(SCRIPT_DIR / "pcb_router.py"), "--pads-json", str(hw / "pcb_pads.json"), "--out", str(hw / "route_plan.json"), "--layers", str(layers)]},
                 {"step": "pcb_apply_route", "cmd": [py, str(SCRIPT_DIR / "pcb_builder.py"), "apply-route", "--plan", str(hw / "route_plan.json"), "--session", session or "<UUID>"]},
+                {"step": "audit_pcb", "cmd": [py, str(SCRIPT_DIR / "eda_bridge.py"), "audit-live", "--session", session or "<UUID>", "--kind", "pcb", "--out-dir", str(hw / "reports")]},
+            ]
+        )
+    if stage == "silk":
+        plan["steps"].extend(
+            [
+                {"step": "pcb_silkscreen_fix", "cmd": [py, str(SCRIPT_DIR / "pcb_silkscreen.py"), "fix", "--session", session or "<UUID>", "--out", str(hw / "reports" / "silkscreen_report.json")]},
                 {"step": "audit_pcb", "cmd": [py, str(SCRIPT_DIR / "eda_bridge.py"), "audit-live", "--session", session or "<UUID>", "--kind", "pcb", "--out-dir", str(hw / "reports")]},
             ]
         )
@@ -257,11 +265,83 @@ def _route_hints(report: Dict[str, Any]) -> Dict[str, Any]:
     return {key: report[key] for key in keys if key in report}
 
 
+def _forge_route_signature(pads_path: Path, route_path: Path, layers: int) -> str:
+    """Deterministic SHA-256 signature for reusing a clean passed route_plan.json under --resume."""
+    digest = hashlib.sha256()
+    digest.update(f"layers={layers}:v1.9".encode("ascii"))
+    for p in (SCRIPT_DIR / "pcb_router.py", pads_path, route_path):
+        digest.update(hashlib.sha256(p.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def run_silk_stage(
+    project_dir: Path,
+    session: str,
+    *,
+    board_title: Optional[str] = None,
+) -> Dict[str, Any]:
+    """3-second fast path: refresh 2D bitmap designators + functional silkscreen annotations & re-audit PCB."""
+    t_stage = time.time()
+    hw = project_dir / "hardware"
+    reports_dir = hw / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    bp_path = hw / "pcb_blueprint.json"
+    silk_rep_path = reports_dir / "silkscreen_report.json"
+    py = sys.executable
+    timings: Dict[str, float] = {}
+
+    effective_title = board_title
+    if not effective_title and bp_path.exists():
+        try:
+            effective_title = json.loads(bp_path.read_text(encoding="utf-8")).get("board_title") or None
+        except Exception:
+            effective_title = None
+
+    silk_cmd = [py, str(SCRIPT_DIR / "pcb_silkscreen.py"), "fix", "--session", session, "--out", str(silk_rep_path)]
+    if effective_title:
+        silk_cmd.extend(["--title", str(effective_title)])
+    r_silk = _run_step("pcb_silkscreen_fix", silk_cmd, timeout_s=120)
+    timings["pcb_silkscreen_s"] = r_silk["elapsed_s"]
+    if not r_silk["ok"]:
+        return {"ok": False, "stage": "silk", "failed_step": "pcb_silkscreen_fix", "detail": r_silk, "timings": timings}
+
+    r_aud = _run_step(
+        "audit_pcb",
+        [py, str(SCRIPT_DIR / "eda_bridge.py"), "audit-live", "--session", session, "--kind", "pcb", "--out-dir", str(reports_dir)],
+        timeout_s=150,
+    )
+    timings["audit_pcb_s"] = r_aud["elapsed_s"]
+    timings["silk_total_s"] = round(time.time() - t_stage, 2)
+    silk_val = r_silk.get("parsed") or {}
+    aud_val = r_aud.get("parsed") or {}
+    aud_sum = aud_val.get("summary") or {}
+    return {
+        "ok": bool(r_silk["ok"] and r_aud["ok"]),
+        "stage": "silk",
+        "silkscreen": {
+            "ok": silk_val.get("ok"),
+            "designators_applied": silk_val.get("applied", 0),
+            "annotations_created": silk_val.get("annotations_created", 0),
+            "annotation_texts": (silk_val.get("annotation_texts") or [])[:30],
+        },
+        "drcPassed": bool(aud_sum.get("drcPassed")),
+        "drcCount": aud_sum.get("drcCount", 0),
+        "preview_2d": aud_val.get("preview_2d"),
+        "pcb_zoom_crops": [c.get("path") for c in (aud_val.get("pcb_zoom_crops") or [])],
+        "report": aud_val.get("report"),
+        "timings": timings,
+    }
+
+
 def run_pcb_stage(
     project_dir: Path,
     session: str,
     layers: int,
     skip_shrink_wrap: bool = False,
+    *,
+    resume: bool = False,
+    auto_heal: bool = False,
+    max_heal_rounds: int = 2,
 ) -> Dict[str, Any]:
     t_stage = time.time()
     hw = project_dir / "hardware"
@@ -270,69 +350,199 @@ def run_pcb_stage(
     bp_path = hw / "pcb_blueprint.json"
     pads_path = hw / "pcb_pads.json"
     route_path = hw / "route_plan.json"
+    route_stamp = hw / ".forge_pcb_route.sha256"
     py = sys.executable
     timings: Dict[str, float] = {}
+    auto_val: Dict[str, Any] = {}
+    route_reused = False
+    heal_history: List[Dict[str, Any]] = []
 
-    # 1. Import netlist from schematic & place initial PCB parts
-    r_lay1 = _run_step(
-        "pcb_layout_import",
-        [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--pads-out", str(pads_path)],
-        timeout_s=150,
-    )
-    timings["pcb_import_s"] = r_lay1["elapsed_s"]
-    if not pads_path.exists() or not (r_lay1["ok"] or (r_lay1.get("parsed") or {}).get("body_overlaps")):
-        return {"ok": False, "stage": "pcb", "failed_step": "pcb_layout_import", "detail": r_lay1, "timings": timings}
+    # Fast check: under --resume, if pads_path & passed route_path match exact SHA-256 stamp, skip re-import/re-place/re-route!
+    if resume and pads_path.exists() and route_path.exists() and route_stamp.exists():
+        try:
+            if route_stamp.read_text(encoding="ascii").strip() == _forge_route_signature(pads_path, route_path, layers):
+                cached_plan = json.loads(route_path.read_text(encoding="utf-8"))
+                if isinstance(cached_plan, dict) and cached_plan.get("passed"):
+                    route_reused = True
+                    rt_val = {
+                        "passed": True,
+                        "layers": layers,
+                        "failed_connections": [],
+                        "reused": True,
+                    }
+                    r_rt = {"step": "pcb_route", "ok": True, "returncode": 0, "elapsed_s": 0.0, "parsed": rt_val, "reused": True}
+                    timings["pcb_route_s"] = 0.0
+        except (OSError, ValueError, UnicodeError):
+            route_reused = False
 
-    # 2. Pin-Aware auto-placement + same-edge multi-connector slotting + shrink-wrap
-    auto_cmd = [py, str(SCRIPT_DIR / "pcb_placer.py"), "auto", "--blueprint", str(bp_path), "--pads", str(pads_path), "--out", str(bp_path)]
-    if not skip_shrink_wrap:
-        auto_cmd.append("--shrink-wrap")
-    r_auto = _run_step("pcb_placer_auto", auto_cmd, timeout_s=60)
-    timings["pcb_placer_s"] = r_auto["elapsed_s"]
-    if not r_auto["ok"]:
-        return {"ok": False, "stage": "pcb", "failed_step": "pcb_placer_auto", "detail": r_auto, "timings": timings}
-
-    # 3. Fast 3s skip-import refresh (with up to 1 automatic overlap cleanup pass if body_overlaps remain)
-    r_lay2 = _run_step(
-        "pcb_layout_refresh",
-        [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--skip-import", "--pads-out", str(pads_path)],
-        timeout_s=120,
-    )
-    timings["pcb_refresh_s"] = r_lay2["elapsed_s"]
-    if not r_lay2["ok"] and (r_lay2.get("parsed") or {}).get("body_overlaps"):
-        # One automatic non-shrink separation retry to resolve any post-shrink micro-overlap
-        cleanup = _run_step(
-            "pcb_placer_cleanup",
-            [py, str(SCRIPT_DIR / "pcb_placer.py"), "auto", "--blueprint", str(bp_path), "--pads", str(pads_path), "--out", str(bp_path)],
-            timeout_s=60,
+    if not route_reused:
+        # 1. Import netlist from schematic & place initial PCB parts
+        r_lay1 = _run_step(
+            "pcb_layout_import",
+            [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--pads-out", str(pads_path)],
+            timeout_s=150,
         )
-        if not cleanup["ok"]:
-            return {"ok": False, "stage": "pcb", "failed_step": "pcb_placer_cleanup", "detail": cleanup, "timings": timings}
+        timings["pcb_import_s"] = r_lay1["elapsed_s"]
+        if not pads_path.exists() or not (r_lay1["ok"] or (r_lay1.get("parsed") or {}).get("body_overlaps")):
+            return {"ok": False, "stage": "pcb", "failed_step": "pcb_layout_import", "detail": r_lay1, "timings": timings}
+
+        # 2. Pin-Aware auto-placement + same-edge multi-connector slotting + shrink-wrap
+        auto_cmd = [py, str(SCRIPT_DIR / "pcb_placer.py"), "auto", "--blueprint", str(bp_path), "--pads", str(pads_path), "--out", str(bp_path)]
+        if not skip_shrink_wrap:
+            auto_cmd.append("--shrink-wrap")
+        r_auto = _run_step("pcb_placer_auto", auto_cmd, timeout_s=60)
+        timings["pcb_placer_s"] = r_auto["elapsed_s"]
+        if not r_auto["ok"]:
+            return {"ok": False, "stage": "pcb", "failed_step": "pcb_placer_auto", "detail": r_auto, "timings": timings}
+        auto_val = r_auto.get("parsed") or {}
+
+        # 3. Fast 3s skip-import refresh (with up to 1 automatic overlap cleanup pass if body_overlaps remain)
         r_lay2 = _run_step(
-            "pcb_layout_refresh_2",
+            "pcb_layout_refresh",
             [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--skip-import", "--pads-out", str(pads_path)],
             timeout_s=120,
         )
-        timings["pcb_refresh_retry_s"] = r_lay2["elapsed_s"]
+        timings["pcb_refresh_s"] = r_lay2["elapsed_s"]
+        if not r_lay2["ok"] and (r_lay2.get("parsed") or {}).get("body_overlaps"):
+            cleanup = _run_step(
+                "pcb_placer_cleanup",
+                [py, str(SCRIPT_DIR / "pcb_placer.py"), "auto", "--blueprint", str(bp_path), "--pads", str(pads_path), "--out", str(bp_path)],
+                timeout_s=60,
+            )
+            if not cleanup["ok"]:
+                return {"ok": False, "stage": "pcb", "failed_step": "pcb_placer_cleanup", "detail": cleanup, "timings": timings}
+            r_lay2 = _run_step(
+                "pcb_layout_refresh_2",
+                [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--skip-import", "--pads-out", str(pads_path)],
+                timeout_s=120,
+            )
+            timings["pcb_refresh_retry_s"] = r_lay2["elapsed_s"]
 
-    if not r_lay2["ok"] or (r_lay2.get("parsed") or {}).get("body_overlaps"):
-        return {"ok": False, "stage": "pcb", "failed_step": "pcb_layout_refresh", "detail": r_lay2, "timings": timings}
+        if not r_lay2["ok"] or (r_lay2.get("parsed") or {}).get("body_overlaps"):
+            return {"ok": False, "stage": "pcb", "failed_step": "pcb_layout_refresh", "detail": r_lay2, "timings": timings}
 
-    # 4. Deterministic 45-deg A* routing (with fine-pitch LQFP-48 odd/even fanout & 4L Inner1/Inner2 via stitching)
-    if route_path.exists():
-        route_path.unlink()
-    r_rt = _run_step(
-        "pcb_route",
-        [py, str(SCRIPT_DIR / "pcb_router.py"), "--pads-json", str(pads_path), "--out", str(route_path), "--layers", str(layers), "--repair"],
-        timeout_s=300,
-    )
-    timings["pcb_route_s"] = r_rt["elapsed_s"]
-    rt_val = r_rt.get("parsed")
-    if not isinstance(rt_val, dict):
-        rt_val = {}
-    if not r_rt["ok"] or not route_path.exists() or not rt_val.get("passed"):
-        return {"ok": False, "stage": "pcb", "failed_step": "pcb_route", "detail": r_rt,
-                "timings": timings, **_route_hints(rt_val)}
+        # 4. Deterministic 45-deg A* routing (with --resume check against freshly dumped pads_path!)
+        if resume and pads_path.exists() and route_path.exists() and route_stamp.exists():
+            try:
+                if route_stamp.read_text(encoding="ascii").strip() == _forge_route_signature(pads_path, route_path, layers):
+                    cached_plan = json.loads(route_path.read_text(encoding="utf-8"))
+                    if isinstance(cached_plan, dict) and cached_plan.get("passed"):
+                        route_reused = True
+                        rt_val = {"passed": True, "layers": layers, "failed_connections": [], "reused": True}
+                        r_rt = {"step": "pcb_route", "ok": True, "returncode": 0, "elapsed_s": 0.0, "parsed": rt_val, "reused": True}
+                        timings["pcb_route_s"] = 0.0
+            except (OSError, ValueError, UnicodeError):
+                route_reused = False
+
+    if not route_reused:
+        if route_path.exists():
+            route_path.unlink()
+        r_rt = _run_step(
+            "pcb_route",
+            [py, str(SCRIPT_DIR / "pcb_router.py"), "--pads-json", str(pads_path), "--out", str(route_path), "--layers", str(layers), "--repair"],
+            timeout_s=300,
+        )
+        timings["pcb_route_s"] = r_rt["elapsed_s"]
+        rt_val = r_rt.get("parsed")
+        if not isinstance(rt_val, dict):
+            rt_val = {}
+
+        # 4b. Bounded Safe Auto-Heal Loop (--auto-heal): nudge movable blocker parts 2-3.5mm & re-route (never edits netlist/parts/layers; rolls back if worse!)
+        if (
+            auto_heal
+            and max_heal_rounds > 0
+            and not rt_val.get("passed")
+            and rt_val.get("recommended_action") == "move_parts_locally"
+            and 0 < len(rt_val.get("failed_connections") or []) <= 16
+        ):
+            best_failed = len(rt_val.get("failed_connections") or [])
+            best_bp_bytes = bp_path.read_bytes() if bp_path.exists() else None
+            best_pads_bytes = pads_path.read_bytes() if pads_path.exists() else None
+            best_route_bytes = route_path.read_bytes() if route_path.exists() else None
+            nudge_vectors: Tuple[Tuple[float, float], ...] = ((3.0, 2.0), (-3.5, 2.5), (2.5, -3.0))
+            edge_prefixes = ("USB", "J", "ETH", "RJ", "TF", "SD", "SW", "BT", "SP")
+            for h_idx, (dx_mm, dy_mm) in enumerate(nudge_vectors[:max_heal_rounds], 1):
+                raw_blockers = list(rt_val.get("blocker_components") or [])
+                movable = [d for d in raw_blockers if not str(d).upper().startswith(edge_prefixes) and str(d).upper() != "U1"]
+                if not movable:
+                    movable = [d for d in raw_blockers if not str(d).upper().startswith(edge_prefixes)]
+                if not movable:
+                    break
+                refs_arg = ",".join(movable[:2])
+                r_mv = _run_step(
+                    f"auto_heal_{h_idx}_move",
+                    [py, str(SCRIPT_DIR / "pcb_placer.py"), "move-group", "--blueprint", str(bp_path), "--refs", refs_arg, "--dx-mm", str(dx_mm), "--dy-mm", str(dy_mm), "--out", str(bp_path)],
+                    timeout_s=30,
+                )
+                if not r_mv["ok"]:
+                    if best_bp_bytes is not None:
+                        bp_path.write_bytes(best_bp_bytes)
+                    heal_history.append({"round": h_idx, "refs": refs_arg, "dx_mm": dx_mm, "dy_mm": dy_mm, "accepted": False, "reason": "move_failed"})
+                    continue
+                r_hl = _run_step(
+                    f"auto_heal_{h_idx}_layout",
+                    [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--skip-import", "--pads-out", str(pads_path)],
+                    timeout_s=120,
+                )
+                if not r_hl["ok"] or (r_hl.get("parsed") or {}).get("body_overlaps"):
+                    if best_bp_bytes is not None:
+                        bp_path.write_bytes(best_bp_bytes)
+                    if best_pads_bytes is not None:
+                        pads_path.write_bytes(best_pads_bytes)
+                    heal_history.append({"round": h_idx, "refs": refs_arg, "dx_mm": dx_mm, "dy_mm": dy_mm, "accepted": False, "reason": "layout_overlap_rollback"})
+                    continue
+                r_hr = _run_step(
+                    f"auto_heal_{h_idx}_route",
+                    [py, str(SCRIPT_DIR / "pcb_router.py"), "--pads-json", str(pads_path), "--out", str(route_path), "--layers", str(layers), "--repair"],
+                    timeout_s=300,
+                )
+                timings[f"auto_heal_{h_idx}_s"] = round(r_mv["elapsed_s"] + r_hl["elapsed_s"] + r_hr["elapsed_s"], 2)
+                hr_val = r_hr.get("parsed") if isinstance(r_hr.get("parsed"), dict) else {}
+                new_failed = len(hr_val.get("failed_connections") or []) if hr_val else 9999
+                improved = bool(hr_val.get("passed")) or (new_failed < best_failed)
+                if improved:
+                    best_failed = new_failed
+                    best_bp_bytes = bp_path.read_bytes() if bp_path.exists() else best_bp_bytes
+                    best_pads_bytes = pads_path.read_bytes() if pads_path.exists() else best_pads_bytes
+                    best_route_bytes = route_path.read_bytes() if route_path.exists() else best_route_bytes
+                    r_rt = r_hr
+                    rt_val = hr_val
+                    heal_history.append({"round": h_idx, "refs": refs_arg, "dx_mm": dx_mm, "dy_mm": dy_mm, "accepted": True, "failed_after": new_failed, "passed": bool(hr_val.get("passed"))})
+                    if hr_val.get("passed"):
+                        break
+                else:
+                    if best_bp_bytes is not None:
+                        bp_path.write_bytes(best_bp_bytes)
+                    if best_pads_bytes is not None:
+                        pads_path.write_bytes(best_pads_bytes)
+                    if best_route_bytes is not None:
+                        route_path.write_bytes(best_route_bytes)
+                    # Keep live PCB placement synchronized with rolled-back blueprint
+                    _run_step(
+                        f"auto_heal_{h_idx}_rollback_layout",
+                        [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--skip-import", "--pads-out", str(pads_path)],
+                        timeout_s=120,
+                    )
+                    heal_history.append({"round": h_idx, "refs": refs_arg, "dx_mm": dx_mm, "dy_mm": dy_mm, "accepted": False, "failed_after": new_failed, "reason": "no_improvement_rollback"})
+
+        if not r_rt["ok"] or not route_path.exists() or not rt_val.get("passed"):
+            fail_out: Dict[str, Any] = {
+                "ok": False,
+                "stage": "pcb",
+                "failed_step": "pcb_route",
+                "detail": r_rt,
+                "timings": timings,
+                **_route_hints(rt_val),
+            }
+            if heal_history:
+                fail_out["auto_heal_history"] = heal_history
+            return fail_out
+
+        # Record clean route signature for future --resume runs
+        try:
+            route_stamp.write_text(_forge_route_signature(pads_path, route_path, layers), encoding="ascii")
+        except OSError:
+            pass
 
     # 5. Apply tracks, vias, multi-layer copper pours, and 2D bitmap auto-silkscreen
     # (Always proceed to step 6 `audit-live` even if drcCount > 0 so the user & AI get the 2D render + exact DRC details!)
@@ -357,12 +567,12 @@ def run_pcb_stage(
     ap_val = r_ap.get("parsed") or {}
     aud_val = r_aud.get("parsed") or {}
     aud_sum = aud_val.get("summary") or {}
-    auto_val = r_auto.get("parsed") or {}
     silk_val = ap_val.get("bitmap_silkscreen") or {}
     out_pcb: Dict[str, Any] = {
         "ok": bool(r_ap["ok"] and r_aud["ok"] and aud_sum.get("drcPassed") and aud_sum.get("drcCount") == 0 and rt_val.get("passed")),
         "stage": "pcb",
         "layers": layers,
+        "route_reused": route_reused,
         "board_mm": (auto_val.get("after_score") or {}).get("board_mm"),
         "board_utilization_pct": (auto_val.get("after_score") or {}).get("board_utilization_pct"),
         "route_passed": bool(rt_val.get("passed")),
@@ -382,19 +592,25 @@ def run_pcb_stage(
         "report": aud_val.get("report"),
         "timings": timings,
     }
+    if heal_history:
+        out_pcb["auto_heal_history"] = heal_history
     out_pcb.update(_route_hints(rt_val))
     return out_pcb
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Single-Command Deterministic ESP32-Forge Runner (v1.8.0)")
-    parser.add_argument("--stage", choices=["sch", "pcb", "all"], required=True, help="Stage to execute: sch, pcb, or all")
+    parser = argparse.ArgumentParser(description="Single-Command Deterministic ESP32-Forge Runner (v1.9.0)")
+    parser.add_argument("--stage", choices=["sch", "pcb", "silk", "all"], required=True, help="Stage to execute: sch, pcb, silk (3s silkscreen-only), or all")
     parser.add_argument("--project", required=True, help="Target project directory (contains hardware/)")
     parser.add_argument("--circuit", help="Path to hardware/circuit.json (default: <project>/hardware/circuit.json)")
     parser.add_argument("--session", default="", help="Live JLCEDA session UUID (omit with --dry-run)")
     parser.add_argument("--layers", type=int, choices=[2, 4, 6], default=None, help="PCB copper layers (auto-read from circuit/pcb_blueprint if omitted)")
     parser.add_argument("--max-per-page", type=int, default=30, help="Max schematic visual weight per A3 page (default: 30)")
     parser.add_argument("--skip-shrink-wrap", action="store_true", help="Skip PCB auto-shrink-wrap")
+    parser.add_argument("--resume", action="store_true", help="Reuse matching passed route_plan.json via SHA-256 signature cache")
+    parser.add_argument("--auto-heal", action="store_true", help="Automatically try up to 2 safe local blocker-nudge rounds on routing failure (rolls back if worse)")
+    parser.add_argument("--max-heal-rounds", type=int, default=2, help="Max bounded local auto-heal rounds when --auto-heal is enabled (default: 2)")
+    parser.add_argument("--title", help="Optional board title override for --stage silk")
     parser.add_argument("--dry-run", action="store_true", help="Print execution plan JSON without invoking JLCEDA")
     args = parser.parse_args(argv)
 
@@ -433,8 +649,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 
+    if args.stage == "silk":
+        res = run_silk_stage(proj, args.session, board_title=args.title)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
     if args.stage == "pcb":
-        res = run_pcb_stage(proj, args.session, layers=layers, skip_shrink_wrap=args.skip_shrink_wrap)
+        res = run_pcb_stage(
+            proj,
+            args.session,
+            layers=layers,
+            skip_shrink_wrap=args.skip_shrink_wrap,
+            resume=args.resume,
+            auto_heal=args.auto_heal,
+            max_heal_rounds=args.max_heal_rounds,
+        )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 
@@ -443,7 +672,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not res_sch.get("ok"):
         print(json.dumps({"ok": False, "stage": "all", "sch": res_sch}, ensure_ascii=False, indent=2))
         return 1
-    res_pcb = run_pcb_stage(proj, args.session, layers=layers, skip_shrink_wrap=args.skip_shrink_wrap)
+    res_pcb = run_pcb_stage(
+        proj,
+        args.session,
+        layers=layers,
+        skip_shrink_wrap=args.skip_shrink_wrap,
+        resume=args.resume,
+        auto_heal=args.auto_heal,
+        max_heal_rounds=args.max_heal_rounds,
+    )
     out = {"ok": bool(res_sch.get("ok") and res_pcb.get("ok")), "stage": "all", "sch": res_sch, "pcb": res_pcb, **_route_hints(res_pcb)}
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0 if out["ok"] else 1
