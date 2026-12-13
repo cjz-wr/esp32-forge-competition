@@ -1007,6 +1007,129 @@ class TestFastBuilders(unittest.TestCase):
         rep = check_schematic_layout(mixed_sch)
         self.assertFalse(any(e["code"] in ("SCH-L01", "SCH-L03") for e in rep["errors"]), rep["errors"])
 
+    def test_reasoning_model_optimizations_blocks_microqfn_rot_env_and_6l_hint(self) -> None:
+        from netlist_to_board import compile_circuit_to_blueprints, recommend_layer_count
+        from pcb_placer import _build_comp_envelopes_mm, _comp_box_mm, auto_place_pcb
+        from pcb_router import route_pcb_from_pads
+        from subcircuits import VERIFIED_BLOCKS, expand_circuit_blocks
+
+        # 1) All 4 new high-spec verified blocks exist, expand cleanly, and compile with zero polarity/pin errors
+        for blk_name in ("buck_5v_3v3_sy8089", "power_path_or_5v", "audio_ns4168_spk", "tf_card_spi"):
+            self.assertIn(blk_name, VERIFIED_BLOCKS)
+        rich_circuit = {
+            "project_name": "TestHighSpecBlocks",
+            "board": {"layers": 4},
+            "uses": [
+                {
+                    "block": "esp32s3_core",
+                    "gpio": {
+                        "4": "I2S_WS",
+                        "5": "I2S_SCK",
+                        "6": "I2S_SD",
+                        "15": "SD_CS",
+                        "16": "SD_MOSI",
+                        "17": "SD_SCK",
+                        "18": "SD_MISO",
+                    },
+                },
+                {"block": "typec_5v_cc", "ports": {"VBUS": "VBUS_5V"}},
+                {"block": "power_path_or_5v", "ports": {"VBUS": "VBUS_5V", "VBAT_SW": "VBAT_SW", "VSYS": "VSYS"}},
+                {"block": "buck_5v_3v3_sy8089", "ports": {"VIN": "VSYS", "VOUT": "+3V3"}},
+                {"block": "audio_ns4168_spk", "ports": {"VDD": "VSYS", "LRCK": "I2S_WS", "BCLK": "I2S_SCK", "DOUT": "I2S_SD"}},
+                {"block": "tf_card_spi", "ports": {"3V3": "+3V3", "CS": "SD_CS", "MOSI": "SD_MOSI", "SCK": "SD_SCK", "MISO": "SD_MISO"}},
+            ],
+            "parts": [
+                {"ref": "J_BAT", "part": "ph2_2p", "group": "POWER", "edge": "left"},
+            ],
+            "nets": {
+                "VBAT_SW": [["J_BAT", "1"]],
+                "GND": [["J_BAT", "2"]],
+            },
+        }
+        expanded = expand_circuit_blocks(rich_circuit)
+        # Verify SS34 diode polarity: pin 1 = Cathode -> VSYS, pin 2 = Anode <- VBUS_5V / VBAT_SW
+        pwr_refs = expanded["_block_ref_map"]["power_path_or_5v"]
+        self.assertIn([pwr_refs["D_USB"], "1"], expanded["nets"]["VSYS"])
+        self.assertIn([pwr_refs["D_USB"], "2"], expanded["nets"]["VBUS_5V"])
+        self.assertIn([pwr_refs["D_BAT"], "1"], expanded["nets"]["VSYS"])
+        self.assertIn([pwr_refs["D_BAT"], "2"], expanded["nets"]["VBAT_SW"])
+        sch_bp, pcb_bp = compile_circuit_to_blueprints(rich_circuit)
+        self.assertGreaterEqual(len(sch_bp["components"]), 30)
+        self.assertIn("U1", pcb_bp["components"])
+
+        # 2) Micro-QFN/LGA 16-pad 0.5mm sensor (LIS3DH-style: 12 GND/NC pads, only 4 non-GND signal pads)
+        #    MUST escape cleanly outward (never self-trapping inside its 118x118mil pad cage)!
+        u4_cx, u4_cy = 1000.0, 1000.0
+        u4_pads = []
+        # Bottom edge (y = cy - 52): pins 1..4
+        for idx, (dx, net) in enumerate([(-30, "+3V3"), (-10, "GND"), (10, "GND"), (30, "I2C_SCL")], start=1):
+            u4_pads.append({"des": "U4", "num": str(idx), "net": net, "x": u4_cx + dx, "y": u4_cy - 52, "layer": 1, "size": ["RECT", 11, 22]})
+        # Right edge (x = cx + 52): pins 5..8
+        for idx, (dy, net) in enumerate([(-30, "GND"), (-10, "I2C_SDA"), (10, "GND"), (30, "GND")], start=5):
+            u4_pads.append({"des": "U4", "num": str(idx), "net": net, "x": u4_cx + 52, "y": u4_cy + dy, "layer": 1, "size": ["RECT", 22, 11]})
+        # Top edge (y = cy + 52): pins 9..12 (pin 11 = IMU_INT1 surrounded by GND pads!)
+        for idx, (dx, net) in enumerate([(30, "GND"), (10, "GND"), (-10, "IMU_INT1"), (-30, "GND")], start=9):
+            u4_pads.append({"des": "U4", "num": str(idx), "net": net, "x": u4_cx + dx, "y": u4_cy + 52, "layer": 1, "size": ["RECT", 11, 22]})
+        # Left edge (x = cx - 52): pins 13..16
+        for idx, (dy, net) in enumerate([(30, "GND"), (10, "GND"), (-10, "GND"), (-30, "+3V3")], start=13):
+            u4_pads.append({"des": "U4", "num": str(idx), "net": net, "x": u4_cx - 52, "y": u4_cy + dy, "layer": 1, "size": ["RECT", 22, 11]})
+        # Destination MCU pads far away
+        u4_pads.extend([
+            {"des": "U1", "num": "1", "net": "IMU_INT1", "x": 1450.0, "y": 1150.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U1", "num": "2", "net": "I2C_SCL", "x": 1450.0, "y": 950.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U1", "num": "3", "net": "I2C_SDA", "x": 1450.0, "y": 1050.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U1", "num": "4", "net": "+3V3", "x": 1450.0, "y": 850.0, "layer": 1, "size": ["RECT", 36, 36]},
+            {"des": "U1", "num": "5", "net": "GND", "x": 1450.0, "y": 750.0, "layer": 1, "size": ["RECT", 36, 36]},
+        ])
+        plan_qfn = route_pcb_from_pads(u4_pads, board_w=2200.0, board_h=2000.0, antenna_keepout_y=1850.0, layers=4)
+        self.assertTrue(plan_qfn["passed"], plan_qfn)
+        # Verify IMU_INT1 track starting at U4.11 (990, 1052) moves OUTWARD (+Y > 1052), NEVER inward (< 1045)!
+        imu_tracks = [t for t in plan_qfn["tracks"] if t["net"] == "IMU_INT1"]
+        self.assertTrue(imu_tracks)
+        for t in imu_tracks:
+            self.assertFalse(
+                (u4_cx - 40 < t["x2"] < u4_cx + 40 and u4_cy - 40 < t["y2"] < u4_cy + 40),
+                f"IMU_INT1 escaped inward into U4 cage: {t}",
+            )
+
+        # 3) pcb_placer.py rotated 1206 cap (0° -> 90°) MUST rotate its envelope BEFORE separation!
+        bp_rot = {
+            "width_mm": 60.0,
+            "height_mm": 60.0,
+            "layers": 4,
+            "components": {
+                "U6": {"x_mm": 30.0, "y_mm": 30.0, "rot": 0, "role": "ic"},
+                "C_A1": {"x_mm": 30.0, "y_mm": 34.5, "rot": 90, "role": "decouple"},
+            },
+        }
+        # In live pads_data, C_A1 was measured at rot=0 (wide along X: +-2.1mm, narrow along Y: +-0.9mm)
+        pads_rot = {
+            "board_w": 2362.2,
+            "board_h": 2362.2,
+            "components": [
+                {"des": "U6", "x": 1181.1, "y": 1181.1, "rot": 0, "pad_bbox_mil": [1081.1, 1081.1, 1281.1, 1281.1]},
+                {"des": "C_A1", "x": 1181.1, "y": 1358.3, "rot": 0, "pad_bbox_mil": [1098.4, 1322.8, 1263.8, 1393.8]},
+            ],
+            "pads": [
+                {"des": "U6", "num": "5", "net": "+3V3", "x": 1181.1, "y": 1275.0, "layer": 1, "size": ["RECT", 24, 30]},
+                {"des": "C_A1", "num": "1", "net": "+3V3", "x": 1120.0, "y": 1358.3, "layer": 1, "size": ["RECT", 40, 60]},
+                {"des": "C_A1", "num": "2", "net": "GND", "x": 1242.0, "y": 1358.3, "layer": 1, "size": ["RECT", 40, 60]},
+            ],
+        }
+        envs_rot = _build_comp_envelopes_mm(bp_rot, pads_rot)
+        # When C_A1 is at rot=90 (base_rot=0), its Y half-extent must now be the long axis (~2.35mm), not 1.15mm!
+        b_ca1 = _comp_box_mm(bp_rot["components"]["C_A1"], envs_rot["C_A1"])
+        self.assertGreater(b_ca1[3] - b_ca1[1], 4.2, f"Rotated 1206 cap height should be >4.2mm, got {b_ca1}")
+        out_rot, _ = auto_place_pcb(bp_rot, pads_data=pads_rot, min_gap_mm=0.5, pull_decoupling=False)
+        # After separation with rotated envelope, C_A1 center must be pushed clear of U6 top (+2.79mm) + C_A1 half-height (~2.35mm) + gap (0.5mm)
+        self.assertGreaterEqual(out_rot["components"]["C_A1"]["y_mm"] - out_rot["components"]["U6"]["y_mm"], 5.4)
+
+        # 4) netlist_to_board.py recommend_layer_count suggests 6L on >=60-part dense 4L circuits
+        fake_sch_65 = {"components": {f"R{i}": {} for i in range(65)}, "nets": {f"N{i}": [] for i in range(40)}}
+        advice = recommend_layer_count({"parts": [{"part": "lis3dh", "desc": "LGA-16"}]}, fake_sch_65, {"layers": 4})
+        self.assertEqual(advice["recommended_layers"], 6)
+        self.assertIsNotNone(advice["layer_hint"])
+
 
 if __name__ == "__main__":
     unittest.main()

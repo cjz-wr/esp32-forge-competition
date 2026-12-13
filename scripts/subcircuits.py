@@ -394,6 +394,109 @@ VERIFIED_BLOCKS: Dict[str, Dict[str, Any]] = {
             "@BL_PWM": [["Q_BL", "1"], ["R_BL_PD", "1"]],
         },
     },
+    "buck_5v_3v3_sy8089": {
+        "summary": "High-efficiency 2A synchronous Buck 5V/LiPo -> 3.3V (SY8089AAAC + 4.7uH + 100k/22k FB = 3.33V)",
+        "default_group": "PWR_3V3",
+        "default_ports": {
+            "VIN": "VSYS",
+            "3V3": "+3V3",
+            "GND": "GND",
+        },
+        "parts": [
+            {"id": "U_BUCK", "prefix": "U", "part": "sy8089", "role": "ic"},
+            {"id": "L_BUCK", "prefix": "L", "part": "ind_4.7uh_4x4", "near": "U_BUCK", "role": "power_loop"},
+            {"id": "C_IN", "prefix": "C", "part": "22uf_0805", "near": "U_BUCK", "role": "decouple"},
+            {"id": "C_OUT1", "prefix": "C", "part": "22uf_0805", "near": "L_BUCK", "role": "decouple"},
+            {"id": "C_OUT2", "prefix": "C", "part": "100nf_0603", "near": "L_BUCK", "role": "decouple"},
+            {"id": "R_FB1", "prefix": "R", "part": "100k_0603", "near": "U_BUCK", "role": "pull_array"},
+            {"id": "R_FB2", "prefix": "R", "part": "22k_0603", "near": "U_BUCK", "role": "pull_array"},
+        ],
+        "nets": {
+            "@VIN": [["U_BUCK", "4"], ["U_BUCK", "1"], ["C_IN", "1"]],
+            "@GND": [["U_BUCK", "2"], ["C_IN", "2"], ["C_OUT1", "2"], ["C_OUT2", "2"], ["R_FB2", "2"]],
+            "BUCK3V3_LX": [["U_BUCK", "3"], ["L_BUCK", "1"]],
+            "BUCK3V3_FB": [["U_BUCK", "5"], ["R_FB1", "2"], ["R_FB2", "1"]],
+            "@3V3": [["L_BUCK", "2"], ["C_OUT1", "1"], ["C_OUT2", "1"], ["R_FB1", "1"]],
+        },
+    },
+    "power_path_or_5v": {
+        "summary": "Dual-Schottky SS34 power-path OR-ing mux (USB VBUS + LiPo VBAT_SW -> VSYS, boots without battery)",
+        "default_group": "PWR_MUX",
+        "default_ports": {
+            "VBUS": "VBUS",
+            "VBAT_SW": "VBAT_SW",
+            "VSYS": "VSYS",
+            "GND": "GND",
+        },
+        "parts": [
+            {"id": "D_USB", "prefix": "D", "part": "ss34", "role": "power_loop"},
+            {"id": "D_BAT", "prefix": "D", "part": "ss34", "near": "D_USB", "role": "power_loop"},
+            {"id": "C_SYS1", "prefix": "C", "part": "22uf_0805", "near": "D_USB", "role": "decouple"},
+            {"id": "C_SYS2", "prefix": "C", "part": "100nf_0603", "near": "D_USB", "role": "decouple"},
+        ],
+        "nets": {
+            "@VBUS": [["D_USB", "2"]],
+            "@VBAT_SW": [["D_BAT", "2"]],
+            "@VSYS": [["D_USB", "1"], ["D_BAT", "1"], ["C_SYS1", "1"], ["C_SYS2", "1"]],
+            "@GND": [["C_SYS1", "2"], ["C_SYS2", "2"]],
+        },
+    },
+    "audio_ns4168_spk": {
+        "summary": "NS4168 3W I2S Class-D audio amplifier + PH2.0-2P speaker jack (fed from VSYS/5V, not weak 3V3 LDO)",
+        "default_group": "AUDIO",
+        "default_ports": {
+            "VDD": "VSYS",
+            "GND": "GND",
+            "BCLK": "I2S_BCLK",
+            "LRCK": "I2S_LRCK",
+            "DOUT": "I2S_DOUT",
+            "CTRL": "AMP_CTRL",
+        },
+        "parts": [
+            {"id": "U_AMP", "prefix": "U", "part": "ns4168", "role": "ic"},
+            {"id": "C_AMP1", "prefix": "C", "part": "10uf_0805", "near": "U_AMP", "role": "decouple"},
+            {"id": "C_AMP2", "prefix": "C", "part": "100nf_0603", "near": "U_AMP", "role": "decouple"},
+            {"id": "R_CTRL", "prefix": "R", "part": "100k_0603", "near": "U_AMP", "role": "pull_array"},
+            {"id": "J_SPK", "prefix": "SP", "part": "ph2_2p", "edge": "bottom", "role": "edge_conn"},
+        ],
+        "nets": {
+            "@VDD": [["U_AMP", "6"], ["C_AMP1", "1"], ["C_AMP2", "1"], ["R_CTRL", "1"]],
+            "@GND": [["U_AMP", "7"], ["U_AMP", "9"], ["C_AMP1", "2"], ["C_AMP2", "2"]],
+            "@CTRL": [["U_AMP", "1"], ["R_CTRL", "2"]],
+            "@LRCK": [["U_AMP", "2"]],
+            "@BCLK": [["U_AMP", "3"]],
+            "@DOUT": [["U_AMP", "4"]],
+            "SPK_P": [["U_AMP", "8"], ["J_SPK", "1"]],
+            "SPK_N": [["U_AMP", "5"], ["J_SPK", "2"]],
+        },
+    },
+    "tf_card_spi": {
+        "summary": "TF-01A MicroSD SPI card slot + 10k CS pull-up + 10uF/100nF decoupling",
+        "default_group": "STORAGE",
+        "default_ports": {
+            "3V3": "+3V3",
+            "GND": "GND",
+            "SCK": "SPI_SCK",
+            "MOSI": "SPI_MOSI",
+            "MISO": "SPI_MISO",
+            "CS": "SD_CS",
+        },
+        "parts": [
+            {"id": "J_TF", "prefix": "TF", "part": "tf_card_slot", "edge": "bottom", "role": "edge_conn"},
+            {"id": "C_TF1", "prefix": "C", "part": "10uf_0805", "near": "J_TF", "role": "decouple"},
+            {"id": "C_TF2", "prefix": "C", "part": "100nf_0603", "near": "J_TF", "role": "decouple"},
+            {"id": "R_CS", "prefix": "R", "part": "10k_0603", "near": "J_TF", "role": "pull_array"},
+        ],
+        "nets": {
+            "@3V3": [["J_TF", "4"], ["C_TF1", "1"], ["C_TF2", "1"], ["R_CS", "1"]],
+            "@GND": [["J_TF", "6"], ["J_TF", "10"], ["J_TF", "11"], ["J_TF", "12"], ["J_TF", "13"], ["C_TF1", "2"], ["C_TF2", "2"]],
+            "@CS": [["J_TF", "2"], ["R_CS", "2"]],
+            "@MOSI": [["J_TF", "3"]],
+            "@SCK": [["J_TF", "5"]],
+            "@MISO": [["J_TF", "7"]],
+        },
+        "nc_pins": [["J_TF", "1"], ["J_TF", "8"], ["J_TF", "9"]],
+    },
 }
 
 
@@ -561,7 +664,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="ESP32-Forge Verified Subcircuit Blocks Engine")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("list", help="List all 10 verified subcircuit blocks & their ports")
+    sub.add_parser("list", help="List all 14 verified subcircuit blocks & their ports")
 
     p_sh = sub.add_parser("show", help="Show full definition of a specific subcircuit block")
     p_sh.add_argument("--block", required=True)

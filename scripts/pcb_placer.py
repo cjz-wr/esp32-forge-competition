@@ -97,6 +97,7 @@ def _build_comp_envelopes_mm(
             p_right = max(0.8, (pbb[2] - ox) + 0.25)
             p_top = max(0.8, (pbb[3] - oy) + 0.25)
             off = lc.get("center_offset_mil") or [0.0, 0.0]
+            base_rot = int(round(float(lc.get("rot", 0.0) or 0.0))) % 360
             envs[des] = {
                 "left": round(left, 2),
                 "bottom": round(bottom, 2),
@@ -106,6 +107,7 @@ def _build_comp_envelopes_mm(
                 "pad_bottom": round(p_bottom, 2),
                 "pad_right": round(p_right, 2),
                 "pad_top": round(p_top, 2),
+                "base_rot": base_rot,
                 "offset_mm": [round(float(off[0]) * MIL_TO_MM, 2), round(float(off[1]) * MIL_TO_MM, 2)],
                 "from_live": True,
             }
@@ -128,15 +130,63 @@ def _build_comp_envelopes_mm(
                 "bottom": hh,
                 "right": hw,
                 "top": hh,
+                "base_rot": int(round(float(entry.get("rot", 0.0) or 0.0))) % 360,
                 "offset_mm": [0.0, 0.0],
                 "from_live": False,
             }
     return envs
 
 
+def _rotate_bounds_mm(
+    left: float, bottom: float, right: float, top: float, delta_deg: float
+) -> Tuple[float, float, float, float]:
+    """Rotate relative AABB extents (left, bottom, right, top) around origin by delta_deg (CCW in Y-up PCB coords)."""
+    d = float(delta_deg) % 360.0
+    if abs(d) < 1e-3 or abs(d - 360.0) < 1e-3:
+        return left, bottom, right, top
+    if abs(d - 90.0) < 1e-3:
+        return top, left, bottom, right
+    if abs(d - 180.0) < 1e-3:
+        return right, top, left, bottom
+    if abs(d - 270.0) < 1e-3:
+        return bottom, right, top, left
+    rad = math.radians(d)
+    ca = math.cos(rad)
+    sa = math.sin(rad)
+    corners = [(-left, -bottom), (right, -bottom), (right, top), (-left, top)]
+    xs = [x * ca - y * sa for x, y in corners]
+    ys = [x * sa + y * ca for x, y in corners]
+    return round(max(0.0, -min(xs)), 2), round(max(0.0, -min(ys)), 2), round(max(0.0, max(xs)), 2), round(max(0.0, max(ys)), 2)
+
+
+def _effective_env_mm(
+    entry: Dict[str, Any], env: Dict[str, Any], *, rot_override: Optional[float] = None
+) -> Dict[str, Any]:
+    """Return component envelope rotated to match entry['rot'] (or rot_override) relative to env['base_rot']."""
+    cur_rot = float(entry.get("rot", 0.0) or 0.0) if rot_override is None else float(rot_override)
+    base_rot = float(env.get("base_rot", 0.0) or 0.0)
+    delta = (cur_rot - base_rot) % 360.0
+    if abs(delta) < 1e-3 or abs(delta - 360.0) < 1e-3:
+        return env
+    l, b, r, t = _rotate_bounds_mm(env["left"], env["bottom"], env["right"], env["top"], delta)
+    out = dict(env)
+    out["left"] = l
+    out["bottom"] = b
+    out["right"] = r
+    out["top"] = t
+    if "pad_left" in env:
+        pl, pb, pr, pt = _rotate_bounds_mm(env["pad_left"], env["pad_bottom"], env["pad_right"], env["pad_top"], delta)
+        out["pad_left"] = pl
+        out["pad_bottom"] = pb
+        out["pad_right"] = pr
+        out["pad_top"] = pt
+    return out
+
+
 def _comp_box_mm(entry: Dict[str, Any], env: Dict[str, Any]) -> Tuple[float, float, float, float]:
     cx, cy = _get_xy_mm(entry)
-    return (cx - env["left"], cy - env["bottom"], cx + env["right"], cy + env["top"])
+    e = _effective_env_mm(entry, env)
+    return (cx - e["left"], cy - e["bottom"], cx + e["right"], cy + e["top"])
 
 
 def _mounting_holes_mm(bp: Dict[str, Any], pads_data: Optional[Dict[str, Any]]) -> List[Tuple[float, float, float]]:
@@ -344,7 +394,7 @@ def snap_component_to_edge(
     bw = float(out["width_mm"])
     bh = float(out["height_mm"])
     envs = _build_comp_envelopes_mm(out, pads_data)
-    env = envs[ref]
+    env = _effective_env_mm(comps[ref], envs[ref], rot_override=rot)
     cx, cy = _get_xy_mm(comps[ref])
     e = edge.strip().lower()
     if e == "left":
@@ -672,10 +722,10 @@ def auto_place_pcb(
             is_h = ed in ("bottom", "top")
             span = board_w_mm if is_h else min(board_h_mm, ant_y_mm + 2.0)
             members.sort(key=lambda r_e: (_get_xy_mm(comps[r_e])[0] if is_h else _get_xy_mm(comps[r_e])[1], r_e))
-            sizes = [
-                (envs[r_e]["left"] + envs[r_e]["right"]) if is_h else (envs[r_e]["bottom"] + envs[r_e]["top"])
-                for r_e in members
-            ]
+            sizes = []
+            for r_e in members:
+                e_m = _effective_env_mm(comps[r_e], envs[r_e])
+                sizes.append((e_m["left"] + e_m["right"]) if is_h else (e_m["bottom"] + e_m["top"]))
             # Keep RF/antenna or `near`-coupled same-edge connectors (e.g. U.FL J5 + 4G module U8 on top edge)
             # tightly grouped (<= 4.5mm gap) instead of blasting them to opposite corners of the board!
             member_set = set(members)
@@ -703,11 +753,12 @@ def auto_place_pcb(
             cursor = max(4.5, (span - actual_total) * 0.5)
             for r_e, sz in zip(members, sizes):
                 cx_cur, cy_cur = _get_xy_mm(comps[r_e])
+                e_m = _effective_env_mm(comps[r_e], envs[r_e])
                 if is_h:
-                    new_x = cursor + envs[r_e]["left"]
+                    new_x = cursor + e_m["left"]
                     _set_xy_mm(comps[r_e], new_x, cy_cur)
                 else:
-                    new_y = cursor + envs[r_e]["bottom"]
+                    new_y = cursor + e_m["bottom"]
                     _set_xy_mm(comps[r_e], cx_cur, new_y)
                 cursor += sz + gap
 
@@ -847,8 +898,10 @@ def auto_place_pcb(
                         vn = math.hypot(vx, vy) or 1.0
                     ux, uy = vx / vn, vy / vn
                     moat_extra = 2.4 if best_ic in ultra_fine_ics else (1.4 if best_ic in fine_pitch_ics else 0.0)
-                    standoff = (e_c["left"] + e_c["right"]) * 0.5 + min_gap_mm + 0.9 + moat_extra
                     rot = 0 if abs(ux) >= abs(uy) else 90
+                    e_rot = _effective_env_mm(comps[r], e_c, rot_override=(rot if pin_aware else None))
+                    radial_half = (e_rot["left"] + e_rot["right"]) * 0.5 if abs(ux) >= abs(uy) else (e_rot["bottom"] + e_rot["top"]) * 0.5
+                    standoff = radial_half + min_gap_mm + 0.9 + moat_extra
                     _set_xy_mm(comps[r], px + ux * standoff, py + uy * standoff, rot=rot if pin_aware else None)
                     pulled_caps.append(r)
 
@@ -911,14 +964,15 @@ def auto_place_pcb(
                 if len(members) < 2:
                     continue
                 x0, y0 = _get_xy_mm(comps[members[0]])
-                step_y = max(envs[members[0]]["bottom"] + envs[members[0]]["top"] + min_gap_mm + 0.3, 2.0)
+                e0 = _effective_env_mm(comps[members[0]], envs[members[0]], rot_override=0)
+                step_y = max(e0["bottom"] + e0["top"] + min_gap_mm + 0.3, 2.0)
                 for idx, mr in enumerate(members):
                     _set_xy_mm(comps[mr], x0, y0 - idx * step_y, rot=0)
                     arrays_aligned.append(mr)
 
     def _clamp_inside(r: str) -> None:
         cx, cy = _get_xy_mm(comps[r])
-        e = envs[r]
+        e = _effective_env_mm(comps[r], envs[r])
         if not _is_edge_part(r, comps[r]):
             margin = 0.8
             cx = max(e["left"] + margin, min(bw - e["right"] - margin, cx))
@@ -1032,7 +1086,7 @@ def auto_place_pcb(
                         # behind a fixed edge connector (wall-bounce trap: e.g. C26 pinned behind right-edge J4).
                         def _edge_inward_push(r_fix: str, b_fix: Tuple[float, float, float, float], r_mob: str, xm: float, ym: float) -> Tuple[float, float, bool]:
                             ed = str(comps[r_fix].get("edge") or "").lower()
-                            em = envs[r_mob]
+                            em = _effective_env_mm(comps[r_mob], envs[r_mob])
                             if ed == "right" and (xm >= (b_fix[0] + b_fix[2]) * 0.5 or need_x <= need_y):
                                 return min(xm, b_fix[0] - req_gap - em["right"] - 0.15), ym, True
                             if ed == "left" and (xm <= (b_fix[0] + b_fix[2]) * 0.5 or need_x <= need_y):

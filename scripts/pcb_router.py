@@ -1278,13 +1278,16 @@ def _route_pcb_single_pass(
                     halo_owners[TOP][sx][sy].add(unet)
         mark_track_cell(e_lay, gx, gy, unet, wide=False)
 
-    # 4-Sided Fine-Pitch IC & Multi-Pin Module Fanout (e.g., 0.4/0.5mm LQFP-48 W5500, QFN-20 ES8311, 88P 1.0mm ESP32-P4-Module):
-    # Pre-fanout each side's dense signal pads outward into staggered clear grid tips (with alternating BOT vias on 4L/6L)
-    # so adjacent pads NEVER seal each other off with horizontal TOP walls!
+    # 4-Sided Fine-Pitch IC & Multi-Pin Module Fanout (e.g., 0.4/0.5mm LQFP-48 W5500, QFN-20 ES8311, LGA-16 LIS3DH, 88P ESP32-P4-Module):
+    # Pre-fanout each side's dense signal pads outward into staggered clear grid tips (with alternating BOT/IN2 vias on 4L/6L)
+    # so adjacent pads NEVER seal each other off or escape inward into a small QFN/LGA pad cage!
     fine_ic_groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    _total_fine_ic_pads: Dict[str, int] = defaultdict(int)
     _mod_ic_groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for _p in enriched:
         _du = str(_p["des"]).upper()
+        if BOT not in _p["layers"] and _du.startswith("U") and min(_p["hw"], _p["hh"]) <= 8.5:
+            _total_fine_ic_pads[str(_p["des"])] += 1
         if (
             BOT not in _p["layers"]
             and _p["net"]
@@ -1301,8 +1304,24 @@ def _route_pcb_single_pass(
         if len(_mpads) >= 24 and _md not in fine_ic_groups:
             fine_ic_groups[_md] = _mpads
 
+    # Track small 4-sided IC interior boxes (width/height < 260mil, e.g. LIS3DH/ES8311/BME280)
+    # so general pad escape NEVER steps INWARD into a 4-walled pad cage!
+    _small_ic_interiors: Dict[str, Tuple[float, float, float, float]] = {}
+    _u_smd_by_des: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for _p in enriched:
+        if BOT not in _p["layers"] and str(_p["des"]).upper().startswith("U"):
+            _u_smd_by_des[str(_p["des"])].append(_p)
+    for _ud, _upads in _u_smd_by_des.items():
+        if len(_upads) >= 8:
+            _ux0 = min(p["x"] for p in _upads)
+            _ux1 = max(p["x"] for p in _upads)
+            _uy0 = min(p["y"] for p in _upads)
+            _uy1 = max(p["y"] for p in _upads)
+            if 40.0 <= (_ux1 - _ux0) <= 260.0 and 40.0 <= (_uy1 - _uy0) <= 260.0:
+                _small_ic_interiors[_ud] = (_ux0 + 4.0, _uy0 + 4.0, _ux1 - 4.0, _uy1 - 4.0)
+
     for _ic_des, _ic_pads in fine_ic_groups.items():
-        if len(_ic_pads) < 8:
+        if len(_ic_pads) < 8 and _total_fine_ic_pads.get(_ic_des, 0) < 8:
             continue
         is_coarse_mod = min(min(p["hw"], p["hh"]) for p in _ic_pads) > 8.5
         all_ic_pads = [p for p in enriched if str(p["des"]) == _ic_des and BOT not in p["layers"]]
@@ -1508,6 +1527,9 @@ def _route_pcb_single_pass(
                 cands.sort()
                 for _, gx, gy in cands:
                     tx, ty = gx * g_mil, gy * g_mil
+                    _ibox = _small_ic_interiors.get(str(p["des"]))
+                    if _ibox is not None and _ibox[0] <= tx <= _ibox[2] and _ibox[1] <= ty <= _ibox[3]:
+                        continue
                     for lay in pref_layers:
                         if not cell_allowed(lay, gx, gy, net, allow_keepout=True):
                             continue
@@ -1552,6 +1574,9 @@ def _route_pcb_single_pass(
             cands.sort()
             for _, gx, gy in cands:
                 tx, ty = gx * g_mil, gy * g_mil
+                _ibox = _small_ic_interiors.get(str(p["des"]))
+                if _ibox is not None and _ibox[0] <= tx <= _ibox[2] and _ibox[1] <= ty <= _ibox[3]:
+                    continue
                 d_key = (1 if tx > p["x"] + 10.0 else (-1 if tx < p["x"] - 10.0 else 0), 1 if ty > p["y"] + 10.0 else (-1 if ty < p["y"] - 10.0 else 0))
                 if d_key in used_dirs and len(found) >= 2:
                     continue
@@ -2441,8 +2466,47 @@ def main(argv: Optional[List[str]] = None) -> int:
     inner_pwr = str(args.inner_power_net if args.inner_power_net is not None else payload.get("inner_power_net", "auto"))
     plan = route_pcb_from_pads(pads, w_mil, h_mil, ant_y, layers=layers, inner_power_net=inner_pwr, allow_microvia=bool(args.microvia))
     plan["free_6l_via_compliant"] = all(float(v.get("hole", 12)) >= 11.8 and float(v.get("diameter", 18)) >= 15.8 for v in plan.get("vias", []))
+    # Deterministic next-step guidance on routing failure (stops slow reasoning models from rewriting circuit.json!)
+    if not plan["passed"] and plan.get("failed_connections"):
+        _blk_cnt: Dict[str, int] = defaultdict(int)
+        for _fc in plan["failed_connections"]:
+            _rhs = _fc.split(":", 1)[1].strip() if ":" in _fc else ""
+            _des = _rhs.split(".", 1)[0].strip() if "." in _rhs else ""
+            if _des:
+                _blk_cnt[_des] += 1
+        _top_blockers = [k for k, _ in sorted(_blk_cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:4]]
+        plan["blocker_components"] = _top_blockers
+        if layers < 6 and len(plan["failed_connections"]) >= 4:
+            plan["recommended_action"] = "upgrade_6l"
+            plan["next_fix_cmd"] = "python scripts/forge_run.py --stage pcb --project . --session <UUID> --layers 6"
+            plan["fix_note"] = (
+                "4-layer 2-signal congestion detected; switch to 6-layer (3 signal layers + 0-cost free 12/18mil vias, "
+                "still JLCPCB 10x10cm free-coupon eligible!). DO NOT rewrite hardware/circuit.json!"
+            )
+        else:
+            _movable_blockers = [d for d in _top_blockers if not d.upper().startswith(("USB", "J", "ETH", "RJ", "TF", "SD"))]
+            _refs_arg = ",".join((_movable_blockers or _top_blockers)[:2]) if _top_blockers else "U1"
+            plan["recommended_action"] = "move_parts_locally"
+            plan["next_fix_cmd"] = (
+                f"python scripts/pcb_placer.py move-group --blueprint hardware/pcb_blueprint.json "
+                f"--refs {_refs_arg} --dx-mm 3.0 --dy-mm 2.0 --out hardware/pcb_blueprint.json ; "
+                f"python scripts/pcb_builder.py layout --blueprint hardware/pcb_blueprint.json "
+                f"--session <UUID> --skip-import --pads-out hardware/pcb_pads.json"
+            )
+            plan["fix_note"] = (
+                "Localized routing blockage: nudge the blocking component(s) 2-4mm with move-group + --skip-import (3s) "
+                "and re-route. DO NOT rewrite hardware/circuit.json or re-run schematic!"
+            )
     Path(args.out).write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-    summary = {k: plan[k] for k in ("passed", "layers", "free_6l_via_compliant", "routed_nets", "track_count", "chamfered_corners", "via_count", "gnd_stitch_vias", "failed_connections") if k in plan}
+    summary = {
+        k: plan[k]
+        for k in (
+            "passed", "layers", "free_6l_via_compliant", "routed_nets", "track_count",
+            "chamfered_corners", "via_count", "gnd_stitch_vias", "failed_connections",
+            "blocker_components", "recommended_action", "next_fix_cmd", "fix_note",
+        )
+        if k in plan
+    }
     if plan.get("inner_planes"):
         summary["inner_planes"] = plan["inner_planes"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))

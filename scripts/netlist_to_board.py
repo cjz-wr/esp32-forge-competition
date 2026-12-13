@@ -974,6 +974,52 @@ def export_pinmap_from_circuit(
     return pinmap
 
 
+def recommend_layer_count(
+    expanded_circuit: Dict[str, Any],
+    sch_bp: Dict[str, Any],
+    pcb_bp: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Recommend optimal PCB layer count (2 / 4 / 6) based on part count, net count, and fine-pitch IC density."""
+    comp_count = len(sch_bp.get("components") or {})
+    net_count = len(expanded_circuit.get("nets") or sch_bp.get("nets") or {})
+    actual_layers = int(pcb_bp.get("layers", 2) or 2)
+    fine_tokens = (
+        "qfn", "lga", "bga", "fpc", "lqfp", "wqfn", "mipi", "esp32p4", "esp32-p4",
+        "lis3dh", "bme280", "es8311", "ns4168", "rk3566", "h618", "w5500", "yt8531",
+    )
+    fine_pitch_count = 0
+    for p in (expanded_circuit.get("parts") or []):
+        blob = " ".join(
+            str(p.get(k, "") or "") for k in ("part", "desc", "name", "footprint", "package", "lcsc")
+        ).lower()
+        if any(tok in blob for tok in fine_tokens):
+            fine_pitch_count += 1
+    if comp_count >= 60 or (comp_count >= 48 and fine_pitch_count >= 2) or net_count >= 55:
+        rec = 6
+    elif comp_count >= 28 or net_count >= 25 or fine_pitch_count >= 1:
+        rec = 4
+    else:
+        rec = 2
+    hint: Optional[str] = None
+    if actual_layers < rec and rec == 6:
+        hint = (
+            f"Dense board ({comp_count} parts, {net_count} nets, {fine_pitch_count} fine-pitch parts): "
+            f"strongly recommend board.layers=6 (free JLCPCB 6L <=10x10cm) for first-pass DRC=0 routing."
+        )
+    elif actual_layers < rec and rec == 4:
+        hint = (
+            f"Medium-density board ({comp_count} parts, {net_count} nets): "
+            f"recommend board.layers=4 for cleaner GND/power planes and faster routing."
+        )
+    return {
+        "layers": actual_layers,
+        "recommended_layers": rec,
+        "fine_pitch_count": fine_pitch_count,
+        "net_count": net_count,
+        "layer_hint": hint,
+    }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Zero-Coordinate Circuit Netlist -> Schematic & PCB Blueprint Compiler")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1069,13 +1115,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             ep = Path(explicit_pinmap).resolve()
             ep.parent.mkdir(parents=True, exist_ok=True)
             ep.write_text(json.dumps(pinmap_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        layer_advice = recommend_layer_count(expanded_preview, sch_bp, pcb_bp)
         summary: Dict[str, Any] = {
             "ok": not sch_errs and not pcb_errs,
             "sch_blueprint": str(sch_out),
             "pcb_blueprint": str(pcb_out),
             "pinmap_auto": str(pinmap_auto_out) if pinmap_obj is not None else None,
             "component_count": len(sch_bp["components"]),
+            "net_count": layer_advice["net_count"],
             "zone_count": len(sch_bp["zones"]),
+            "layers": layer_advice["layers"],
+            "recommended_layers": layer_advice["recommended_layers"],
+            "layer_hint": layer_advice["layer_hint"],
             "block_ref_map": block_ref_map_out,
             "sch_errors": sch_errs,
             "pcb_errors": pcb_errs,
