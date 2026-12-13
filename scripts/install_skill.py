@@ -43,7 +43,7 @@ DSH_FAST_LANE_BANNER = """
 >    - **Step 2**：跑 1 条 `python <S>/scripts/parallel_prep.py --name "<ASCII名>" --blocks ... --out hardware/prep_report.json`（自动启独立无头会话建工程，绝不碰用户 GUI）。
 >    - **Step 3**：写出 1 份零坐标 `hardware/circuit.json`（优先用 `"uses"` 积木块 + `"gpio"` 直连简写，主控自动锁死 `U1`）。
 >    - **Step 4（1 条命令跑完原理图）**：运行 `python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>` → 看 `schematic_page_*.png` 1 眼；只要 `electricalErcPassed: true`（仅剩无害 `ATTRMATCHCODE` / `NETOBJECTONGRID` 提示）**严禁返工原理图或二次重拆页**，立刻进 Step 5！
->    - **Step 5（1 条命令跑完 PCB + 导出交付）**：运行 `python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4>` → 看 `pcb_2d_preview.png` 1 眼（如需微调最多 1 轮 `pcb_placer.py move-group` + 重跑 `--stage pcb`）→ 运行 `eda_bridge.py export-mfg` 直接交付！
+>    - **Step 5（1 条命令跑完 PCB + 导出交付）**：运行 `python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4|6>` → 看 `pcb_2d_preview.png` 1 眼（如需微调最多 1 轮 `pcb_placer.py move-group` + 重跑 `--stage pcb`）→ 运行 `eda_bridge.py export-mfg` 直接交付！
 > 3. **止损铁律**：遇到任何报错先跑 0.01 秒 `troubleshoot_tree.py diagnose`，**严禁盲目切换板层数（如 4 层私自改 6 层）或反复重试超过 2 轮**。
 
 """
@@ -52,7 +52,7 @@ DSH_FAST_LANE_BANNER = """
 DSH_QUALITY_RULES_OVERRIDE = """
 > [!IMPORTANT]
 > ## ⚡ DSH (DeepSeek Harness) 质量模式执行覆盖规则（必读！）
-> 1. **禁止拆碎跑 15 条零散命令**：原理图阶段直接运行 **`python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>`**；PCB 阶段直接运行 **`python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4>`**。
+> 1. **禁止拆碎跑 15 条零散命令**：原理图阶段直接运行 **`python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>`**；PCB 阶段直接运行 **`python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4|6>`**。
 > 2. **视觉精修严格限 1 轮**：看 1 眼 `schematic_page_*.png` / `pcb_2d_preview.png`，如确实有局部瑕疵，最多跑 **1 次** `move-group`（严禁迭代 2~5 轮、严禁手写 `*.py` 脚本、严禁重拆页）。
 > 3. **放行标准**：原理图只要 `electricalErcPassed: true`（仅剩 `ATTRMATCHCODE` / `NETOBJECTONGRID` 提示）立刻进 PCB；PCB 跑完 `forge_run.py --stage pcb` 后立刻 `export-mfg` 并收尾补文档交付。
 
@@ -89,7 +89,7 @@ def _apply_platform_overlay(platform: str, dst: Path) -> None:
                         '  - 选 **`🏆 quality`** → **DSH 严格走 5 步极速总控**（禁止拆碎跑 15 条命令、禁止手写 `hardware/*.py`）：'
                         '`parallel_prep.py` 独立无头建工程 → 写 1 份零坐标 `circuit.json`（优先 `"uses"` 积木块 + `"gpio"`）→ '
                         '**`forge_run.py --stage sch`**（1 条命令跑完原理图 + 看图 1 眼，`electricalErcPassed: true` 立刻进 PCB）→ '
-                        '**`forge_run.py --stage pcb --layers <2|4>`**（1 条命令跑完 PCB + 自动缩板 + 丝印 + 看 2D 图 1 眼）→ '
+                        '**`forge_run.py --stage pcb --layers <2|4|6>`**（1 条命令跑完 PCB + 自动缩板 + 丝印 + 看 2D 图 1 眼）→ '
                         '`eda_bridge.py export-mfg` 导出制造包 → 一次性补齐 `.workflow/` 与 `docs/` 交付（默认仅硬件，不写固件）。'
                     )
                 else:

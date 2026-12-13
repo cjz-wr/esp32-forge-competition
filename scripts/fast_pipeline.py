@@ -18,7 +18,10 @@ Supports three progressive delivery tiers sharing the same `.eprj3` project (in-
 from __future__ import annotations
 
 import argparse
+import hashlib
+import time
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -48,20 +51,20 @@ def build_speed_commands(
 
     sess_args = ["--session", session] if session else []
     steps: List[Dict[str, Any]] = []
-    if project_name:
-        steps.append(
-            {
-                "id": "create_project",
-                "title": f"Create & open JLCEDA project '{project_name}' + init unique Board1",
-                "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "create-project", *sess_args, "--name", project_name],
-            }
-        )
     if not skip_pre_eda:
         steps.append(
             {
                 "id": "pre_eda_gate",
                 "title": "Run pre-eda 17-rule gate (R001-R017)",
                 "cmd": [py, str(SCRIPTS_DIR / "run_gate.py"), "--stage", "pre-eda", "--project", str(project)],
+            }
+        )
+    if project_name:
+        steps.append(
+            {
+                "id": "create_project",
+                "title": f"Create & open JLCEDA project '{project_name}' + init unique Board1",
+                "cmd": [py, str(SCRIPTS_DIR / "eda_bridge.py"), "create-project", *sess_args, "--name", project_name],
             }
         )
     steps.extend(
@@ -94,7 +97,7 @@ def build_speed_commands(
             {
                 "id": "pcb_route",
                 "title": "Route PCB via deterministic 45-deg A* router (decoupling-first + 20mil power + rip-up)",
-                "cmd": [py, str(SCRIPTS_DIR / "pcb_router.py"), "--pads-json", str(pads_json), "--out", str(route_json)],
+                "cmd": [py, str(SCRIPTS_DIR / "pcb_router.py"), "--pads-json", str(pads_json), "--out", str(route_json), "--repair"],
             },
             {
                 "id": "pcb_apply",
@@ -153,6 +156,21 @@ POST_SPEED_UPGRADE_PROMPT = (
 )
 
 
+OFFLINE_FILES = {
+    "pcb_route": ("pcb_router.py", "pcb_pads.json", "route_plan.json"),
+    "sch_autofix": ("sch_autofix.py", "sch_blueprint.json", "pins.json", "sch_blueprint_autofit.json"),
+}
+
+
+def offline_signature(project: Path, step: str) -> str:
+    script, *files = OFFLINE_FILES[step]
+    hw = project / "hardware"
+    digest = hashlib.sha256()
+    for path in (SCRIPTS_DIR / script, Path(__file__), *(hw / name for name in files)):
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def run_pipeline(
     project: Path,
     *,
@@ -161,13 +179,10 @@ def run_pipeline(
     project_name: Optional[str] = None,
     skip_pre_eda: bool = False,
     dry_run: bool = False,
+    resume: bool = False,
 ) -> Dict[str, Any]:
     is_fast_track = mode in ("turbo", "speed")
-    effective_skip_pre_eda = (
-        skip_pre_eda
-        or mode == "turbo"
-        or (mode == "speed" and not dry_run and not (project / "spec" / "pinmap.json").exists())
-    )
+    effective_skip_pre_eda = skip_pre_eda or mode == "turbo"
     steps = (
         build_speed_commands(project, session, project_name=project_name, skip_pre_eda=effective_skip_pre_eda)
         if is_fast_track
@@ -201,8 +216,34 @@ def run_pipeline(
         return {"ok": False, "error": f"--session is required for live --mode {mode} execution (or pass --dry-run)"}
 
     results = []
+    started = time.perf_counter()
     for s in steps:
-        proc = subprocess.run(s["cmd"], capture_output=True, text=True)
+        tick = time.perf_counter()
+        step = s["id"]
+        cacheable = resume and step in OFFLINE_FILES
+        stamp = project / "hardware" / f".{step}.sha256"
+        if cacheable:
+            try:
+                if stamp.read_text("ascii") == offline_signature(project, step):
+                    results.append({"id": s["id"], "title": s["title"], "ok": True,
+                                    "returncode": 0, "reused": True, "elapsed_s": time.perf_counter() - tick})
+                    continue
+            except (OSError, UnicodeError):
+                pass
+        audit = step in ("audit_sch", "audit_pcb")
+        for attempt in range(2):
+            proc = subprocess.run(s["cmd"], capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
+            if not audit:
+                break
+            try:
+                payload = json.loads(proc.stdout or "{}")
+            except ValueError:
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            if payload.get("error") != "CLI_TIMEOUT":
+                break
         entry = {
             "id": s["id"],
             "title": s["title"],
@@ -211,16 +252,34 @@ def run_pipeline(
             "stdout_tail": (proc.stdout or "")[-600:],
             "stderr_tail": (proc.stderr or "")[-400:],
         }
+        if audit:
+            summary = payload.get("summary") or {}
+            if step == "audit_sch":
+                passed = summary.get("electricalErcPassed", summary.get("ercPassed"))
+                count = summary.get("electricalErcCount", summary.get("ercCount"))
+            else:
+                passed = summary.get("drcPassed")
+                count = summary.get("drcCount")
+            entry.update(attempts=attempt + 1, audit_passed=passed, error_count=count)
+            entry["ok"] = entry["ok"] and passed is True and count == 0
+        if cacheable and entry["ok"]:
+            try:
+                stamp.write_text(offline_signature(project, step), encoding="ascii")
+            except OSError as exc:
+                entry["cache_warning"] = str(exc)
+        entry["elapsed_s"] = time.perf_counter() - tick
         results.append(entry)
-        if proc.returncode != 0:
+        if not entry["ok"]:
             return {
                 "ok": False,
                 "mode": mode,
-                "failed_step": s["id"],
+                "failed_step": step,
+                **({"retry_audit_argv": s["cmd"]} if step in ("audit_sch", "audit_pcb") else {}),
+                "elapsed_s": time.perf_counter() - started,
                 "results": results,
             }
 
-    out: Dict[str, Any] = {"ok": True, "mode": mode, "results": results}
+    out: Dict[str, Any] = {"ok": True, "mode": mode, "results": results, "elapsed_s": time.perf_counter() - started}
     if is_fast_track:
         out["post_delivery_upgrade_prompt"] = upgrade_prompt
         out["upgrade_command"] = f"python {SCRIPTS_DIR / 'fast_pipeline.py'} --project {project} --mode quality-upgrade"
@@ -240,6 +299,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--project-name", help="Optional JLCEDA project name to auto-create & open before placing parts")
     parser.add_argument("--skip-pre-eda", action="store_true", help="Skip ESP32 pre-eda spec gate (auto-enabled in --mode turbo)")
     parser.add_argument("--dry-run", action="store_true", help="Print resolved pipeline plan without running commands")
+    parser.add_argument("--resume", action="store_true", help="Cache/reuse matching offline schematic fit and PCB route. Live steps still run.")
     args = parser.parse_args(argv)
 
     norm_mode = args.mode if args.mode in ("turbo", "speed") else "quality-upgrade"
@@ -250,6 +310,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         project_name=args.project_name,
         skip_pre_eda=args.skip_pre_eda,
         dry_run=args.dry_run,
+        resume=args.resume,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report.get("ok") else 1

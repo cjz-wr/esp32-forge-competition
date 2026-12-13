@@ -687,9 +687,9 @@ return {{ ok: !!opened, projectUuid: {pu_json} }};
 """.strip()
 
 
-def build_init_board_js() -> str:
+def build_init_board_js(expected_uuid: str) -> str:
     """Wait for project tree ready, ensure unique Board1/Schematic1/PCB1 exist, and open Schematic1."""
-    return """
+    return "const expectedUuid = " + json.dumps(expected_uuid) + ";\n" + """
 if (eda.dmt_Project && eda.dmt_Project.waitForReady) {
   await eda.dmt_Project.waitForReady().catch(() => {});
 }
@@ -697,7 +697,9 @@ const info = await eda.dmt_Project.getCurrentProjectInfo().catch(() => null);
 if (!info || !info.uuid) {
   return { ready: false, reason: 'project_not_loaded_yet' };
 }
-let boards = (await eda.dmt_Board.getAllBoardsInfo().catch(() => [])) || [];
+if (info.uuid !== expectedUuid) return { ready: false, reason: 'project_switch_pending' };
+let boards = await eda.dmt_Board.getAllBoardsInfo().catch(() => null);
+if (!Array.isArray(boards)) return { ready: false, reason: 'board_list_pending' };
 if (boards.length === 0) {
   const schUuid = await eda.dmt_Schematic.createSchematic('Schematic1');
   const pcbUuid = await eda.dmt_Pcb.createPcb('PCB1');
@@ -708,9 +710,11 @@ if (boards.length === 0) {
   boards = (await eda.dmt_Board.getAllBoardsInfo().catch(() => [])) || [];
 }
 const refreshed = (await eda.dmt_Project.getCurrentProjectInfo().catch(() => null)) || info;
+if (refreshed.uuid !== expectedUuid || boards.length !== 1) return { ready: false, reason: 'board_pending' };
 const board = (refreshed && refreshed.data ? refreshed.data.find(d => d.itemType === 'Board') : null) || boards[0];
 const schPageUuid = board && board.schematic && board.schematic.page && board.schematic.page[0] ? board.schematic.page[0].uuid : null;
 const pcbUuid = board && board.pcb ? board.pcb.uuid : null;
+if (!schPageUuid || !pcbUuid) return { ready: false, reason: 'documents_pending' };
 if (schPageUuid) {
   const tabSch = await eda.dmt_EditorControl.openDocument(schPageUuid).catch(() => undefined);
   if (tabSch && eda.dmt_EditorControl.waitForDocumentReady) {
@@ -760,7 +764,7 @@ def create_and_open_project(
     Pass `new_session=True` (or omit `session` with `--new-session`) to automatically launch an
     isolated headless JLCEDA session so the user's open GUI projects are NEVER hijacked!"""
     create_js = build_create_project_js(friendly_name, project_slug=project_slug, description=description)
-    init_js = build_init_board_js()
+    init_js = build_init_board_js("<PROJECT_UUID>")
     if dry_run:
         return {
             "ok": True,
@@ -806,11 +810,12 @@ def create_and_open_project(
 
     # Poll until the reloaded session responds with the opened project & unique Board1
     last_init: Dict[str, Any] = {}
-    for attempt in range(1, 7):
-        time.sleep(1.5)
+    init_js = build_init_board_js(project_uuid)
+    for attempt, delay in enumerate((0.25, 0.75, 1.5, 2.0, 2.0, 2.5), 1):
+        time.sleep(delay)
         r_init = invoke_js_body(session, init_js, timeout_ms=30000)
         ival = (r_init.get("parsed") or {}).get("value") if isinstance(r_init.get("parsed"), dict) else None
-        if r_init.get("ok") and isinstance(ival, dict) and ival.get("ready"):
+        if r_init.get("ok") and isinstance(ival, dict) and ival.get("ready") and ival.get("projectUuid") == project_uuid:
             return {
                 "ok": True,
                 "sessionId": session,

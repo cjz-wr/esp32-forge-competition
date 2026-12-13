@@ -1,8 +1,10 @@
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import pcb_router
 from pcb_router import route_pcb_from_pads
 
 
@@ -16,7 +18,9 @@ class TestPcbRouter(unittest.TestCase):
             {"des": "U1", "num": "3", "net": "GND", "x": 300, "y": 800, "layer": 1, "size": ["RECT", 30, 30, 0]},
             {"des": "J1", "num": "1", "net": "GND", "x": 900, "y": 800, "layer": 12, "size": ["ELLIPSE", 55, 55]},
         ]
-        plan = route_pcb_from_pads(pads, board_w=1200, board_h=1200, antenna_keepout_y=1050)
+        with patch.object(pcb_router, "_route_pcb_single_pass", wraps=pcb_router._route_pcb_single_pass) as single:
+            plan = route_pcb_from_pads(pads, board_w=1200, board_h=1200, antenna_keepout_y=1050)
+        self.assertEqual(single.call_count, 1)
         self.assertTrue(plan["passed"], plan["failed_connections"])
         self.assertEqual(plan["routed_nets"], 2)
         self.assertGreater(plan["track_count"], 0)

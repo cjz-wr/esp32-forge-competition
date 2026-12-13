@@ -1,0 +1,77 @@
+{
+  "project_name": "555-LiBreath-TypeC",
+  "width_mm": 90,
+  "height_mm": 70,
+  "assembly_mode": "discrete_smt",
+  "groups": [
+    {"id": "input", "title": "Type-C 5V 输入 / CC 下拉"},
+    {"id": "charger", "title": "TP4056 锂电充电"},
+    {"id": "battery", "title": "18650 电池 / 电源开关"},
+    {"id": "timer", "title": "TLC555 三角波呼吸振荡"},
+    {"id": "led", "title": "8550 驱动 breathe LED"}
+  ],
+  "parts": [
+    {"ref": "USB1", "part": "type_c_16p", "group": "input", "edge": "top"},
+    {"ref": "R1", "part": "5.1k_0603", "group": "input"},
+    {"ref": "R2", "part": "5.1k_0603", "group": "input"},
+    {"ref": "C1", "part": "10uf_0805", "group": "input", "near": "USB1"},
+
+    {"ref": "U1", "part": "tp4056", "group": "charger"},
+    {"ref": "R3", "part": "1.2k_0603", "group": "charger", "near": "U1"},
+    {"ref": "C2", "part": "10uf_0805", "group": "charger", "near": "U1"},
+
+    {"ref": "BT1", "lcsc": "C49118399", "pkg": "SMD", "group": "battery", "edge": "bottom"},
+    {"ref": "SW1", "part": "slide_sw", "group": "battery", "edge": "left"},
+    {"ref": "C3", "part": "10uf_0805", "group": "battery"},
+
+    {"ref": "U2", "part": "tlc555", "group": "timer"},
+    {"ref": "R4", "part": "1k_0603", "group": "timer", "near": "U2"},
+    {"ref": "R5", "part": "100k_0603", "group": "timer", "near": "U2"},
+    {"ref": "C4", "part": "100nf_0603", "group": "timer", "near": "U2"},
+    {"ref": "C5", "part": "22uf_0805", "group": "timer", "near": "U2"},
+    {"ref": "C6", "part": "100nf_0603", "group": "timer", "near": "U2"},
+    {"ref": "R6", "part": "10k_0603", "group": "timer"},
+    {"ref": "C7", "part": "100uf_1206", "group": "timer"},
+    {"ref": "R7", "part": "47k_0603", "group": "timer"},
+    {"ref": "R8", "part": "47k_0603", "group": "timer"},
+
+    {"ref": "Q1", "lcsc": "C22458786", "pkg": "SOT-23", "group": "led"},
+    {"ref": "D1", "part": "led_red_0603", "group": "led", "near": "Q1"},
+    {"ref": "R9", "part": "220r_0603", "group": "led", "near": "D1"}
+  ],
+  "nets": {
+    "VBUS": [["USB1", "A4B9"], ["USB1", "B4A9"], ["C1", "1"], ["U1", "4"], ["U1", "8"]],
+    "GND": [
+      ["USB1", "A1B12"], ["USB1", "B1A12"], ["R1", "2"], ["R2", "2"], ["C1", "2"],
+      ["U1", "1"], ["U1", "3"], ["U1", "9"], ["R3", "2"], ["C2", "2"], ["BT1", "2"],
+      ["C3", "2"], ["C4", "2"], ["U2", "1"], ["C5", "2"], ["C6", "2"], ["C7", "2"], ["R9", "2"]
+    ],
+    "USB_CC1": [["USB1", "A5"], ["R1", "1"]],
+    "USB_CC2": [["USB1", "B5"], ["R2", "1"]],
+    "N_PROG": [["U1", "2"], ["R3", "1"]],
+    "VBAT": [["U1", "5"], ["C2", "1"], ["BT1", "1"], ["SW1", "1"]],
+    "+VSW": [
+      ["SW1", "2"], ["C3", "1"], ["C4", "1"], ["U2", "8"], ["U2", "4"],
+      ["R4", "1"], ["Q1", "2"], ["R7", "1"]
+    ],
+    "N_DISCH": [["U2", "7"], ["R4", "2"], ["R5", "1"]],
+    "N_CAP": [["U2", "2"], ["U2", "6"], ["R5", "2"], ["C5", "1"]],
+    "N_CTRL": [["U2", "5"], ["C6", "1"]],
+    "N_OUT": [["U2", "3"], ["R6", "1"]],
+    "N_FILT": [["R6", "2"], ["C7", "1"], ["R8", "1"]],
+    "N_BASE": [["R7", "2"], ["R8", "2"], ["Q1", "1"]],
+    "N_LEDA": [["Q1", "3"], ["D1", "1"]],
+    "N_LEDK": [["D1", "2"], ["R9", "1"]]
+  },
+  "nc_pins": {
+    "USB1": ["B8", "B7", "B6", "A6", "A7", "A8", "1", "2", "3", "4"],
+    "U1": ["6", "7"],
+    "SW1": ["3", "4"]
+  },
+  "notes": [
+    "1. Type-C 5V -> TP4056(1.2k PROG=1A) -> 18650，CC1/CC2 各 5.1k 下拉（UFP 受电）。",
+    "2. SW1 拨到 ON 后电池经 3.7V 供 TLC555（CMOS 555，低压可用）。",
+    "3. 555 慢速三角波（R4=1k, R5=100k, C5=22uF，约 3s 一点）经 R6/C7 平滑后驱动 8550 基极。",
+    "4. 8550 集电极串 220R + 红色 LED 到地，亮度随三角波平滑呼吸。"
+  ]
+}

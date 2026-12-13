@@ -421,7 +421,7 @@ def route_pcb_from_pads(
                 priority_plane_pads=priority_plane_pads,
                 grid_mil=g_step,
                 power_width_mil=power_width_mil,
-                finalize_polish=False,
+                polish_failed_pass=False,
                 plane_power_nets=plane_pwrs,
                 layers=layers,
                 allow_microvia=allow_microvia,
@@ -437,20 +437,7 @@ def route_pcb_from_pads(
                 no_improve_streak += 1
             if plan["passed"]:
                 return _attach_stackup_meta(
-                    _route_pcb_single_pass(
-                        pads,
-                        board_w=board_w,
-                        board_h=board_h,
-                        antenna_keepout_y=antenna_keepout_y,
-                        promoted_nets=promoted,
-                        priority_plane_pads=priority_plane_pads,
-                        grid_mil=g_step,
-                        power_width_mil=power_width_mil,
-                        finalize_polish=True,
-                        plane_power_nets=plane_pwrs,
-                        layers=layers,
-                        allow_microvia=allow_microvia,
-                    ),
+                    plan,
                     pads,
                     board_w,
                     board_h,
@@ -491,7 +478,7 @@ def route_pcb_from_pads(
             priority_plane_pads=best_args[2],
             grid_mil=best_args[0],
             power_width_mil=power_width_mil,
-            finalize_polish=True,
+            polish_failed_pass=True,
             plane_power_nets=plane_pwrs,
             layers=layers,
             allow_microvia=allow_microvia,
@@ -526,7 +513,7 @@ def _route_pcb_single_pass(
     priority_plane_pads: Optional[Set[str]] = None,
     grid_mil: float = GRID_MIL,
     power_width_mil: float = 20.0,
-    finalize_polish: bool = True,
+    polish_failed_pass: bool = True,
     plane_power_net: Optional[str] = None,
     plane_power_nets: Optional[List[str]] = None,
     layers: int = 2,
@@ -689,8 +676,16 @@ def _route_pcb_single_pass(
     skip_surface_pwr_set: Set[str] = set(skip_surface_pwrs)
     has_inner_planes = bool(skip_surface_pwrs) or is_6l
 
+    # Clearance geometry is constant for a pass. Occupancy remains live.
+    edge_cells = max(1, math.ceil(25.0 / g_mil))
+    edge_v = max(2, math.ceil(40.0 / g_mil))
+    sig_via_clr = 12.2 if use_6l_microvia else (14.2 if is_6l else (15.0 if g_mil <= 10.5 else 21.0))
+    vr_via = max(2, int(math.ceil(max(via_to_via_clr, wide_via_clr) / g_mil)))
+    via_offsets = [(dx, dy, math.hypot(dx, dy) * g_mil)
+                   for dx in range(-vr_via, vr_via + 1)
+                   for dy in range(-vr_via, vr_via + 1)]
+
     def cell_allowed(lay: int, gx: int, gy: int, net: str, allow_keepout: bool = False, wide: bool = False) -> bool:
-        edge_cells = max(1, int(math.ceil(25.0 / g_mil)))
         if gx < edge_cells or gx >= nx - edge_cells or gy < edge_cells or gy >= ny - edge_cells:
             return False
         if not allow_keepout and gy * g_mil > route_keepout_y:
@@ -708,7 +703,6 @@ def _route_pcb_single_pass(
         return True
 
     def via_allowed(gx: int, gy: int, net: str, tight_plane_stitch: bool = False) -> bool:
-        edge_v = max(2, int(math.ceil(40.0 / g_mil)))
         if gx < edge_v or gx >= nx - edge_v or gy < edge_v or gy >= ny - edge_v:
             return False
         if gy * g_mil > route_keepout_y - 15.0:
@@ -723,36 +717,32 @@ def _route_pcb_single_pass(
         # Exact circular clearance for 22mil via: 28.0mil via-to-via ((2,2)=28.28mil -> 6.28mil >= 6mil!),
         # 15.0mil to 5.8mil signals on 10mil grid ((2,0)=20.0mil -> 20-11-2.9 = 6.1mil > 6.0mil!),
         # 21.0mil to 8mil signals on 12-20mil grids, and wide_via_clr (24.5mil) to 13.5mil power tracks!
-        sig_via_clr = 12.2 if use_6l_microvia else (14.2 if is_6l else (15.0 if g_mil <= 10.5 else 21.0))
-        vr_via = max(2, int(math.ceil(max(via_to_via_clr, wide_via_clr) / g_mil)))
-        for dx in range(-vr_via, vr_via + 1):
-            for dy in range(-vr_via, vr_via + 1):
-                dist_m = math.hypot(dx, dy) * g_mil
-                nx_, ny_ = gx + dx, gy + dy
-                if dist_m <= via_to_via_clr and (nx_, ny_) in via_cells:
-                    return False
-                if not (0 <= nx_ < nx and 0 <= ny_ < ny):
-                    continue
-                if dist_m <= wide_via_clr:
+        for dx, dy, dist_m in via_offsets:
+            nx_, ny_ = gx + dx, gy + dy
+            if dist_m <= via_to_via_clr and (nx_, ny_) in via_cells:
+                return False
+            if not (0 <= nx_ < nx and 0 <= ny_ < ny):
+                continue
+            if dist_m <= wide_via_clr:
+                for lay_v in sig_layer_ids:
+                    wo_v = wide_track_cells[lay_v][nx_][ny_]
+                    if wo_v is not None and wo_v != net:
+                        return False
+            if dist_m <= sig_via_clr:
+                for lay_v in sig_layer_ids:
+                    to_v = track_owner[lay_v][nx_][ny_]
+                    if to_v is not None and to_v != net:
+                        return False
+            if tight_plane_stitch:
+                if dist_m <= (9.5 if is_6l else 12.0):
                     for lay_v in sig_layer_ids:
-                        wo_v = wide_track_cells[lay_v][nx_][ny_]
-                        if wo_v is not None and wo_v != net:
+                        po_v = pad_owners[lay_v][nx_][ny_]
+                        if po_v and any(o != net for o in po_v):
                             return False
-                if dist_m <= sig_via_clr:
-                    for lay_v in sig_layer_ids:
-                        to_v = track_owner[lay_v][nx_][ny_]
-                        if to_v is not None and to_v != net:
-                            return False
-                if tight_plane_stitch:
-                    if dist_m <= (9.5 if is_6l else 12.0):
-                        for lay_v in sig_layer_ids:
-                            po_v = pad_owners[lay_v][nx_][ny_]
-                            if po_v and any(o != net for o in po_v):
-                                return False
-                else:
-                    if dist_m <= (11.5 if is_6l else (14.5 if g_mil <= 10.5 else 16.0)):
-                        if not all(cell_allowed(lay_v, nx_, ny_, net) for lay_v in sig_layer_ids):
-                            return False
+            else:
+                if dist_m <= (11.5 if is_6l else (14.5 if g_mil <= 10.5 else 16.0)):
+                    if not all(cell_allowed(lay_v, nx_, ny_, net) for lay_v in sig_layer_ids):
+                        return False
         vx_m, vy_m = gx * g_mil, gy * g_mil
         bx_m, by_m = int(vx_m // 50.0), int(vy_m // 50.0)
         for dbx in (-1, 0, 1):
@@ -1630,6 +1620,9 @@ def _route_pcb_single_pass(
         g_score = {start: 0}
         expansions = 0
 
+        via_cost = 160 if _is_crystal_net(net) else 45
+        # Occupancy cannot change during this one search.
+        via_checks = {}
         while pq:
             _, g, cur = heapq.heappop(pq)
             if cur in targets:
@@ -1651,6 +1644,9 @@ def _route_pcb_single_pass(
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 nx_, ny_ = x + dx, y + dy
                 nxt = (l, nx_, ny_)
+                previous = g_score.get(nxt, 10**9)
+                if g + 1 >= previous:
+                    continue
                 if nxt not in targets and not cell_allowed(l, nx_, ny_, net, wide=wide):
                     continue
                 # Prefer Horizontal on TOP & IN2, Vertical on BOT
@@ -1658,25 +1654,28 @@ def _route_pcb_single_pass(
                 if track_owner[l][nx_][ny_] == net:
                     step_cost = 1  # reuse own net trace cheaply!
                 ng = g + step_cost
-                if ng < g_score.get(nxt, 10**9):
+                if ng < previous:
                     g_score[nxt] = ng
                     came[nxt] = cur
                     heapq.heappush(pq, (ng + h(nxt), ng, nxt))
 
             # Via layer switch (never place a via inside a THT drill hole! 3.5x penalty on crystal nets to keep 0-via Top Layer!)
-            via_cost = 160 if _is_crystal_net(net) else 45
             if not tht_via_block[x][y]:
                 for ol in sig_layer_ids:
                     if ol == l:
                         continue
                     nxt_v = (ol, x, y)
                     vc = via_cost + (8 if ol == IN2 else 0)
-                    if via_owner.get((x, y)) == net or via_allowed(x, y, net):
-                        ng = g + vc
-                        if ng < g_score.get(nxt_v, 10**9):
-                            g_score[nxt_v] = ng
-                            came[nxt_v] = cur
-                            heapq.heappush(pq, (ng + h(nxt_v), ng, nxt_v))
+                    ng = g + vc
+                    if ng >= g_score.get(nxt_v, 10**9):
+                        continue
+                    xy = (x, y)
+                    if xy not in via_checks:
+                        via_checks[xy] = via_owner.get(xy) == net or via_allowed(x, y, net)
+                    if via_checks[xy]:
+                        g_score[nxt_v] = ng
+                        came[nxt_v] = cur
+                        heapq.heappush(pq, (ng + h(nxt_v), ng, nxt_v))
         return None
 
     def emit_seg(net: str, lay: int, x1: float, y1: float, x2: float, y2: float, w: float) -> None:
@@ -2386,7 +2385,7 @@ def _route_pcb_single_pass(
                 failed_connections.append(f"GND: {gp['des']}.{gp['num']}")
 
     # Skip expensive 45-deg chamfering + antenna counterpoise stitching on intermediate rip-up retry passes!
-    if not finalize_polish:
+    if failed_connections and not polish_failed_pass:
         return {
             "passed": len(failed_connections) == 0,
             "grid_mil": g_mil,
@@ -2450,6 +2449,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--layers", type=int, choices=[2, 4, 6], default=None, help="Copper layer count (2, 4, or 6; auto-reads pads JSON `layers`)")
     parser.add_argument("--inner-power-net", default=None, help="Inner2 (Layer 16) power plane net for 4/6L boards (default: auto-detect +3V3 or GND)")
     parser.add_argument("--microvia", action="store_true", help="Allow <0.30mm vias (8/14mil + 6/12mil VIP) on 6L boards (triggers JLCPCB TG155 + 4-wire paid process; omit for 0-cost free 6L coupon!)")
+    parser.add_argument("--repair", action="store_true", help="Try one finer-grid pass after a near miss")
     args = parser.parse_args(argv)
 
     raw = json.loads(Path(args.pads_json).read_text(encoding="utf-8"))
@@ -2465,6 +2465,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     layers = int(args.layers if args.layers is not None else payload.get("layers", 2))
     inner_pwr = str(args.inner_power_net if args.inner_power_net is not None else payload.get("inner_power_net", "auto"))
     plan = route_pcb_from_pads(pads, w_mil, h_mil, ant_y, layers=layers, inner_power_net=inner_pwr, allow_microvia=bool(args.microvia))
+    if args.repair and not plan["passed"] and 0 < len(plan["failed_connections"]) <= 12 and plan["grid_mil"] > 10:
+        # One bounded attempt, without changing placement, stackup or via process.
+        candidate = route_pcb_from_pads(pads, w_mil, h_mil, ant_y, max_retries=1, grid_mil=10.0,
+                                        layers=layers, inner_power_net=inner_pwr, allow_microvia=bool(args.microvia))
+        if len(candidate["failed_connections"]) < len(plan["failed_connections"]):
+            plan = candidate
     plan["free_6l_via_compliant"] = all(float(v.get("hole", 12)) >= 11.8 and float(v.get("diameter", 18)) >= 15.8 for v in plan.get("vias", []))
     # Deterministic next-step guidance on routing failure (stops slow reasoning models from rewriting circuit.json!)
     if not plan["passed"] and plan.get("failed_connections"):

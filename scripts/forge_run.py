@@ -252,6 +252,11 @@ def run_sch_stage(
     }
 
 
+def _route_hints(report: Dict[str, Any]) -> Dict[str, Any]:
+    keys = ("blocker_components", "recommended_action", "next_fix_cmd", "fix_note")
+    return {key: report[key] for key in keys if key in report}
+
+
 def run_pcb_stage(
     project_dir: Path,
     session: str,
@@ -275,7 +280,7 @@ def run_pcb_stage(
         timeout_s=150,
     )
     timings["pcb_import_s"] = r_lay1["elapsed_s"]
-    if not pads_path.exists():
+    if not pads_path.exists() or not (r_lay1["ok"] or (r_lay1.get("parsed") or {}).get("body_overlaps")):
         return {"ok": False, "stage": "pcb", "failed_step": "pcb_layout_import", "detail": r_lay1, "timings": timings}
 
     # 2. Pin-Aware auto-placement + same-edge multi-connector slotting + shrink-wrap
@@ -294,13 +299,15 @@ def run_pcb_stage(
         timeout_s=120,
     )
     timings["pcb_refresh_s"] = r_lay2["elapsed_s"]
-    if not r_lay2["ok"]:
+    if not r_lay2["ok"] and (r_lay2.get("parsed") or {}).get("body_overlaps"):
         # One automatic non-shrink separation retry to resolve any post-shrink micro-overlap
-        _run_step(
+        cleanup = _run_step(
             "pcb_placer_cleanup",
             [py, str(SCRIPT_DIR / "pcb_placer.py"), "auto", "--blueprint", str(bp_path), "--pads", str(pads_path), "--out", str(bp_path)],
             timeout_s=60,
         )
+        if not cleanup["ok"]:
+            return {"ok": False, "stage": "pcb", "failed_step": "pcb_placer_cleanup", "detail": cleanup, "timings": timings}
         r_lay2 = _run_step(
             "pcb_layout_refresh_2",
             [py, str(SCRIPT_DIR / "pcb_builder.py"), "layout", "--blueprint", str(bp_path), "--session", session, "--layers", str(layers), "--skip-import", "--pads-out", str(pads_path)],
@@ -308,17 +315,24 @@ def run_pcb_stage(
         )
         timings["pcb_refresh_retry_s"] = r_lay2["elapsed_s"]
 
+    if not r_lay2["ok"] or (r_lay2.get("parsed") or {}).get("body_overlaps"):
+        return {"ok": False, "stage": "pcb", "failed_step": "pcb_layout_refresh", "detail": r_lay2, "timings": timings}
+
     # 4. Deterministic 45-deg A* routing (with fine-pitch LQFP-48 odd/even fanout & 4L Inner1/Inner2 via stitching)
     if route_path.exists():
         route_path.unlink()
     r_rt = _run_step(
         "pcb_route",
-        [py, str(SCRIPT_DIR / "pcb_router.py"), "--pads-json", str(pads_path), "--out", str(route_path), "--layers", str(layers)],
+        [py, str(SCRIPT_DIR / "pcb_router.py"), "--pads-json", str(pads_path), "--out", str(route_path), "--layers", str(layers), "--repair"],
         timeout_s=300,
     )
     timings["pcb_route_s"] = r_rt["elapsed_s"]
-    if not route_path.exists() or not isinstance(r_rt.get("parsed"), dict):
-        return {"ok": False, "stage": "pcb", "failed_step": "pcb_route", "detail": r_rt, "timings": timings}
+    rt_val = r_rt.get("parsed")
+    if not isinstance(rt_val, dict):
+        rt_val = {}
+    if not r_rt["ok"] or not route_path.exists() or not rt_val.get("passed"):
+        return {"ok": False, "stage": "pcb", "failed_step": "pcb_route", "detail": r_rt,
+                "timings": timings, **_route_hints(rt_val)}
 
     # 5. Apply tracks, vias, multi-layer copper pours, and 2D bitmap auto-silkscreen
     # (Always proceed to step 6 `audit-live` even if drcCount > 0 so the user & AI get the 2D render + exact DRC details!)
@@ -340,14 +354,13 @@ def run_pcb_stage(
     timings["audit_pcb_s"] = r_aud["elapsed_s"]
     timings["pcb_total_s"] = round(time.time() - t_stage, 2)
 
-    rt_val = r_rt.get("parsed") or {}
     ap_val = r_ap.get("parsed") or {}
     aud_val = r_aud.get("parsed") or {}
     aud_sum = aud_val.get("summary") or {}
     auto_val = r_auto.get("parsed") or {}
     silk_val = ap_val.get("bitmap_silkscreen") or {}
     out_pcb: Dict[str, Any] = {
-        "ok": bool(r_aud["ok"] and aud_sum.get("drcPassed") and rt_val.get("passed")),
+        "ok": bool(r_ap["ok"] and r_aud["ok"] and aud_sum.get("drcPassed") and aud_sum.get("drcCount") == 0 and rt_val.get("passed")),
         "stage": "pcb",
         "layers": layers,
         "board_mm": (auto_val.get("after_score") or {}).get("board_mm"),
@@ -369,9 +382,7 @@ def run_pcb_stage(
         "report": aud_val.get("report"),
         "timings": timings,
     }
-    for fk in ("blocker_components", "recommended_action", "next_fix_cmd", "fix_note"):
-        if fk in rt_val:
-            out_pcb[fk] = rt_val[fk]
+    out_pcb.update(_route_hints(rt_val))
     return out_pcb
 
 
@@ -433,7 +444,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps({"ok": False, "stage": "all", "sch": res_sch}, ensure_ascii=False, indent=2))
         return 1
     res_pcb = run_pcb_stage(proj, args.session, layers=layers, skip_shrink_wrap=args.skip_shrink_wrap)
-    out = {"ok": bool(res_sch.get("ok") and res_pcb.get("ok")), "stage": "all", "sch": res_sch, "pcb": res_pcb}
+    out = {"ok": bool(res_sch.get("ok") and res_pcb.get("ok")), "stage": "all", "sch": res_sch, "pcb": res_pcb, **_route_hints(res_pcb)}
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0 if out["ok"] else 1
 

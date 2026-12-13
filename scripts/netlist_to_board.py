@@ -1022,6 +1022,36 @@ def recommend_layer_count(
     }
 
 
+BOARD_DIR = Path(__file__).resolve().parents[1] / "templates" / "boards"
+BOARD_TITLES = {
+    "555-breath": "TLC555 呼吸灯 LED Type-C TP4056",
+    "s3-gateway": "ESP32-S3 工业网关 W5500 以太网 RS485 SPI",
+    "p4-media": "ESP32-P4 多媒体终端 MIPI 显示 摄像 音频 TF"
+}
+
+
+def list_boards(query: str, check: bool) -> int:
+    rows = []
+    for key, title in BOARD_TITLES.items():
+        text = (key + " " + title).casefold().replace("-", "")
+        if not all(word.replace("-", "") in text for word in query.casefold().split()):
+            continue
+        row = {"id": key, "title": title}
+        rows.append(row)
+        if check:
+            try:
+                data = json.loads((BOARD_DIR / f"{key}.json").read_text(encoding="utf-8"))
+                sch, pcb = compile_circuit_to_blueprints(data)
+                errors = validate_sch_blueprint(sch) + validate_pcb_blueprint(pcb)
+                advice = recommend_layer_count(expand_circuit_blocks(data), sch, pcb)
+                row.update(components=len(sch["components"]), layers=advice["layers"], errors=errors)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                row["errors"] = [str(exc)]
+    ok = bool(rows) and not any(row.get("errors") for row in rows)
+    print(json.dumps({"ok": ok, "checked": check, "boards": rows}, ensure_ascii=False, indent=2))
+    return 0 if ok else 1
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Zero-Coordinate Circuit Netlist -> Schematic & PCB Blueprint Compiler")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1044,9 +1074,40 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_bld.add_argument("--session", help="Live JLCEDA session UUID (omit with --dry-run)")
     p_bld.add_argument("--project-name", help="Optional JLCEDA project name to auto-create & open first")
     p_bld.add_argument("--mode", choices=["turbo", "speed"], default="turbo", help="Fast pipeline mode (default: turbo)")
+    p_bld.add_argument("--resume", action="store_true", help="Cache/reuse matching offline schematic fit and PCB route")
+    clone = sub.add_parser("from-template", help="Copy circuit inputs into a new project and compile offline")
+    library = sub.add_parser("templates", help="Search bundled circuit templates")
+    library.add_argument("--filter", default="")
+    library.add_argument("--check", action="store_true", help="Compile and validate selected blueprints offline")
+    origin = clone.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--circuit")
+    origin.add_argument("--template", choices=sorted(BOARD_TITLES))
+    clone.add_argument("--project", required=True)
+    clone.add_argument("--name", required=True)
     p_bld.add_argument("--dry-run", action="store_true", help="Compile blueprints & print pipeline plan without invoking EDA")
 
     args = parser.parse_args(argv)
+
+    if args.cmd == "templates":
+        return list_boards(args.filter, args.check)
+
+    if args.cmd == "from-template":
+        path = BOARD_DIR / f"{args.template}.json" if args.template else Path(args.circuit)
+        try:
+            source = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        if not isinstance(source, dict) or not args.name.strip():
+            parser.error("Expected a circuit object and a non-empty name")
+        source["project_name"] = args.name
+        project = Path(args.project)
+        if project.exists():
+            parser.error("Template destination must be a new directory")
+        project.mkdir(parents=True)
+        target = project / "hardware" / "circuit.json"
+        target.parent.mkdir()
+        target.write_text(json.dumps(source, ensure_ascii=False, indent=2), encoding="utf-8")
+        return main(["compile", "--circuit", str(target), "--project", str(project)])
 
     if args.cmd == "catalog":
         flt = args.filter.strip().lower()
@@ -1144,6 +1205,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             project_name=args.project_name or circuit.get("project_name"),
             skip_pre_eda=(args.mode == "turbo"),
             dry_run=args.dry_run,
+            resume=args.resume,
         )
         print(json.dumps({"compile": summary, "pipeline": pipe_res}, ensure_ascii=False, indent=2))
         return 0 if pipe_res.get("ok") else 1
