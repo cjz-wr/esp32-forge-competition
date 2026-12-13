@@ -1136,6 +1136,10 @@ if (plan.pageUuid) {{
   }}
 }}
 
+if (plan.pageUuid) {{
+  const active = await eda.dmt_Schematic.getCurrentSchematicPageInfo().catch(() => null);
+  if (!active || active.uuid !== plan.pageUuid) throw new Error('Schematic page mismatch before wire');
+}}
 // Clear old wires (via getAllPrimitiveId so even legacy ghost wires are 100% removed!),
 // orphan/existing NetLabels (Canvas API only!), rectangles, texts, and net flags
 // NOTE: NEVER mix SCH_SourcePrimitiveAttribute (async source reload) with Canvas API calls in the same invoke!
@@ -2111,6 +2115,10 @@ if (targetPageUuid) {{
   }}
 }}
 
+if (cfg.pageUuid) {{
+  const active = await eda.dmt_Schematic.getCurrentSchematicPageInfo().catch(() => null);
+  if (!active || active.uuid !== cfg.pageUuid) throw new Error('Schematic page mismatch before edit');
+}}
 const isA3 = String(cfg.sheetSize || 'A3').toUpperCase() === 'A3';
 const sheetLim = isA3 ? [30, 30, 1625, 1140] : [30, 30, 1140, 795];
 const tbLim = isA3 ? [1150, 20, 1635, 185] : [665, 20, 1150, 185];
@@ -2331,6 +2339,22 @@ for (let i = 0; i < zoneBoxes.length; i++) {{
   }}
 }}
 
+// Recover padding lost when neighboring frames were split. Never move
+// symbols if the frame itself can grow without hitting another zone.
+for (const z of zoneBoxes) {{
+  if (!z.content) continue;
+  const [l, b, r, t] = z.content;
+  const candidate = {{
+    x0: Math.min(z.x0, snapDown(l - 8)), x1: Math.max(z.x1, snapUp(r + 8)),
+    y0: Math.min(z.y0, snapDown(b - 8)), y1: Math.max(z.y1, snapUp(t + 36)),
+  }};
+  const a = candidate;
+  if (a.x0 < sheetLim[0] || a.y0 < sheetLim[1] || a.x1 > sheetLim[2] || a.y1 > sheetLim[3]) continue;
+  if (a.x1 > tbLim[0] && a.y0 < tbLim[3]) continue;
+  if (zoneBoxes.every(q => q === z || a.x1 + cfg.gap <= q.x0 || q.x1 + cfg.gap <= a.x0 ||
+      a.y1 + cfg.gap <= q.y0 || q.y1 + cfg.gap <= a.y0)) Object.assign(z, candidate);
+}}
+
 // Delete old rectangles and texts before drawing finalized crisp solid-line zone frames
 for (const api of [eda.sch_PrimitiveRectangle, eda.sch_PrimitiveText]) {{
   try {{
@@ -2497,6 +2521,10 @@ if (targetPageUuid) {{
     if (_tRp) await Promise.race([eda.dmt_EditorControl.waitForDocumentReady(_tRp).catch(() => {{}}), new Promise(r => setTimeout(r, 1500))]);
     await new Promise(r => setTimeout(r, 250));
   }}
+}}
+if (cfg.pageUuid) {{
+  const active = await eda.dmt_Schematic.getCurrentSchematicPageInfo().catch(() => null);
+  if (!active || active.uuid !== cfg.pageUuid) throw new Error('Schematic page mismatch before edit');
 }}
 // Safely clear ALL stale wires (via getAllPrimitiveId so legacy ghost wires are 100% cleared!),
 // zone boxes, orphan NetLabels, and NetFlags on THIS sheet before moving components

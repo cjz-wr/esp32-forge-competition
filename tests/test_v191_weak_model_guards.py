@@ -367,9 +367,18 @@ class TestV191WeakModelGuards(unittest.TestCase):
             proj = Path(td)
             (proj / "hardware").mkdir(parents=True)
             seen = []
+            (proj / "hardware" / "pages").mkdir()
+            (proj / "hardware/p1.json").write_text('{"components":[{"ref":"U1","x":100,"y":500}]}')
+            (proj / "hardware/pages/pins_1.json").write_text('{"pageUuid":"page1"}')
 
             def fake_sch(name, cmd, timeout_s=240):
                 seen.append(name)
+                if name == "p1_overflow_heal_move":
+                    # Use the real CLI parser and offline blueprint update.
+                    return real_step(name, cmd, timeout_s)
+                if name.endswith("reposition"):
+                    Path(cmd[cmd.index("--pins-out")+1]).write_text('{"pageUuid":"page1"}')
+                    return {"ok": True, "parsed": {"pageUuid": "page1"}, "elapsed_s": 0.1}
                 if name == "split_pages":
                     return {"ok": True, "parsed": {"page_files": [str(proj / "hardware" / "p1.json")]}, "elapsed_s": 0.1}
                 if name == "p1_draw_zones":
@@ -379,15 +388,129 @@ class TestV191WeakModelGuards(unittest.TestCase):
                 if name == "audit_sch":
                     png = proj / "hardware" / "p1.png"
                     png.write_bytes(b"\x89PNG\r\n\x1a\n1")
-                    return {"ok": True, "parsed": {"preview": str(png), "summary": {"activePageIndex": 1, "electricalErcPassed": True, "electricalErcCount": 0, "overlaps": {"overlaps": []}}}, "elapsed_s": 0.1}
+                    return {"ok": True, "parsed": {"preview": str(png), "summary": {"activePageIndex": 1, "electricalErcPassed": True, "electricalErcCount": 0, "overlaps": {"overlaps": [], "pageUuid": "page1"}}}, "elapsed_s": 0.1}
                 return {"ok": True, "parsed": {"ok": True}, "elapsed_s": 0.1}
 
+            real_step = fr._run_step
             with mock.patch.object(fr, "_run_step", side_effect=fake_sch):
                 res = fr.run_sch_stage(proj, proj / "hardware" / "circuit.json", "s1")
             self.assertTrue(res["ok"], res)
             self.assertEqual(res["state"], "SCH_VERIFIED")
             self.assertIn("p1_overflow_heal_move", seen)
             self.assertIn("p1_overflow_heal_zones", seen)
+
+    def test_troubleshoot_empty_overlaps_dict_erc_samples_max_per_page_clamp_and_10pin_fpc(self) -> None:
+        import forge_run as fr
+        import pcb_router as pr
+        import troubleshoot_tree as tt
+
+        # 1) Empty JLCEDA Pro overlaps dict MUST NOT produce phantom OBJECTOUTSIDESHEET: 4,
+        #    and GLOBALNETSHORTED MUST carry exact failing primitives in `samples`!
+        live_sch = {
+            "kind": "sch",
+            "ercPassed": False,
+            "electricalErcPassed": False,
+            "ercCount": 2,
+            "electricalErcCount": 1,
+            "ercDetails": [
+                {"type": "warn", "rule": "ATTRMATCHCODE", "primitives": [{"name": "U2($1I2)"}]},
+                {"type": "error", "rule": "GLOBALNETSHORTED", "primitives": [{"name": "+3V3,GND [$9N1]"}]},
+            ],
+            "overlaps": {
+                "pageUuid": "dadc804d30fe69a1",
+                "checkedCount": 18,
+                "overlaps": [],
+                "uncheckedComponents": [],
+            },
+        }
+        diag = tt.diagnose_audit_report(live_sch)
+        self.assertNotIn("OBJECTOUTSIDESHEET", diag["rule_counts"])
+        self.assertEqual(diag["rule_counts"].get("GLOBALNETSHORTED"), 1)
+        short_diag = next(d for d in diag["diagnoses"] if d["rule"] == "GLOBALNETSHORTED")
+        self.assertIn("+3V3,GND [$9N1]", short_diag.get("samples", []))
+
+        # Real non-empty overlap list inside overlaps dict IS still caught as count=1
+        live_sch_ov = dict(live_sch, overlaps={"pageUuid": "p1", "checkedCount": 2, "overlaps": [{"a": "U1", "b": "U2"}], "uncheckedComponents": []})
+        diag_ov = tt.diagnose_audit_report(live_sch_ov)
+        self.assertEqual(diag_ov["rule_counts"].get("OBJECTOUTSIDESHEET"), 1)
+
+        # 2) forge_run clamps max_per_page >= 20 AND exposes non-cosmetic `erc_sample` in full & --brief output!
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            hw = proj / "hardware"
+            hw.mkdir(parents=True)
+            cpath = hw / "circuit.json"
+            cpath.write_text("{}", encoding="utf-8")
+            (hw / "sch_blueprint.json").write_text("{}", encoding="utf-8")
+            seen_split_cmd = []
+
+            def fake_step(name, cmd, timeout_s=240):
+                if name == "compile":
+                    return {"step": name, "ok": True, "returncode": 0, "elapsed_s": 0.1, "parsed": {"ok": True, "layers": 6, "recommended_layers": 6}}
+                if name == "split_pages":
+                    seen_split_cmd.extend(cmd)
+                    return {"step": name, "ok": True, "returncode": 0, "elapsed_s": 0.1, "parsed": {"page_files": [str(hw / "sch_blueprint.json")]}}
+                if name == "audit_sch":
+                    return {
+                        "step": name,
+                        "ok": False,
+                        "returncode": 1,
+                        "elapsed_s": 0.2,
+                        "parsed": {
+                            "report": str(hw / "reports" / "live_sch_audit.json"),
+                            "summary": {
+                                "activePageIndex": 1,
+                                "ercPassed": False,
+                                "electricalErcPassed": False,
+                                "ercCount": 2,
+                                "electricalErcCount": 1,
+                                "ercDetails": live_sch["ercDetails"],
+                                "overlaps": live_sch["overlaps"],
+                            },
+                        },
+                    }
+                return {"step": name, "ok": True, "returncode": 0, "elapsed_s": 0.1, "parsed": {"ok": True, "zone_overflows": []}}
+
+            with mock.patch.object(fr, "_run_step", side_effect=fake_step):
+                res = fr.run_sch_stage(proj, cpath, "sess1", max_per_page=9)
+            self.assertEqual(res["max_per_page"], 20)
+            self.assertEqual(seen_split_cmd[seen_split_cmd.index("--max-per-page") + 1], "20")
+            self.assertEqual(res["state"], "SCH_ERC_FAILED")
+            self.assertEqual(len(res["erc_sample"]), 1)
+            self.assertEqual(res["erc_sample"][0]["rule"], "GLOBALNETSHORTED")
+            self.assertIn("+3V3,GND [$9N1]", res["erc_sample"][0]["objects"])
+            brief = fr.summarize_brief(res)
+            self.assertEqual(brief["erc_sample"], res["erc_sample"])
+
+        # 3) 10-pin 0.5mm J_FPC with 7 signal pads near right board edge MUST use straight-out FPC fanout (zero edge crash!)
+        pads = []
+        # Horizontal 10-pin 0.5mm (19.685 mil) pitch J_FPC near right edge of 2362x1575 mil board (x=2110..2287, y=140)
+        fpc_nets = ["GND", "LCD_CS", "LCD_SCK", "LCD_MOSI", "LCD_DC", "LCD_RST", "LCD_BL", "TP_INT", "GND", "GND"]
+        for i, net in enumerate(fpc_nets, 1):
+            pads.append({
+                "des": "J_FPC",
+                "num": str(i),
+                "net": net,
+                "x": 2110.0 + (i - 1) * 19.685,
+                "y": 140.0,
+                "layer": 1,
+                "size": ["RECT", 11.8, 35.4],
+            })
+        # Destination MCU pins spread across board interior
+        sig_nets = [n for n in fpc_nets if n != "GND"]
+        for idx_s, net in enumerate(sig_nets):
+            pads.append({
+                "des": "U1",
+                "num": str(idx_s + 1),
+                "net": net,
+                "x": 1200.0 + idx_s * 60.0,
+                "y": 800.0,
+                "layer": 1,
+                "size": ["RECT", 32.0, 32.0],
+            })
+        plan = pr.route_pcb_from_pads(pads, board_w=2362.0, board_h=1575.0, layers=6, antenna_keepout_y=1450.0)
+        self.assertTrue(plan["passed"], plan.get("failed_connections"))
+        self.assertEqual(plan["failed_connections"], [])
 
 
 if __name__ == "__main__":

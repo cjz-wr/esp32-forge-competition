@@ -1223,7 +1223,12 @@ def _route_pcb_single_pass(
             continue
         span_x = max(p["x"] for p in usb_smd_cands) - min(p["x"] for p in usb_smd_cands)
         span_y = max(p["y"] for p in usb_smd_cands) - min(p["y"] for p in usb_smd_cands)
-        is_multi_fpc = len(usb_smd_cands) > 8
+        _conn_u = _conn_des.upper()
+        is_multi_fpc = (
+            (len(usb_smd_cands) > 8)
+            or ("FPC" in _conn_u)
+            or (len(usb_smd_cands) >= 6 and not _conn_u.startswith(("USB", "TYPEC")))
+        )
         if span_x >= span_y:
             # Horizontal pin row (bottom or top edge)
             usb_top_pads = sorted(usb_smd_cands, key=lambda item: item["x"])

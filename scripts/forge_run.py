@@ -28,6 +28,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+if __package__:
+    from . import sch_recovery
+else:
+    import sch_recovery
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 
 
@@ -36,15 +41,12 @@ def _run_step(name: str, cmd: List[str], timeout_s: int = 240) -> Dict[str, Any]
     child_env = os.environ.copy()
     child_env["PYTHONUTF8"] = "1"
     child_env["PYTHONIOENCODING"] = "utf-8"
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=child_env,
-        timeout=timeout_s,
-    )
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=child_env, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return {"step": name, "ok": False, "returncode": 124, "elapsed_s": round(time.time() - t0, 2),
+                "parsed": None, "stderr": f"Timeout after {timeout_s}s"}
     elapsed = round(time.time() - t0, 2)
     stdout = (proc.stdout or "").strip()
     parsed: Any = None
@@ -78,6 +80,7 @@ def build_stage_plan(
     max_per_page: int = 30,
     skip_shrink_wrap: bool = False,
 ) -> Dict[str, Any]:
+    max_per_page = max(20, int(max_per_page or 30))
     hw = project_dir / "hardware"
     py = sys.executable
     plan: Dict[str, Any] = {
@@ -88,6 +91,8 @@ def build_stage_plan(
         "layers": layers,
         "steps": [],
     }
+    if stage == "sch-fix":
+        plan["steps"] = [{"step": key} for key in ("verify_checkpoint", "repair_one_page", "audit_sch")]
     if stage in ("sch", "all"):
         cpath = circuit_path or (hw / "circuit.json")
         plan["steps"].extend(
@@ -131,13 +136,53 @@ def build_stage_plan(
     return plan
 
 
+def _extract_erc_samples(aud_sum: Dict[str, Any], rep_file: Optional[str] = None, limit: int = 5) -> List[Dict[str, Any]]:
+    """Extract top non-cosmetic ERC rule + failing object names so weak models fix shorts in 1 shot."""
+    raw = aud_sum.get("ercDetails")
+    if not raw and rep_file:
+        rp = Path(rep_file)
+        if rp.is_file():
+            try:
+                raw = json.loads(rp.read_text(encoding="utf-8")).get("ercDetails")
+            except Exception:
+                raw = None
+    out: List[Dict[str, Any]] = []
+    for item in (raw or []):
+        if not isinstance(item, dict):
+            continue
+        rule = str(item.get("rule") or item.get("type") or "UNKNOWN").upper()
+        typ = str(item.get("type") or "").lower()
+        if rule in ("ATTRMATCHCODE", "NETOBJECTONGRID") and typ not in ("error", "fatal"):
+            continue
+        objs: List[str] = []
+        for p in (item.get("primitives") or item.get("objects") or [])[:4]:
+            if isinstance(p, dict):
+                label = p.get("name") or p.get("designator") or p.get("net") or p.get("primitiveId")
+                if label:
+                    objs.append(str(label))
+            elif p:
+                objs.append(str(p))
+        entry: Dict[str, Any] = {"rule": rule}
+        if item.get("net"):
+            entry["net"] = str(item["net"])
+        if objs:
+            entry["objects"] = objs
+        elif item.get("message"):
+            entry["message"] = str(item["message"])[:120]
+        out.append(entry)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def run_sch_stage(
     project_dir: Path,
     circuit_path: Path,
     session: str,
-    max_per_page: int = 30,
+    max_per_page: int = 30, *, resume=False, page=None, rebuild=False,
 ) -> Dict[str, Any]:
     t_stage = time.time()
+    max_per_page = max(20, int(max_per_page or 30))
     hw = project_dir / "hardware"
     pages_dir = hw / "pages"
     reports_dir = hw / "reports"
@@ -146,136 +191,165 @@ def run_sch_stage(
     py = sys.executable
     timings: Dict[str, float] = {}
 
-    # 1. Compile circuit.json (0.05s offline pin check + U1 MCU lock!)
-    r_cmp = _run_step(
-        "compile",
-        [py, str(SCRIPT_DIR / "netlist_to_board.py"), "compile", "--circuit", str(circuit_path), "--project", str(project_dir)],
-        timeout_s=60,
-    )
-    timings["compile_s"] = r_cmp["elapsed_s"]
-    if not r_cmp["ok"]:
-        return {"ok": False, "stage": "sch", "failed_step": "compile", "detail": r_cmp, "timings": timings}
+    checkpoint = reports_dir / "sch_checkpoint.json"
+    try:
+        saved = sch_recovery.load_checkpoint(checkpoint, circuit_path, session, page, resume, rebuild)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        state = "SCH_ERC_FAILED" if str(exc).startswith("Previous ERC failed") else "SCH_VISUAL_FAILED"
+        return {"ok": False, "state": state, "stage": "sch", "ready_for_pcb": False,
+                "blocked_stages": ["pcb", "manufacturing"], "next_action": str(exc)}
+    if saved:
+        max_per_page = saved["limit"]
+        page_files = [pages_dir / f"page_{i}.json" for i in range(1, len(saved["pages"]) + 1)]
+        page = page or next(r["page"] for r in saved["pages"] if r["issues"])
+        r_cmp = {"parsed": {"recommended_layers": saved["layers"]}}
+    else:
+        if checkpoint.exists():
+            checkpoint.replace(checkpoint.with_suffix(".previous.json"))
+        # 1. Compile circuit.json (0.05s offline pin check + U1 MCU lock!)
+        r_cmp = _run_step(
+            "compile",
+            [py, str(SCRIPT_DIR / "netlist_to_board.py"), "compile", "--circuit", str(circuit_path), "--project", str(project_dir)],
+            timeout_s=60,
+        )
+        timings["compile_s"] = r_cmp["elapsed_s"]
+        if not r_cmp["ok"]:
+            return {"ok": False, "stage": "sch", "failed_step": "compile", "detail": r_cmp, "timings": timings}
 
-    # 2. Weighted heavy-IC multi-page split
-    r_sp = _run_step(
-        "split_pages",
-        [
-            py,
-            str(SCRIPT_DIR / "sch_placer.py"),
-            "split-pages",
-            "--blueprint",
-            str(hw / "sch_blueprint.json"),
-            "--out-dir",
-            str(pages_dir),
-            "--max-per-page",
-            str(max_per_page),
-        ],
-        timeout_s=60,
-    )
-    timings["split_pages_s"] = r_sp["elapsed_s"]
-    if not r_sp["ok"]:
-        return {"ok": False, "stage": "sch", "failed_step": "split_pages", "detail": r_sp, "timings": timings}
+        # 2. Weighted heavy-IC multi-page split
+        r_sp = _run_step(
+            "split_pages",
+            [
+                py,
+                str(SCRIPT_DIR / "sch_placer.py"),
+                "split-pages",
+                "--blueprint",
+                str(hw / "sch_blueprint.json"),
+                "--out-dir",
+                str(pages_dir),
+                "--max-per-page",
+                str(max_per_page),
+            ],
+            timeout_s=60,
+        )
+        timings["split_pages_s"] = r_sp["elapsed_s"]
+        if not r_sp["ok"]:
+            return {"ok": False, "stage": "sch", "failed_step": "split_pages", "detail": r_sp, "timings": timings}
 
-    sp_parsed = r_sp.get("parsed") or {}
-    page_files = sp_parsed.get("page_files") or [str(hw / "sch_blueprint.json")]
+        sp_parsed = r_sp.get("parsed") or {}
+        page_files = sp_parsed.get("page_files") or [str(hw / "sch_blueprint.json")]
 
     # 3. Deterministic per-page build: place -> auto -> reposition -> wire --no-zones --auto-nc -> draw-zones
     page_reports: List[Dict[str, Any]] = []
-    preview_hashes = set()
+    preview_hashes = {sch_recovery.digest(reports_dir / f"schematic_page_{i}.png")
+                      for i in range(1, len(page_files) + 1) if saved and i != page}
     for idx, pf in enumerate(page_files, 1):
         bp_path = Path(pf)
         pins_path = pages_dir / f"pins_{idx}.json"
         tp0 = time.time()
 
-        r_pl = _run_step(
-            f"p{idx}_place",
-            [py, str(SCRIPT_DIR / "sch_builder.py"), "place", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--pins-out", str(pins_path)],
-            timeout_s=150,
-        )
-        if not r_pl["ok"]:
-            # Auto-retry once on transient JLCEDA cloud batchSearchDevices hiccup (place is idempotent!)
+        if saved and idx != page:
+            previous = saved["pages"][idx - 1]
+            page_reports.append(dict(previous, reused=True))
+            continue
+        if saved:
+            uuid = saved["pages"][idx - 1]["overlaps"]["pageUuid"]
+            r_wr = {"parsed": {"unresolved": [], "collisions": []}}
+        else:
             r_pl = _run_step(
-                f"p{idx}_place_retry",
+                f"p{idx}_place",
                 [py, str(SCRIPT_DIR / "sch_builder.py"), "place", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--pins-out", str(pins_path)],
                 timeout_s=150,
             )
-        if not r_pl["ok"]:
-            return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_place", "detail": r_pl, "timings": timings}
+            if not r_pl["ok"] and "not found in official LCSC" not in str(r_pl.get("parsed")):
+                # Auto-retry once on transient JLCEDA cloud batchSearchDevices hiccup (place is idempotent!)
+                r_pl = _run_step(
+                    f"p{idx}_place_retry",
+                    [py, str(SCRIPT_DIR / "sch_builder.py"), "place", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--pins-out", str(pins_path)],
+                    timeout_s=150,
+                )
+            if not r_pl["ok"]:
+                return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_place", "detail": r_pl, "timings": timings}
 
-        r_au = _run_step(
-            f"p{idx}_auto",
-            [py, str(SCRIPT_DIR / "sch_placer.py"), "auto", "--blueprint", str(bp_path), "--pins", str(pins_path), "--out", str(bp_path)],
-            timeout_s=60,
-        )
-        if not r_au["ok"]:
-            return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_auto", "detail": r_au, "timings": timings}
+            r_au = _run_step(
+                f"p{idx}_auto",
+                [py, str(SCRIPT_DIR / "sch_placer.py"), "auto", "--blueprint", str(bp_path), "--pins", str(pins_path), "--out", str(bp_path)],
+                timeout_s=60,
+            )
+            if not r_au["ok"]:
+                return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_auto", "detail": r_au, "timings": timings}
 
-        r_rp = _run_step(
-            f"p{idx}_reposition",
-            [py, str(SCRIPT_DIR / "sch_builder.py"), "reposition", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--pins-out", str(pins_path)],
-            timeout_s=90,
-        )
-        if not r_rp["ok"]:
-            return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_reposition", "detail": r_rp, "timings": timings}
+            r_rp = _run_step(
+                f"p{idx}_reposition",
+                [py, str(SCRIPT_DIR / "sch_builder.py"), "reposition", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--pins-out", str(pins_path)],
+                timeout_s=90,
+            )
+            if not r_rp["ok"]:
+                return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_reposition", "detail": r_rp, "timings": timings}
 
-        # Skip redundant full-project ERC on intermediate pages 1..N-1 (step 4 `audit-live` runs authoritative global ERC!)
-        wire_cmd = [py, str(SCRIPT_DIR / "sch_builder.py"), "wire", "--blueprint", str(bp_path), "--pins", str(pins_path), "--session", session, "--no-zones", "--auto-nc", "--skip-erc"]
-        r_wr = _run_step(f"p{idx}_wire", wire_cmd, timeout_s=180)
-        if not r_wr["ok"] and r_wr.get("returncode") == 3:
-            # Retry once on transient JLCEDA Pro IPC cold-start timeout (returncode 3)
-            r_wr = _run_step(f"p{idx}_wire_retry", wire_cmd, timeout_s=180)
-        if not r_wr["ok"]:
-            return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_wire", "detail": r_wr, "timings": timings}
+            # Skip redundant full-project ERC on intermediate pages 1..N-1 (step 4 `audit-live` runs authoritative global ERC!)
+            wire_cmd = [py, str(SCRIPT_DIR / "sch_builder.py"), "wire", "--blueprint", str(bp_path), "--pins", str(pins_path), "--session", session, "--no-zones", "--auto-nc", "--skip-erc"]
+            r_wr = _run_step(f"p{idx}_wire", wire_cmd, timeout_s=180)
+            if not r_wr["ok"] and r_wr.get("returncode") == 3:
+                # Retry once on transient JLCEDA Pro IPC cold-start timeout (returncode 3)
+                r_wr = _run_step(f"p{idx}_wire_retry", wire_cmd, timeout_s=180)
+            if not r_wr["ok"]:
+                return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_wire", "detail": r_wr, "timings": timings}
 
+            uuid = (r_rp.get("parsed") or {}).get("pageUuid")
+        if uuid and pins_path.is_file():
+            uid = json.loads(pins_path.read_text(encoding="utf8")).get("pageUuid")
+            if uid != uuid:
+                return {"ok": False, "stage": "sch", "failed_step": "page_identity", "page": idx}
         dz_cmd = [py, str(SCRIPT_DIR / "sch_builder.py"), "draw-zones", "--blueprint", str(bp_path), "--page-index", str(idx), "--session", session, "--out", str(bp_path)]
+        if uuid:
+            dz_cmd.extend(["--page-uuid", uuid])
         dz_cmd.append("--skip-erc")  # one authoritative project audit below
         r_dz = _run_step(f"p{idx}_draw_zones", dz_cmd, timeout_s=90)
         if not r_dz["ok"]:
             return {"ok": False, "stage": "sch", "failed_step": f"p{idx}_draw_zones", "detail": r_dz, "timings": timings}
 
-        # Single-round bounded auto-heal for zone_overflows carrying exact suggested_move_group hints (e.g. tall U1 poking above zone top)
-        dz_parsed = r_dz.get("parsed") or {}
-        ov_shifts: Dict[Tuple[float, float], List[str]] = {}
-        for ov in (dz_parsed.get("zone_overflows") or []):
-            if isinstance(ov, dict) and ov.get("ref") and isinstance(ov.get("suggested_move_group"), dict):
-                smg = ov["suggested_move_group"]
-                sdx, sdy = float(smg.get("dx", 0.0)), float(smg.get("dy", 0.0))
-                if abs(sdx) >= 10.0 or abs(sdy) >= 10.0:
-                    ov_shifts.setdefault((sdx, sdy), []).append(str(ov["ref"]))
-        if ov_shifts:
-            moved_any = False
-            for (sdx, sdy), srefs in ov_shifts.items():
-                r_smv = _run_step(
-                    f"p{idx}_overflow_heal_move",
-                    [py, str(SCRIPT_DIR / "sch_builder.py"), "move-group", "--blueprint", str(bp_path), "--refs", ",".join(srefs),
-                     "--dx", str(int(round(sdx))), "--dy", str(int(round(sdy))), "--page-index", str(idx),
-                     "--session", session, "--pins-out", str(pins_path), "--out", str(bp_path)],
-                    timeout_s=90,
-                )
-                if r_smv["ok"]:
-                    moved_any = True
-            if moved_any:
-                r_wr_h = _run_step(f"p{idx}_overflow_heal_wire", wire_cmd, timeout_s=180)
-                if r_wr_h["ok"]:
-                    r_wr = r_wr_h
-                    r_dz_h = _run_step(f"p{idx}_overflow_heal_zones", dz_cmd, timeout_s=90)
-                    if r_dz_h["ok"]:
-                        r_dz = r_dz_h
+        overflows = (r_dz.get("parsed") or {}).get("zone_overflows") or []
+        healed, heal_error = sch_recovery.heal(_run_step, idx, bp_path, pins_path, uuid, session, overflows)
+        if healed and not heal_error:
+            r_wr, r_dz = healed["wire"], healed["zones"]
 
         # Capture while this page is active. Intermediate captures use the
         # visual-only audit path to avoid running a project ERC for every page.
-        last = idx == len(page_files)
+        last = bool(saved) or idx == len(page_files)
         audit_cmd = [py, str(SCRIPT_DIR / "eda_bridge.py"), "audit-live", "--session", session,
                      "--kind", "sch", "--out-dir", str(reports_dir if last else reports_dir / f"page_{idx}")]
+        if saved:
+            # A ZIP export must not overwrite the verified PNGs of unrelated pages.
+            audit_cmd[-1] = str(reports_dir / f"repair_{idx}")
         if not last:
             audit_cmd.extend(["--stage", "place"])
         r_aud = _run_step("audit_sch" if last else f"p{idx}_preview", audit_cmd, timeout_s=120)
+        if healed and not heal_error:
+            trial = (r_aud.get("parsed") or {}).get("summary") or {}
+            overlap = trial.get("overlaps") or {}
+            if (not r_aud["ok"] or trial.get("activePageIndex") != idx or
+                    overlap.get("pageUuid") != uuid or overlap.get("overlaps") != [] or
+                    overlap.get("uncheckedComponents") or
+                    (saved and (not trial.get("electricalErcPassed") or trial.get("electricalErcCount") != 0))):
+                # A previously clean schematic may not regress after a visual edit.
+                bp_path.write_bytes(bp_path.with_suffix(".before-heal.json").read_bytes())
+                pins_path.write_bytes(pins_path.with_suffix(".before-heal.json").read_bytes())
+                restored, failure = sch_recovery.rebuild_page(
+                    _run_step, f"p{idx}_rollback", bp_path, pins_path, uuid, session)
+                heal_error = {"error": "Post-repair audit failed", "rollback_ok": failure is None,
+                              "rollback_error": failure}
+                if not failure:
+                    r_wr, r_dz = restored["wire"], restored["zones"]
+                r_aud = _run_step(f"p{idx}_rollback_audit", audit_cmd, timeout_s=120)
         timings[f"audit_page_{idx}_s"] = r_aud["elapsed_s"]
         aud_val = r_aud.get("parsed") or {}
         aud_sum = aud_val.get("summary") or {}
         dz = r_dz.get("parsed") or {}
         wr_val = r_wr.get("parsed") or {}
         issues = []
+        if heal_error:
+            issues.append("repair_failed")
         for key in ("unresolved", "collisions"):
             if wr_val.get(key):
                 issues.append(key)
@@ -286,6 +360,8 @@ def run_sch_stage(
         geometry = aud_sum.get("overlaps")
         if not isinstance(geometry, dict) or "overlaps" not in geometry:
             issues.append("missing_overlap_report")
+        elif uuid and geometry.get("pageUuid") != uuid:
+            issues.append("page_uuid_mismatch")
         elif geometry["overlaps"] or geometry.get("uncheckedComponents"):
             issues.append("component_overlaps_or_unchecked")
         preview = None
@@ -308,13 +384,13 @@ def run_sch_stage(
         p_sec = round(time.time() - tp0, 2)
         timings[f"page_{idx}_s"] = p_sec
         page_reports.append({
-            "page": idx, "elapsed_s": p_sec, "preview": preview, "issues": issues,
+            "page": idx, "repair_error": heal_error, "elapsed_s": p_sec, "preview": preview, "issues": issues,
             "zone_overflows": dz.get("zone_overflows", []), "overlaps": geometry,
             "unresolved": wr_val.get("unresolved", []), "collisions": wr_val.get("collisions", []),
             "electricalErcPassed": aud_sum.get("electricalErcPassed") if last else None,
         })
 
-    timings["audit_sch_s"] = sum(timings[f"audit_page_{idx}_s"] for idx in range(1, len(page_files) + 1))
+    timings["audit_sch_s"] = sum(timings.get(f"audit_page_{idx}_s", 0) for idx in range(1, len(page_files) + 1))
     visual_report = reports_dir / "schematic_visual_audit.json"
     failed_pages = [p["page"] for p in page_reports if p["issues"]]
     visual_report.write_text(json.dumps({"failed_pages": failed_pages, "pages": page_reports},
@@ -327,7 +403,11 @@ def run_sch_stage(
     elec_ok = bool(aud_sum.get("electricalErcPassed", aud_sum.get("ercPassed", False)))
     erc_ok = bool(r_aud["ok"] and elec_ok and aud_sum.get("electricalErcCount", aud_sum.get("ercCount")) == 0)
     sch_ok = erc_ok and not failed_pages
+    attempts = saved["attempts"] if saved else 0
+    resumable = sch_recovery.save_checkpoint(
+        checkpoint, circuit_path, session, max_per_page, page_reports, rec_layers, attempts, erc_ok)
     rep_file = aud_val.get("report") or str(reports_dir / "live_sch_audit.json")
+    erc_sample = _extract_erc_samples(aud_sum, rep_file, limit=5) if not erc_ok else []
     if sch_ok:
         sch_state = "SCH_VERIFIED"
         blocked_stages: List[str] = []
@@ -336,6 +416,9 @@ def run_sch_stage(
         sch_state = "SCH_VISUAL_FAILED"
         blocked_stages = ["pcb", "manufacturing"]
         next_act = f"REVIEW_SCHEMATIC: pages {failed_pages}, see {visual_report}"
+        if resumable and attempts < sch_recovery.MAX_REPAIRS and not any(
+                (r.get("repair_error") or {}).get("rollback_ok") is False for r in page_reports):
+            next_act = f'python scripts/forge_run.py --stage sch-fix --page {failed_pages[0]} --project "{project_dir}" --session {session} --brief'
     else:
         sch_state = "SCH_ERC_FAILED"
         blocked_stages = ["pcb", "manufacturing"]
@@ -346,11 +429,13 @@ def run_sch_stage(
         "can_continue": sch_ok,
         "blocked_stages": blocked_stages,
         "stage": "sch",
+        "max_per_page": max_per_page,
         "page_count": len(page_files),
         "pages": page_reports,
         "electricalErcPassed": elec_ok,
         "electricalErcCount": aud_sum.get("electricalErcCount", aud_sum.get("ercCount", 0)),
         "rawErcCount": aud_sum.get("ercCount", 0),
+        "erc_sample": erc_sample,
         "ready_for_pcb": sch_ok,
         "recommended_layers": rec_layers,
         "layer_hint": cmp_val.get("layer_hint"),
@@ -485,6 +570,8 @@ def summarize_brief(result: Dict[str, Any], full_report_path: Optional[Path] = N
         "state": result.get("state") or ("VERIFIED" if result.get("ok") else "FAILED"),
         "can_continue": bool(result.get("can_continue", result.get("ok"))),
     }
+    if "ready_for_pcb" in result:
+        out["ready_for_pcb"] = result["ready_for_pcb"]
     if result.get("failed_pages"):
         out["failed_pages"] = result["failed_pages"]
         out["visual_report"] = result["visual_report"]
@@ -498,6 +585,8 @@ def summarize_brief(result: Dict[str, Any], full_report_path: Optional[Path] = N
         out["recommended_layers"] = result["recommended_layers"]
     if "electricalErcCount" in result:
         out["erc"] = result["electricalErcCount"]
+    if not result.get("ok") and result.get("erc_sample"):
+        out["erc_sample"] = result["erc_sample"][:5]
     if "drcCount" in result:
         out["drc"] = result["drcCount"]
     if "failed_connections_count" in result:
@@ -906,15 +995,17 @@ def _emit_result(proj: Path, res: Dict[str, Any], *, brief: bool = False) -> Non
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Single-Command Deterministic ESP32-Forge Runner (v1.9.1)")
-    parser.add_argument("--stage", choices=["sch", "pcb", "reroute", "silk", "all"], required=True, help="Stage to execute: sch, pcb, reroute (keeps manual placement), silk (3s silkscreen-only), or all")
+    parser.add_argument("--stage", choices=["sch", "sch-fix", "pcb", "reroute", "silk", "all"], required=True, help="Stage to execute: sch, pcb, reroute (keeps manual placement), silk (3s silkscreen-only), or all")
     parser.add_argument("--project", required=True, help="Target project directory (contains hardware/)")
     parser.add_argument("--circuit", help="Path to hardware/circuit.json (default: <project>/hardware/circuit.json)")
     parser.add_argument("--session", default="", help="Live JLCEDA session UUID (omit with --dry-run)")
     parser.add_argument("--layers", type=int, choices=[2, 4, 6], default=None, help="PCB copper layers (auto-read from circuit/pcb_blueprint if omitted)")
+    parser.add_argument("--page", type=int, help="Failed schematic page to repair (1-based)")
+    parser.add_argument("--rebuild-sch", action="store_true", help="Explicitly reset schematic pagination and repair budget")
     parser.add_argument("--max-per-page", type=int, default=30, help="Max schematic visual weight per A3 page (default: 30)")
     parser.add_argument("--skip-shrink-wrap", action="store_true", help="Skip PCB auto-shrink-wrap")
     parser.add_argument("--keep-placement", action="store_true", help="Preserve manual PCB placement (skip netlist re-import and pcb_placer auto)")
-    parser.add_argument("--resume", action="store_true", help="Reuse matching passed route_plan.json via full upstream dependency SHA-256 signature")
+    parser.add_argument("--resume", action="store_true", help="Resume a failed schematic page or reuse a matching passed PCB route")
     parser.add_argument("--auto-heal", action="store_true", help="Automatically try up to 2 safe local blocker-nudge rounds on routing failure (rolls back if worse)")
     parser.add_argument("--max-heal-rounds", type=int, default=2, help="Max bounded local auto-heal rounds when --auto-heal is enabled (default: 2)")
     parser.add_argument("--title", help="Optional board title override for --stage silk")
@@ -922,6 +1013,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print execution plan JSON without invoking JLCEDA")
     args = parser.parse_args(argv)
 
+    if (args.stage == "sch-fix") != (args.page is not None) or (args.page is not None and (args.page < 1 or args.rebuild_sch)):
+        parser.error("Use --stage sch-fix --page N (N >= 1) without --rebuild-sch")
     proj = Path(args.project).resolve()
     cpath = Path(args.circuit).resolve() if args.circuit else (proj / "hardware" / "circuit.json")
     layers = args.layers
@@ -945,6 +1038,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             max_per_page=args.max_per_page,
             skip_shrink_wrap=args.skip_shrink_wrap,
         )
+        if args.page:
+            plan["page"] = args.page
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
 
@@ -952,8 +1047,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps({"ok": False, "error": "--session is required unless --dry-run is set"}))
         return 2
 
-    if args.stage == "sch":
-        res = run_sch_stage(proj, cpath, args.session, max_per_page=args.max_per_page)
+    if args.stage in ("sch", "sch-fix"):
+        res = run_sch_stage(proj, cpath, args.session, max_per_page=args.max_per_page,
+                                 resume=args.resume, page=args.page, rebuild=args.rebuild_sch)
         _emit_result(proj, res, brief=args.brief)
         return 0 if res.get("ok") else 1
 
@@ -977,7 +1073,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if res.get("ok") else 1
 
     # stage == "all"
-    res_sch = run_sch_stage(proj, cpath, args.session, max_per_page=args.max_per_page)
+    res_sch = run_sch_stage(proj, cpath, args.session, max_per_page=args.max_per_page,
+                                 resume=args.resume, page=args.page, rebuild=args.rebuild_sch)
     if not res_sch.get("ok"):
         out_fail = {
             "ok": False,
@@ -988,6 +1085,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "next_action": res_sch.get("next_action"),
             "failed_pages": res_sch.get("failed_pages", []),
             "visual_report": res_sch.get("visual_report"),
+            "erc_sample": res_sch.get("erc_sample", []),
             "sch": res_sch,
         }
         _emit_result(proj, out_fail, brief=args.brief)

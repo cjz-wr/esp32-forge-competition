@@ -150,10 +150,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_run = sub.add_parser("run", help="Run gated schematic/PCB stage using saved session & layers")
     p_run.add_argument("--project", required=True)
-    p_run.add_argument("--stage", choices=["sch", "pcb", "all"], default="all")
+    p_run.add_argument("--stage", choices=["sch", "sch-fix", "pcb", "all"], default="all")
     p_run.add_argument("--session", default="")
     p_run.add_argument("--layers", type=int, choices=[2, 4, 6], default=None)
     p_run.add_argument("--brief", action="store_true")
+    p_run.add_argument("--page", type=int)
+    p_run.add_argument("--rebuild-sch", action="store_true")
     p_run.add_argument("--force", action="store_true", help="Override stage gate block")
 
     p_rr = sub.add_parser("reroute", help="Optional move-group nudge + reroute preserving manual placement")
@@ -261,6 +263,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
         eff_layers = args.layers or st.get("recommended_layers") or st.get("layers")
         cmd = [py, str(SCRIPT_DIR / "forge_run.py"), "--stage", args.stage, "--project", str(proj), "--session", session, "--resume", "--auto-heal"]
+        if args.page is not None:
+            cmd.extend(["--page", str(args.page)])
+        if args.rebuild_sch:
+            cmd.append("--rebuild-sch")
         if eff_layers in (2, 4, 6):
             cmd.extend(["--layers", str(eff_layers)])
         if args.brief:
@@ -268,6 +274,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         r = _invoke_script(cmd, timeout_s=600)
         val = r.get("parsed") if isinstance(r.get("parsed"), dict) else {}
         if val:
+            if val.get("failed_pages") and "--stage sch-fix" in val.get("next_action", ""):
+                val["next_action"] = (f'python scripts/forge.py run --project "{proj}" --stage sch-fix '
+                                      f'--page {val["failed_pages"][0]} --brief')
             st["state"] = val.get("state") or ("PCB_VERIFIED" if (val.get("ok") and args.stage in ("pcb", "all")) else ("SCH_VERIFIED" if val.get("ok") else "FAILED"))
             st["can_continue"] = bool(val.get("can_continue", val.get("ok")))
             st["blocked_stages"] = val.get("blocked_stages") or []

@@ -91,12 +91,13 @@ TROUBLESHOOT_NODES: List[Dict[str, Any]] = [
         "branch": "SCH-ERC",
         "codes": ["GLOBALNETSHORTED", "NET_SHORT", "SHORT_CIRCUIT"],
         "title": "GLOBALNETSHORTED: Two distinct nets shorted together",
-        "cause": "1) Direct wire sliced across an IC/connector pin column (touching intermediate pins); 2) Two different net labels (e.g. GND + ISO_GND) placed on the same wire.",
+        "cause": "1) A pin in intent.json/circuit.json was mistakenly assigned to two conflicting power/signal nets (e.g. +3V3 and GND bridged on a sensor/LDO); 2) Direct wire sliced across an IC/connector pin column; 3) Two different net labels (e.g. GND + ISO_GND) placed on the same wire.",
         "fix_steps": [
+            "Check `samples` in this diagnosis (or `erc_sample` in forge_run output) to see the EXACT shorted net pair & component pin — fix the net typo in `intent.json`/`circuit.json` FIRST (NEVER shrink `--max-per-page` or repaginate!).",
             "Use `sch_builder.py wire` (built-in `_safe_orthogonal_wire` detours around pin columns and auto-demotes risky spans to `cross_labels`).",
             "Verify isolated grounds (`GND` vs `ISO_GND`) are NEVER merged onto one net; bridge AGND/DGND only through a 0R resistor or bead.",
         ],
-        "fix_cmd": "python <S>/scripts/sch_builder.py wire --blueprint <page.json> --pins pins_N.json --session <UUID> --no-zones --auto-nc",
+        "fix_cmd": "Inspect `samples` to fix the shorted pin net in intent.json/circuit.json, then re-run `forge_run.py --stage sch`.",
     },
     {
         "id": "SCH-ERC-04",
@@ -308,56 +309,115 @@ def query_tree(terms: List[str]) -> List[Dict[str, Any]]:
     return matched
 
 
+def _extract_rule_sample(item: Dict[str, Any]) -> str:
+    """Build a compact human-readable sample (nets + objects) from a JLCEDA ERC/DRC detail item."""
+    parts: List[str] = []
+    net = item.get("net")
+    if net:
+        parts.append(f"net={net}")
+    objs: List[str] = []
+    for key in ("primitives", "objects", "items"):
+        raw = item.get(key)
+        if isinstance(raw, list):
+            for p in raw[:4]:
+                if isinstance(p, dict):
+                    label = p.get("name") or p.get("designator") or p.get("net") or p.get("primitiveId")
+                    if label:
+                        objs.append(str(label))
+                elif p:
+                    objs.append(str(p))
+            if objs:
+                break
+    if objs:
+        parts.append(", ".join(objs))
+    msg = item.get("message") or item.get("detail")
+    if msg and not objs:
+        parts.append(str(msg))
+    text = " | ".join(parts).strip()
+    return text[:140]
+
+
 def diagnose_audit_report(report: Dict[str, Any]) -> Dict[str, Any]:
     """Automatically map a live JLCEDA `audit-live` JSON (sch ERC or pcb DRC) onto tree fixes."""
     kind = str(report.get("kind", "")).lower()
     rule_counts: Counter = Counter()
+    rule_samples: Dict[str, List[str]] = {}
+
+    def _add_sample(rule: str, sample: str) -> None:
+        if not sample:
+            return
+        bucket = rule_samples.setdefault(rule, [])
+        if sample not in bucket and len(bucket) < 4:
+            bucket.append(sample)
 
     if kind == "sch" or "ercDetails" in report:
         for item in report.get("ercDetails") or []:
             if isinstance(item, dict):
                 rule = str(item.get("rule") or item.get("type") or "UNKNOWN").upper()
                 rule_counts[rule] += 1
-        if report.get("overlaps"):
-            rule_counts["OBJECTOUTSIDESHEET"] += len(report["overlaps"])
+                _add_sample(rule, _extract_rule_sample(item))
+        ov_raw = report.get("overlaps")
+        if isinstance(ov_raw, dict):
+            # JLCEDA Pro checkComponentOverlaps() returns {pageUuid, checkedCount, overlaps: [], uncheckedComponents: []}.
+            # NEVER count len(ov_raw) (which always equals 4 even when overlaps == []!).
+            real_ov = ov_raw.get("overlaps") or []
+            unchecked = ov_raw.get("uncheckedComponents") or []
+            if isinstance(real_ov, list) and real_ov:
+                rule_counts["OBJECTOUTSIDESHEET"] += len(real_ov)
+                for x in real_ov[:4]:
+                    _add_sample("OBJECTOUTSIDESHEET", str(x)[:120])
+            if isinstance(unchecked, list) and unchecked:
+                rule_counts["OBJECTOUTSIDESHEET"] += len(unchecked)
+                for x in unchecked[:4]:
+                    _add_sample("OBJECTOUTSIDESHEET", f"unchecked:{x}"[:120])
+        elif isinstance(ov_raw, list) and ov_raw:
+            rule_counts["OBJECTOUTSIDESHEET"] += len(ov_raw)
+            for x in ov_raw[:4]:
+                _add_sample("OBJECTOUTSIDESHEET", str(x)[:120])
     if kind == "pcb" or "drcDetails" in report:
         for item in report.get("drcDetails") or []:
             if isinstance(item, dict):
                 rule = str(item.get("rule") or item.get("name") or item.get("type") or "UNKNOWN").upper()
                 rule_counts[rule] += 1
+                _add_sample(rule, _extract_rule_sample(item))
         si = report.get("siPiAudit") or {}
         if si.get("gndPlaneViolations"):
             rule_counts["GND_CARVING"] += len(si["gndPlaneViolations"])
+            for x in (si["gndPlaneViolations"] or [])[:4]:
+                _add_sample("GND_CARVING", str(x)[:120])
 
     diagnoses: List[Dict[str, Any]] = []
     seen_ids = set()
     for rule, cnt in rule_counts.most_common():
         hits = query_tree([rule])
+        samples = rule_samples.get(rule) or []
         if hits:
             node = hits[0]
             if node["id"] not in seen_ids:
                 seen_ids.add(node["id"])
-                diagnoses.append(
-                    {
-                        "rule": rule,
-                        "count": cnt,
-                        "node_id": node["id"],
-                        "title": node["title"],
-                        "cause": node["cause"],
-                        "fix_steps": node["fix_steps"],
-                        "fix_cmd": node["fix_cmd"],
-                    }
-                )
-        else:
-            diagnoses.append(
-                {
+                entry: Dict[str, Any] = {
                     "rule": rule,
                     "count": cnt,
-                    "node_id": "UNMAPPED",
-                    "title": f"Unmapped EDA rule: {rule}",
-                    "fix_steps": ["Inspect primitives in report and consult references/troubleshooting-tree.md."],
+                    "node_id": node["id"],
+                    "title": node["title"],
+                    "cause": node["cause"],
+                    "fix_steps": node["fix_steps"],
+                    "fix_cmd": node["fix_cmd"],
                 }
-            )
+                if samples:
+                    entry["samples"] = samples
+                diagnoses.append(entry)
+        else:
+            entry = {
+                "rule": rule,
+                "count": cnt,
+                "node_id": "UNMAPPED",
+                "title": f"Unmapped EDA rule: {rule}",
+                "fix_steps": ["Inspect primitives in report and consult references/troubleshooting-tree.md."],
+            }
+            if samples:
+                entry["samples"] = samples
+            diagnoses.append(entry)
 
     return {
         "ok": True,

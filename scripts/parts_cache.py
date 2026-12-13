@@ -106,7 +106,7 @@ SEED_PARTS: Dict[str, Dict[str, Any]] = {
     # --- Inductors & Ferrite Beads ---
     "fb_600r_0603": {"lcsc": "C1015", "desc": "100R@100MHz 0805 Ferrite Bead basic", "pkg": "0805", "cat": "ind", "basic": True, "fp_mm": [3.0, 1.8]},
     "fb_600r_0805": {"lcsc": "C1017", "desc": "600R@100MHz 0805 2A Ferrite Bead basic", "pkg": "0805", "cat": "ind", "basic": True, "fp_mm": [3.0, 1.8]},
-    "ind_4.7uh_4x4": {"lcsc": "C5363828", "desc": "4.7uH 4x4mm Shielded Power Inductor (APSWPA4020S4R7MTF)", "pkg": "SMD-4x4", "cat": "ind", "basic": False, "fp_mm": [4.5, 4.5]},
+    "ind_4.7uh_4x4": {"lcsc": "C48427", "desc": "4.7uH 4x4mm Shielded Power Inductor (SWPA4020S4R7MT)", "pkg": "SMD-4x4", "cat": "ind", "basic": False, "fp_mm": [4.5, 4.5]},
     "ind_10uh_4x4": {"lcsc": "C167879", "desc": "10uH 4x4mm Shielded Power Inductor (FNR4030S100MT)", "pkg": "SMD-4x4", "cat": "ind", "basic": False, "fp_mm": [4.5, 4.5]},
     "ind_10uh_6x6": {"lcsc": "C32712974", "desc": "10uH 7x6.6mm Shielded Power Inductor (RS0630-100MS, TPS54302)", "pkg": "SMD-7x6.6", "cat": "ind", "basic": False, "fp_mm": [7.5, 6.8]},
     # --- Crystals ---

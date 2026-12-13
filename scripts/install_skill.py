@@ -46,7 +46,7 @@ DSH_FAST_LANE_BANNER = """
 >    - **Step 1**：简短询问用户 1 次确认档位/层数/是否要固件（默认仅硬件）。
 >    - **Step 2**：跑 1 条 `python <S>/scripts/parallel_prep.py --name "<ASCII名>" --blocks ... --out hardware/prep_report.json`（自动启独立无头会话建工程，绝不碰用户 GUI）。
 >    - **Step 3**：写出 1 份零坐标 `hardware/circuit.json`（优先用 `"uses"` 积木块 + `"gpio"` 直连简写，主控自动锁死 `U1`）。
->    - **Step 4（1 条命令跑完原理图）**：运行 `python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>` → 核对 `page_previews` 中每张图。仅当 `ready_for_pcb: true` 且逐页确认无越框或重叠后进入 Step 5。若为 `SCH_VISUAL_FAILED`，先查 `schematic_visual_audit.json`，只处理报告中的问题页。
+>    - **Step 4（1 条命令跑完原理图）**：运行 `python <S>/scripts/forge_run.py --stage sch --circuit hardware/circuit.json --project . --session <UUID>` → 核对 `page_previews` 中每张图。仅当 `ready_for_pcb: true` 且逐页确认无越框或重叠后进入 Step 5。若为 `SCH_VISUAL_FAILED`，先查 `schematic_visual_audit.json`，按 next_action 调用 `forge_run.py --stage sch-fix --page <失败页码> --project . --session <UUID> --brief`。禁止为局部越框反复改分页、单独执行 reposition 或跳过连线；达到修复上限就报告。
 >    - **Step 5（1 条命令跑完 PCB + 导出交付）**：运行 `python <S>/scripts/forge_run.py --stage pcb --project . --session <UUID> --layers <2|4|6> --resume --auto-heal --brief` → 看 `pcb_2d_preview.png` 1 眼（如需微调最多 1 轮 `pcb_placer.py move-group` + 跑 **`forge_run.py --stage reroute`**，严禁再跑 `--stage pcb` 覆盖手调布局！）→ 运行 `eda_bridge.py export-mfg` 直接交付！
 > 3. **止损铁律**：遇到任何报错先跑 0.01 秒 `troubleshoot_tree.py diagnose`，**严禁盲目切换板层数（如 4 层私自改 6 层）或反复重试超过 2 轮**。
 

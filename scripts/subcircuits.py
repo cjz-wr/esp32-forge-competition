@@ -526,7 +526,17 @@ def expand_circuit_blocks(circuit: Dict[str, Any]) -> Dict[str, Any]:
     nets: Dict[str, List[List[str]]] = {
         k: [list(x) for x in v] for k, v in (out.get("nets") or {}).items()
     }
-    nc_pins: List[List[str]] = [list(x) for x in (out.get("nc_pins") or [])]
+    # The netlist compiler accepts both {ref: [pins]} and [[ref, pin]].
+    # Iterating a dictionary as pairs would split "J_FPC1" into "J", "_", ...
+    raw_nc = out.get("nc_pins") or []
+    if isinstance(raw_nc, dict):
+        raw_nc = [[ref, pin] for ref, pins in raw_nc.items()
+                  for pin in (pins if isinstance(pins, list) else [pins])]
+    nc_pins: List[List[str]] = []
+    for endpoint in raw_nc:
+        if not isinstance(endpoint, (list, tuple)) or len(endpoint) != 2:
+            raise ValueError("nc_pins requires [ref, pin] pairs or a mapping of refs to pin lists")
+        nc_pins.append([str(endpoint[0]), str(endpoint[1])])
 
     # Track highest numeric index per refdes prefix so newly expanded refs never collide
     prefix_max: Dict[str, int] = defaultdict(int)
