@@ -1130,6 +1130,71 @@ class TestFastBuilders(unittest.TestCase):
         self.assertEqual(advice["recommended_layers"], 6)
         self.assertIsNotNone(advice["layer_hint"])
 
+    def test_pcb_silkscreen_functional_annotations_and_safegetall_fix(self) -> None:
+        from pcb_silkscreen import build_apply_silk_js, plan_silkscreen
+
+        scene = {
+            "board_w": 2600.0,
+            "board_h": 2200.0,
+            "project_name": "ESP32-S3-Hub",
+            "antenna_keepout_y": 1900.0,
+            "components": [
+                {"id": "c_j1", "des": "J1", "layer": 1, "pad_bbox": [2380, 900, 2460, 1260], "body_bbox": [2370, 880, 2470, 1280]},
+                {"id": "c_sp1", "des": "SP1", "layer": 1, "pad_bbox": [1100, 120, 1220, 200], "body_bbox": [1080, 100, 1240, 240]},
+                {"id": "c_usb1", "des": "USB1", "layer": 1, "pad_bbox": [520, 100, 840, 260], "body_bbox": [500, 80, 860, 280]},
+                {"id": "c_sw1", "des": "SW1", "layer": 1, "pad_bbox": [200, 1400, 340, 1520], "body_bbox": [180, 1380, 360, 1540]},
+                {"id": "c_sw2", "des": "SW2", "layer": 1, "pad_bbox": [200, 1050, 340, 1170], "body_bbox": [180, 1030, 360, 1190]},
+                {"id": "c_tf1", "des": "TF1", "layer": 1, "pad_bbox": [1650, 100, 2050, 420], "body_bbox": [1630, 80, 2070, 440]},
+            ],
+            "pads": [
+                {"parent_id": "c_j1", "x": 2420, "y": 950, "w": 60, "h": 60, "layer": 12, "net": "+3V3", "num": "1"},
+                {"parent_id": "c_j1", "x": 2420, "y": 1050, "w": 60, "h": 60, "layer": 12, "net": "GND", "num": "2"},
+                {"parent_id": "c_j1", "x": 2420, "y": 1150, "w": 60, "h": 60, "layer": 12, "net": "SPI_SCK", "num": "3"},
+                {"parent_id": "c_j1", "x": 2420, "y": 1250, "w": 60, "h": 60, "layer": 12, "net": "SPI_MOSI", "num": "4"},
+                {"parent_id": "c_sp1", "x": 1120, "y": 160, "w": 50, "h": 50, "layer": 12, "net": "SPK_P", "num": "1"},
+                {"parent_id": "c_sp1", "x": 1200, "y": 160, "w": 50, "h": 50, "layer": 12, "net": "SPK_N", "num": "2"},
+                {"parent_id": "c_usb1", "x": 600, "y": 180, "w": 30, "h": 50, "layer": 1, "net": "VBUS", "num": "A4"},
+                {"parent_id": "c_sw1", "x": 240, "y": 1460, "w": 40, "h": 40, "layer": 1, "net": "ESP_EN", "num": "1"},
+                {"parent_id": "c_sw2", "x": 240, "y": 1110, "w": 40, "h": 40, "layer": 1, "net": "ESP_BOOT", "num": "1"},
+                {"parent_id": "c_tf1", "x": 1750, "y": 240, "w": 30, "h": 50, "layer": 1, "net": "SD_CS", "num": "2"},
+            ],
+            "vias": [],
+            "mounting_holes": [],
+            "silk_lines": [],
+            "static_texts": [],
+            "designators": [
+                {"id": "d1", "parent_id": "c_j1", "text": "J1", "layer": 3},
+                {"id": "d2", "parent_id": "c_sp1", "text": "SP1", "layer": 3},
+                {"id": "d3", "parent_id": "c_usb1", "text": "USB1", "layer": 3},
+                {"id": "d4", "parent_id": "c_sw1", "text": "SW1", "layer": 3},
+                {"id": "d5", "parent_id": "c_sw2", "text": "SW2", "layer": 3},
+                {"id": "d6", "parent_id": "c_tf1", "text": "TF1", "layer": 3},
+            ],
+        }
+        plan = plan_silkscreen(scene)
+        self.assertTrue(plan["ok"], plan)
+        self.assertEqual(plan["pad_overlaps"], 0)
+        self.assertEqual(plan["text_overlaps"], 0)
+        texts = set(plan["annotation_texts"])
+        for expected in ("3V3", "GND", "SCK", "MOSI", "+", "-", "USB-C 5V", "RST", "BOOT", "TF CARD", "SPK", "ESP32-S3-Hub v1.0"):
+            self.assertIn(expected, texts, f"Missing expected PCB silkscreen annotation {expected!r} in {sorted(texts)}")
+
+        # Idempotent re-run when existing auto-annotations are already in static_texts
+        scene_rerun = dict(scene)
+        scene_rerun["static_texts"] = [
+            {"layer": a["layer"], "text": a["text"], "x": a["x"], "y": a["y"], "rot": a["rot"], "font_size": a["font_size"]}
+            for a in plan["annotations"]
+        ]
+        plan2 = plan_silkscreen(scene_rerun)
+        self.assertTrue(plan2["ok"], plan2)
+        self.assertEqual(set(plan2["annotation_texts"]), texts)
+
+        # Generated apply JS MUST define safeGetAll (regression fix!) and emit pcb_PrimitiveString.create
+        js = build_apply_silk_js(plan["placements"], plan["annotations"])
+        self.assertIn("const safeGetAll =", js)
+        self.assertIn("pcb_PrimitiveString.create", js)
+        self.assertIn("replaceSet", js)
+
 
 if __name__ == "__main__":
     unittest.main()

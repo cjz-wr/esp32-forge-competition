@@ -819,6 +819,7 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
                 pcb_comps[ref]["role"] = p["role"]
 
     pcb_blueprint: Dict[str, Any] = {
+        "board_title": str(circuit.get("board_title") or circuit.get("project_name") or "").strip(),
         "width_mm": width_mm,
         "height_mm": height_mm,
         "layers": layers,
@@ -828,6 +829,7 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
         "antenna_keepout_y": antenna_keepout_y,
         "mounting_holes": mounting_holes,
         "module_courtyards": list(circuit.get("module_courtyards") or []),
+        "silkscreen_labels": dict(circuit.get("silkscreen_labels") or {}),
         "components": pcb_comps,
     }
 

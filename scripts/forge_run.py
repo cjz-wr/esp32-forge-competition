@@ -231,6 +231,8 @@ def run_sch_stage(
     timings["sch_total_s"] = round(time.time() - t_stage, 2)
     aud_val = r_aud.get("parsed") or {}
     aud_sum = aud_val.get("summary") or {}
+    cmp_val = r_cmp.get("parsed") or {}
+    rec_layers = int(cmp_val.get("recommended_layers") or cmp_val.get("layers") or 2)
     elec_ok = bool(aud_sum.get("electricalErcPassed", aud_sum.get("ercPassed", False)))
     return {
         "ok": r_aud["ok"] and elec_ok,
@@ -241,10 +243,12 @@ def run_sch_stage(
         "electricalErcCount": aud_sum.get("electricalErcCount", aud_sum.get("ercCount", 0)),
         "rawErcCount": aud_sum.get("ercCount", 0),
         "ready_for_pcb": elec_ok,
+        "recommended_layers": rec_layers,
+        "layer_hint": cmp_val.get("layer_hint"),
         "page_previews": aud_val.get("page_previews") or ([aud_val["preview"]] if aud_val.get("preview") else []),
         "report": aud_val.get("report"),
         "timings": timings,
-        "next_action": f"Inspect schematic PNG(s) once; if clean, run: python scripts/forge_run.py --stage pcb --project {project_dir} --session {session}",
+        "next_action": f"Inspect schematic PNG(s) once; if clean, run: python scripts/forge_run.py --stage pcb --project {project_dir} --session {session} --layers {rec_layers}",
     }
 
 
@@ -337,10 +341,12 @@ def run_pcb_stage(
     timings["pcb_total_s"] = round(time.time() - t_stage, 2)
 
     rt_val = r_rt.get("parsed") or {}
+    ap_val = r_ap.get("parsed") or {}
     aud_val = r_aud.get("parsed") or {}
     aud_sum = aud_val.get("summary") or {}
     auto_val = r_auto.get("parsed") or {}
-    return {
+    silk_val = ap_val.get("bitmap_silkscreen") or {}
+    out_pcb: Dict[str, Any] = {
         "ok": bool(r_aud["ok"] and aud_sum.get("drcPassed") and rt_val.get("passed")),
         "stage": "pcb",
         "layers": layers,
@@ -349,6 +355,12 @@ def run_pcb_stage(
         "route_passed": bool(rt_val.get("passed")),
         "failed_connections_count": len(rt_val.get("failed_connections") or []),
         "failed_connections_sample": (rt_val.get("failed_connections") or [])[:12],
+        "silkscreen": {
+            "ok": silk_val.get("ok"),
+            "designators_applied": silk_val.get("applied", 0),
+            "annotations_created": silk_val.get("annotations_created", 0),
+            "annotation_texts": (silk_val.get("annotation_texts") or [])[:30],
+        },
         "drcPassed": bool(aud_sum.get("drcPassed")),
         "drcCount": aud_sum.get("drcCount", 0),
         "drcDetails": (aud_sum.get("drcDetails") or [])[:5],
@@ -357,6 +369,10 @@ def run_pcb_stage(
         "report": aud_val.get("report"),
         "timings": timings,
     }
+    for fk in ("blocker_components", "recommended_action", "next_fix_cmd", "fix_note"):
+        if fk in rt_val:
+            out_pcb[fk] = rt_val[fk]
+    return out_pcb
 
 
 def main(argv: Optional[List[str]] = None) -> int:

@@ -42,6 +42,137 @@ GRID_RES_MIL = 5.0  # 5 mil (~0.127mm) bitmap resolution
 FONT_TIERS_CONN = [(36.0, 5.5), (30.0, 5.0), (25.0, 4.5)]
 FONT_TIERS_IC = [(30.0, 5.0), (26.0, 4.8), (22.0, 4.5)]
 FONT_TIERS_PASSIVE = [(26.0, 4.8), (22.0, 4.5)]
+FONT_TIERS_PIN_LABEL = [(28.0, 5.0), (24.0, 4.5)]
+FONT_TIERS_FUNC_LABEL = [(34.0, 5.5), (28.0, 5.0), (24.0, 4.5)]
+FONT_TIERS_TITLE = [(52.0, 8.0), (42.0, 6.5), (34.0, 5.5)]
+
+
+def _shorten_pin_net(net: str, *, two_pin_polar: bool = False) -> Optional[str]:
+    """Convert raw schematic net name into a crisp <=6-char hardware silkscreen pin label."""
+    raw = str(net or "").strip()
+    if not raw or raw.upper() in ("NC", "N/C", "UNCONNECTED"):
+        return None
+    up = raw.upper()
+    if up in ("GND", "AGND", "PGND", "DGND", "VSS", "GND_ISO", "ISO_GND"):
+        return "-" if two_pin_polar else "GND"
+    if two_pin_polar:
+        if any(up.endswith(s) for s in ("_N", "_MINUS", "_NEG")) or up in ("BAT_N", "VBAT_N", "SPK_N", "VON", "OUT_N"):
+            return "-"
+        if any(up.endswith(s) for s in ("_P", "_PLUS", "_POS")) or up in ("BAT_P", "VBAT", "VBAT_P", "VBAT_SW", "SPK_P", "VOP", "OUT_P", "VBUS", "VBUS_5V", "+5V", "5V", "VIN"):
+            return "+"
+    exact_map = {
+        "+3V3": "3V3", "3V3": "3V3", "3.3V": "3V3", "VDD_3V3": "3V3", "VCC_3V3": "3V3", "VDD": "3V3",
+        "+5V": "5V", "5V": "5V", "VBUS": "5V", "VBUS_5V": "5V", "VCC_5V": "5V", "VSYS": "VSYS",
+        "+12V": "12V", "12V": "12V", "+24V": "24V", "24V": "24V", "VIN": "VIN", "VBAT": "BAT", "VBAT_SW": "BAT",
+        "RS485_A": "A", "485_A": "A", "RS485_B": "B", "485_B": "B", "CANH": "CANH", "CANL": "CANL",
+        "I2C_SDA": "SDA", "I2C_SCL": "SCL", "SDA": "SDA", "SCL": "SCL",
+        "UART0_TX": "TX", "UART0_TXD": "TX", "UART_TX": "TX", "TXD": "TX", "TX": "TX",
+        "UART0_RX": "RX", "UART0_RXD": "RX", "UART_RX": "RX", "RXD": "RX", "RX": "RX",
+        "SPI_SCK": "SCK", "LCD_SCK": "SCK", "TFT_SCK": "SCK", "SD_SCK": "SCK", "SCLK": "SCK", "SCK": "SCK",
+        "SPI_MOSI": "MOSI", "LCD_MOSI": "MOSI", "TFT_MOSI": "MOSI", "SD_MOSI": "MOSI", "MOSI": "MOSI",
+        "SPI_MISO": "MISO", "SD_MISO": "MISO", "MISO": "MISO",
+        "LCD_RST": "RST", "TFT_RST": "RST", "RST": "RST", "RESET": "RST", "ESP_EN": "EN", "CHIP_EN": "EN",
+        "LCD_DC": "DC", "TFT_DC": "DC", "DC": "DC",
+        "LCD_CS": "CS", "TFT_CS": "CS", "SD_CS": "CS", "CS": "CS",
+        "LCD_BL": "BL", "TFT_BL": "BL", "TFT_BLK": "BL", "BL_PWM": "BL", "BLK": "BL",
+        "I2S_BCLK": "BCLK", "BCLK": "BCLK", "I2S_LRCK": "LRCK", "I2S_WS": "LRCK", "LRCK": "LRCK",
+        "I2S_DOUT": "DIN", "I2S_SD": "DIN", "SDATA": "DIN",
+        "SPK_P": "SP+", "SPK_N": "SP-",
+    }
+    if up in exact_map:
+        return exact_map[up]
+    m_touch = re.match(r"^(?:TOUCH|TP|T)_?(\d+)$", up)
+    if m_touch:
+        return f"T{m_touch.group(1)}"
+    m_gpio = re.match(r"^(?:GP)?IO_?(\d+)$", up)
+    if m_gpio:
+        return f"IO{m_gpio.group(1)}"
+    # Strip common bus prefixes for clean compact silkscreen
+    cleaned = re.sub(r"^(?:ESP_|MCU_|LCD_|TFT_|SPI_|I2C_|UART\d?_|I2S_|SD_|TF_|EXT_|HDR_|USER_)", "", up)
+    cleaned = re.sub(r"[^A-Z0-9+\-]", "", cleaned)
+    return cleaned[:5] if cleaned else None
+
+
+def _infer_interface_callout(des: str, nets: List[str], custom_labels: Dict[str, str]) -> Optional[str]:
+    """Infer crisp human-readable functional silkscreen callout for connectors, switches, and status LEDs."""
+    du = str(des or "").strip().upper()
+    if not du:
+        return None
+    if du in custom_labels:
+        return str(custom_labels[du]).strip()[:16] or None
+    for k, v in custom_labels.items():
+        if str(k).strip().upper() == du:
+            return str(v).strip()[:16] or None
+    net_blob = " ".join(str(n or "").upper() for n in nets)
+    if du.startswith("USB"):
+        return "USB-C 5V"
+    if du.startswith(("TF", "SD")):
+        return "TF CARD"
+    if du.startswith("SP") or "SPK" in du or "SPK_P" in net_blob:
+        return "SPK"
+    if du.startswith("BT") or "BAT" in du or ("VBAT" in net_blob and du.startswith(("J", "CN", "CON"))):
+        return "BAT"
+    if "FPC" in du:
+        return "LCD FPC" if any(t in net_blob for t in ("LCD", "TFT", "MIPI", "SPI", "BL")) else "FPC"
+    if "ETH" in du or du.startswith("RJ"):
+        return "ETH"
+    if "485" in du or "RS485" in net_blob:
+        return "RS485"
+    if "TOUCH" in du or "TOUCH1" in net_blob:
+        return "TOUCH"
+    if "LCD" in du or "TFT" in du or ("LCD_DC" in net_blob and du.startswith(("J", "P", "H"))):
+        return "LCD"
+    if du.startswith(("SW", "KEY", "BTN")):
+        if any(t in net_blob for t in ("ESP_EN", "CHIP_EN", "RESET", "RST")):
+            return "RST"
+        if any(t in net_blob for t in ("BOOT", "IO0", "GPIO0", "IO9")):
+            return "BOOT"
+        if any(t in net_blob for t in ("VBAT", "VSYS", "PWR", "VBUS")):
+            return "PWR"
+        return "KEY"
+    if du.startswith("LED"):
+        if any(t in net_blob for t in ("CHRG", "CHG")):
+            return "CHG"
+        if any(t in net_blob for t in ("STDBY", "DONE", "FULL")):
+            return "FULL"
+        if any(t in net_blob for t in ("+3V3", "3V3", "+5V", "VBUS", "PWR")) and not any(t in net_blob for t in ("IO", "STAT", "USR", "LED_")):
+            return "PWR"
+        return "STAT"
+    return None
+
+
+def _place_annotation_on_grid(
+    grid: OccupancyBitmap,
+    label_id: int,
+    text: str,
+    cands: List[Tuple[float, float, int, float]],
+    tiers: List[Tuple[float, float]],
+    layer: int,
+    *,
+    edge_margin_mil: float = 24.0,
+) -> Optional[Dict[str, Any]]:
+    """Try placing a functional annotation string at the best 0-overlap bitmap pose."""
+    ordered = sorted(cands, key=lambda x: x[3])
+    for tier_idx, (fs, lw) in enumerate(tiers):
+        for tx, ty, rot, _ in ordered:
+            tw, th = _text_dims_mil(text, fs, rot)
+            bx0, by0, bx1, by1 = tx - tw * 0.5, ty - th * 0.5, tx + tw * 0.5, ty + th * 0.5
+            hard_ok, blockers = grid.check_box(bx0, by0, bx1, by1, edge_margin_mil=edge_margin_mil)
+            if hard_ok and not blockers:
+                grid.stamp_label(label_id, bx0 - 3.0, by0 - 3.0, bx1 + 3.0, by1 + 3.0)
+                return {
+                    "text": text,
+                    "layer": layer,
+                    "x": round(tx, 1),
+                    "y": round(ty, 1),
+                    "rot": rot,
+                    "font_size": fs,
+                    "line_width": lw,
+                    "align_mode": 4,
+                    "box": [round(bx0 - 3.0, 1), round(by0 - 3.0, 1), round(bx1 + 3.0, 1), round(by1 + 3.0, 1)],
+                    "tier": tier_idx,
+                }
+    return None
 
 
 class OccupancyBitmap:
@@ -262,20 +393,189 @@ def plan_silkscreen(board_data: Dict[str, Any]) -> Dict[str, Any]:
             half_w=hw,
         )
 
-    # 6. Stamp static silkscreen strings (board title, port names, version text)
+    # 6. Pre-collect pads by parent component so we can infer crisp functional PCB annotations
+    pads_by_parent: Dict[str, List[Dict[str, Any]]] = {}
+    for p in board_data.get("pads", []):
+        pid = str(p.get("parent_id", "")).strip()
+        if pid:
+            pads_by_parent.setdefault(pid, []).append(p)
+    comp_des_by_id: Dict[str, str] = {
+        str(c.get("id", "")).strip(): str(c.get("des", "")).strip()
+        for c in board_data.get("components", [])
+        if str(c.get("id", "")).strip()
+    }
+    custom_labels: Dict[str, str] = dict(board_data.get("silkscreen_labels") or {})
+    auto_annotate = bool(board_data.get("auto_annotate", True))
+    board_title = str(board_data.get("board_title") or board_data.get("project_name") or "").strip()
+    if board_title:
+        # Sanitize to clean ASCII silkscreen title (vector font crispness) + version suffix if absent
+        clean_title = re.sub(r"[^A-Za-z0-9_\-\.\s]", "", board_title).strip()
+        if clean_title:
+            if not re.search(r"v\d", clean_title, re.IGNORECASE):
+                clean_title = f"{clean_title} v1.0"
+            board_title = clean_title[:28]
+        else:
+            board_title = ""
+
+    # Pre-compute the set of auto-annotation texts so re-running is 100% idempotent (old auto strings don't block new ones!)
+    planned_auto_texts: set = set()
+    if auto_annotate:
+        if board_title:
+            planned_auto_texts.add(board_title)
+        for cid, des in comp_des_by_id.items():
+            cpads = pads_by_parent.get(cid, [])
+            nets_c = [str(p.get("net", "") or "") for p in cpads]
+            co = _infer_interface_callout(des, nets_c, custom_labels)
+            if co:
+                planned_auto_texts.add(co)
+            if len(cpads) >= 2:
+                two_pol = len(cpads) == 2 and (des.upper().startswith(("BT", "SP", "DC", "PWR")) or any(k in des.upper() for k in ("BAT", "SPK", "PWR")))
+                for p in cpads:
+                    lbl = _shorten_pin_net(str(p.get("net", "") or ""), two_pin_polar=two_pol)
+                    if lbl:
+                        planned_auto_texts.add(lbl)
+
+    # Stamp user-authored static silkscreen strings (skip previous auto-managed annotations so re-run is idempotent!)
     for st in board_data.get("static_texts", []):
         slay = int(st.get("layer", 3))
         if slay not in grids:
             continue
         txt = str(st.get("text", "")).strip()
-        if not txt:
+        if not txt or (auto_annotate and txt in planned_auto_texts):
             continue
         fs = float(st.get("font_size", 40.0))
         rot = int(round(float(st.get("rot", 0.0)))) % 360
         tw, th = _text_dims_mil(txt, fs, rot)
         sx, sy = float(st.get("x", 0.0)), float(st.get("y", 0.0))
-        # Static strings in JLCEDA can be left-bottom anchored; pad conservatively around anchor
-        grids[slay].stamp_hard_rect(sx - 6.0, sy - th * 0.5 - 6.0, sx + tw + 6.0, sy + th * 0.5 + 6.0)
+        grids[slay].stamp_hard_rect(sx - tw * 0.5 - 6.0, sy - th * 0.5 - 6.0, sx + tw * 0.5 + 6.0, sy + th * 0.5 + 6.0)
+
+    # 6b. Place production-grade functional silkscreen annotations BEFORE passive designators!
+    #     (1) Pin-by-pin header / terminal / polarity labels (3V3, GND, SCK, MOSI, +, -)
+    #     (2) Interface / switch / LED function callouts (USB-C 5V, RST, BOOT, PWR, TF CARD, SPK, BAT)
+    #     (3) Board title & version string (Top open pocket or Bottom mirrored silkscreen!)
+    annotations: List[Dict[str, Any]] = []
+    ann_id_seq = 50000
+    if auto_annotate:
+        # (1) Pin-by-pin labels for headers, terminal blocks, and 2-pin speaker/battery/power jacks (pitch >= 65mil)
+        for cid, des in sorted(comp_des_by_id.items(), key=lambda kv: kv[1]):
+            du = des.upper()
+            if not du.startswith(("J", "P", "H", "CON", "CN", "SP", "BT", "JP")) or "FPC" in du:
+                continue
+            cpads = pads_by_parent.get(cid, [])
+            if not (2 <= len(cpads) <= 24):
+                continue
+            # Verify nearest-neighbor pad pitch >= 65mil (~1.65mm, e.g. PH2.0 / 2.54mm header / 3.5mm screw terminal)
+            min_pitch = 9999.0
+            for i_p in range(len(cpads)):
+                for j_p in range(i_p + 1, len(cpads)):
+                    d_p = math.hypot(float(cpads[i_p]["x"]) - float(cpads[j_p]["x"]), float(cpads[i_p]["y"]) - float(cpads[j_p]["y"]))
+                    if d_p > 5.0:
+                        min_pitch = min(min_pitch, d_p)
+            if min_pitch < 65.0:
+                continue
+            slay = comp_layer_by_id.get(cid, 3)
+            cb = comp_box_by_id.get(cid)
+            if not cb:
+                continue
+            xs = [float(p["x"]) for p in cpads]
+            ys = [float(p["y"]) for p in cpads]
+            is_vertical_row = (max(ys) - min(ys)) >= (max(xs) - min(xs))
+            two_pol = len(cpads) == 2 and (du.startswith(("BT", "SP", "DC", "PWR")) or any(k in du for k in ("BAT", "SPK", "PWR")))
+            mid_x, mid_y = (cb[0] + cb[2]) * 0.5, (cb[1] + cb[3]) * 0.5
+            # Prefer board-inward side so labels never clip off the board edge!
+            inward_x = -1.0 if mid_x > bw * 0.5 else 1.0
+            inward_y = -1.0 if mid_y > bh * 0.5 else 1.0
+            for p in cpads:
+                lbl = _shorten_pin_net(str(p.get("net", "") or ""), two_pin_polar=two_pol)
+                if not lbl:
+                    continue
+                px, py = float(p["x"]), float(p["y"])
+                phw = max(14.0, float(p.get("w", 30.0)) * 0.5)
+                phh = max(14.0, float(p.get("h", 30.0)) * 0.5)
+                tw_est, th_est = _text_dims_mil(lbl, 26.0, 0)
+                cands_pin: List[Tuple[float, float, int, float]] = []
+                if is_vertical_row:
+                    # Place horizontally (0 deg) cleanly aligned along the inward side of the vertical header
+                    for side_sgn, pen in ((inward_x, 0.0), (-inward_x, 12.0)):
+                        base_edge = cb[0] if side_sgn < 0 else cb[2]
+                        for gap in (18.0, 32.0, 48.0):
+                            tx = base_edge + side_sgn * (tw_est * 0.5 + gap)
+                            cands_pin.append((tx, py, 0, pen + gap * 0.2))
+                else:
+                    # Horizontal header: try 90 deg upright above/below each pin, or 0 deg for 1-2 char labels (+/-)
+                    rots_try = (0, 90) if len(lbl) <= 2 else (90, 0)
+                    for side_sgn, pen in ((inward_y, 0.0), (-inward_y, 12.0)):
+                        base_edge = cb[1] if side_sgn < 0 else cb[3]
+                        for r_idx, rot_p in enumerate(rots_try):
+                            tw_r, th_r = _text_dims_mil(lbl, 26.0, rot_p)
+                            for gap in (18.0, 32.0, 48.0):
+                                ty = base_edge + side_sgn * (th_r * 0.5 + gap)
+                                cands_pin.append((px, ty, rot_p, pen + r_idx * 4.0 + gap * 0.2))
+                rec_a = _place_annotation_on_grid(
+                    grids[slay], ann_id_seq, lbl, cands_pin, FONT_TIERS_PIN_LABEL, slay
+                )
+                if rec_a:
+                    rec_a["kind"] = "pin_label"
+                    rec_a["ref"] = des
+                    annotations.append(rec_a)
+                    ann_id_seq += 1
+
+        # (2) Interface / switch / status-LED function callouts (USB-C 5V, RST, BOOT, PWR, TF CARD, SPK, BAT, LCD FPC)
+        for cid, des in sorted(comp_des_by_id.items(), key=lambda kv: kv[1]):
+            cpads = pads_by_parent.get(cid, [])
+            nets_c = [str(p.get("net", "") or "") for p in cpads]
+            callout = _infer_interface_callout(des, nets_c, custom_labels)
+            if not callout:
+                continue
+            cb = comp_box_by_id.get(cid)
+            if not cb:
+                continue
+            slay = comp_layer_by_id.get(cid, 3)
+            mid_x, mid_y = (cb[0] + cb[2]) * 0.5, (cb[1] + cb[3]) * 0.5
+            inward_side = (
+                "bottom" if mid_y > bh * 0.72 else ("top" if mid_y < bh * 0.28 else ("left" if mid_x > bw * 0.65 else "right"))
+            )
+            cands_func: List[Tuple[float, float, int, float]] = []
+            for rot_f, rpen in ((0, 0.0), (90, 10.0)):
+                tw_f, th_f = _text_dims_mil(callout, 30.0, rot_f)
+                for tx, ty, bcost, _ in _generate_candidates(cb, tw_f, th_f, preferred_side=inward_side):
+                    cands_func.append((tx, ty, rot_f, bcost + rpen))
+            rec_f = _place_annotation_on_grid(
+                grids[slay], ann_id_seq, callout, cands_func, FONT_TIERS_FUNC_LABEL, slay
+            )
+            if rec_f:
+                rec_f["kind"] = "interface_callout"
+                rec_f["ref"] = des
+                annotations.append(rec_f)
+                ann_id_seq += 1
+
+        # (3) Board title & version silkscreen (prefer open Top Silk pocket below antenna keepout, else Bottom Silk mirrored!)
+        if board_title:
+            ant_y = float(board_data.get("antenna_keepout_y") or bh)
+            top_y_max = min(bh - 140.0, ant_y - 80.0) if ant_y < bh - 100.0 else (bh - 140.0)
+            cands_top: List[Tuple[float, float, int, float]] = []
+            for fy in (0.08, 0.14, 0.86, 0.50, 0.26, 0.72):
+                ty = max(140.0, min(top_y_max, bh * fy))
+                for fx in (0.50, 0.35, 0.65, 0.25, 0.75):
+                    tx = max(240.0, min(bw - 240.0, bw * fx))
+                    cands_top.append((tx, ty, 0, abs(fx - 0.5) * 40.0 + (0.0 if fy in (0.08, 0.14) else 15.0)))
+            rec_t = _place_annotation_on_grid(
+                grids[3], ann_id_seq, board_title, cands_top, FONT_TIERS_TITLE, 3, edge_margin_mil=35.0
+            )
+            if rec_t is None:
+                # Bottom silkscreen (layer 4, mirrored) almost always has wide-open unobstructed real estate!
+                cands_bot = [
+                    (bw * fx, bh * fy, 0, abs(fx - 0.5) * 30.0 + abs(fy - 0.5) * 20.0)
+                    for fy in (0.50, 0.35, 0.65, 0.22, 0.78)
+                    for fx in (0.50, 0.35, 0.65)
+                ]
+                rec_t = _place_annotation_on_grid(
+                    grids[4], ann_id_seq, board_title, cands_bot, FONT_TIERS_TITLE, 4, edge_margin_mil=35.0
+                )
+            if rec_t:
+                rec_t["kind"] = "board_title"
+                annotations.append(rec_t)
+                ann_id_seq += 1
 
     # 7. Prepare designators sorted by difficulty (large & crowded components FIRST)
     raw_desigs = board_data.get("designators", [])
@@ -457,10 +757,13 @@ def plan_silkscreen(board_data: Dict[str, Any]) -> Dict[str, Any]:
         clean = {k: v for k, v in rec.items() if not k.startswith("_")}
         placements.append(clean)
 
+    clean_annotations = [{k: v for k, v in a.items() if not k.startswith("_")} for a in annotations]
     return {
         "ok": len(unplaced) == 0,
         "total": len(ordered),
         "moved": len(placements),
+        "annotations_planned": len(clean_annotations),
+        "annotation_texts": [a["text"] for a in clean_annotations],
         "ripup_relocations": ripup_count,
         "pad_overlaps": 0,
         "via_overlaps": 0,
@@ -469,6 +772,7 @@ def plan_silkscreen(board_data: Dict[str, Any]) -> Dict[str, Any]:
         "unplaced_count": len(unplaced),
         "unplaced": unplaced,
         "placements": placements,
+        "annotations": clean_annotations,
     }
 
 
@@ -514,7 +818,9 @@ for (const p of (allPads || [])) {
   const h = (Array.isArray(s) && s.length >= 3) ? (Number(s[2]) || 24) : 24;
   const layer = Number(p.getState_Layer ? p.getState_Layer() : 1);
   const pid = String(p.getState_ParentPrimitiveId ? p.getState_ParentPrimitiveId() : '');
-  pads.push({ x, y, w, h, layer, parent_id: pid });
+  const net = String(p.getState_Net ? (p.getState_Net() || '') : '');
+  const num = String(p.getState_Number ? (p.getState_Number() || '') : '');
+  pads.push({ x, y, w, h, layer, parent_id: pid, net, num });
   if (pid) {
     compPads[pid] = compPads[pid] || [Infinity, Infinity, -Infinity, -Infinity];
     compPads[pid][0] = Math.min(compPads[pid][0], x - w / 2);
@@ -533,9 +839,25 @@ for (const c of (allComps || [])) {
   const layer = Number(c.getState_Layer ? c.getState_Layer() : 1);
   const pb = compPads[cid];
   if (pb && Number.isFinite(pb[0])) {
-    components.push({ id: cid, des, layer, pad_bbox: pb, body_bbox: pb });
+    let bb = pb;
+    if (cid && eda.pcb_Primitive && typeof eda.pcb_Primitive.getPrimitivesBBox === 'function') {
+      try {
+        const gbb = await eda.pcb_Primitive.getPrimitivesBBox([cid]);
+        if (gbb && Number.isFinite(gbb.minX) && Number.isFinite(gbb.maxX) && (gbb.maxX - gbb.minX) <= 1800 && (gbb.maxY - gbb.minY) <= 1800) {
+          bb = [Math.min(pb[0], gbb.minX), Math.min(pb[1], gbb.minY), Math.max(pb[2], gbb.maxX), Math.max(pb[3], gbb.maxY)];
+        }
+      } catch (e) {}
+    }
+    components.push({ id: cid, des, layer, pad_bbox: pb, body_bbox: bb });
   }
 }
+let projName = '';
+try {
+  if (eda.dmt_Project && typeof eda.dmt_Project.getCurrentProjectInfo === 'function') {
+    const pinfo = await eda.dmt_Project.getCurrentProjectInfo().catch(() => null);
+    projName = String((pinfo && (pinfo.friendlyName || pinfo.name)) || '');
+  }
+} catch (e) {}
 const allHoles = await safeGetAll(eda.pcb_PrimitiveHole);
 for (const h of (allHoles || [])) {
   if (!h) continue;
@@ -574,14 +896,20 @@ for (const a of (allAttrs || [])) {
     rot: Number(a.getState_Rotation ? a.getState_Rotation() : 0),
   });
 }
-return { board_w: bw, board_h: bh, components, pads, vias, mounting_holes: mountingHoles, silk_lines: silkLines, static_texts: staticTexts, designators };
+return { board_w: bw, board_h: bh, project_name: projName, components, pads, vias, mounting_holes: mountingHoles, silk_lines: silkLines, static_texts: staticTexts, designators };
 """.strip()
 
 
-def build_apply_silk_js(placements: List[Dict[str, Any]]) -> str:
+def build_apply_silk_js(
+    placements: List[Dict[str, Any]],
+    annotations: Optional[List[Dict[str, Any]]] = None,
+) -> str:
     cfg_json = json.dumps(placements, ensure_ascii=False)
+    ann_json = json.dumps(annotations or [], ensure_ascii=False)
     return f"""
+const safeGetAll = async (api) => (api && typeof api.getAll === 'function') ? ((await api.getAll().catch(() => [])) || []) : [];
 const plan = {cfg_json};
+const annotations = {ann_json};
 const byId = new Map();
 const byParent = new Map();
 for (const p of plan) {{
@@ -590,6 +918,7 @@ for (const p of plan) {{
 }}
 const allAttrs = await safeGetAll(eda.pcb_PrimitiveAttribute);
 let applied = 0;
+let annotationsCreated = 0;
 const errs = [];
 for (const a of (allAttrs || [])) {{
   if (!a) continue;
@@ -611,12 +940,67 @@ for (const a of (allAttrs || [])) {{
     errs.push((p.text || aid) + ': ' + (e && e.message ? e.message : String(e)));
   }}
 }}
+if (annotations.length && eda.pcb_PrimitiveString && typeof eda.pcb_PrimitiveString.create === 'function') {{
+  // Idempotently replace previously auto-placed annotations matching the new texts
+  const replaceSet = new Set(annotations.map(a => String(a.text || '').trim()));
+  const oldStrings = await safeGetAll(eda.pcb_PrimitiveString);
+  const delIds = [];
+  for (const s of (oldStrings || [])) {{
+    if (!s) continue;
+    const txt = String(s.getState_Text ? s.getState_Text() : '').trim();
+    const sid = s.getState_PrimitiveId ? s.getState_PrimitiveId() : null;
+    if (sid && replaceSet.has(txt)) delIds.push(sid);
+  }}
+  if (delIds.length && typeof eda.pcb_PrimitiveString.delete === 'function') {{
+    for (let k = 0; k < delIds.length; k += 40) {{
+      await eda.pcb_PrimitiveString.delete(delIds.slice(k, k + 40)).catch(() => {{}});
+    }}
+  }}
+  let fontName = 'default';
+  try {{
+    if (eda.sys_FontManager && typeof eda.sys_FontManager.getFontsList === 'function') {{
+      const fl = await eda.sys_FontManager.getFontsList().catch(() => null);
+      if (Array.isArray(fl) && fl.length && !fl.includes('default')) fontName = String(fl[0]);
+    }}
+  }} catch (e) {{}}
+  for (const ann of annotations) {{
+    try {{
+      const lay = Number(ann.layer || 3);
+      await eda.pcb_PrimitiveString.create(
+        lay,
+        Math.round(Number(ann.x || 0)),
+        Math.round(Number(ann.y || 0)),
+        String(ann.text || ''),
+        fontName,
+        Number(ann.font_size || 28),
+        Number(ann.line_width || 5),
+        Number(ann.align_mode ?? 4),
+        Number(ann.rot || 0),
+        false,
+        0,
+        lay === 4,
+        false
+      );
+      annotationsCreated++;
+    }} catch (e) {{
+      errs.push('ann ' + String(ann.text || '') + ': ' + (e && e.message ? e.message : String(e)));
+    }}
+  }}
+}}
 await eda.pcb_Document.save().catch(() => {{}});
-return {{ ok: errs.length === 0, applied, errs: errs.slice(0, 20) }};
+return {{ ok: errs.length === 0, applied, annotationsCreated, errs: errs.slice(0, 20) }};
 """.strip()
 
 
-def fix_live_silkscreen(session_id: str, *, out_path: Optional[Path] = None, timeout_ms: int = 90000) -> Dict[str, Any]:
+def fix_live_silkscreen(
+    session_id: str,
+    *,
+    out_path: Optional[Path] = None,
+    timeout_ms: int = 90000,
+    board_title: Optional[str] = None,
+    silkscreen_labels: Optional[Dict[str, str]] = None,
+    auto_annotate: bool = True,
+) -> Dict[str, Any]:
     from eda_bridge import invoke_js_body  # noqa: E402
 
     r_dump = invoke_js_body(session_id, DUMP_SILK_SCENE_JS, timeout_ms=timeout_ms)
@@ -624,15 +1008,22 @@ def fix_live_silkscreen(session_id: str, *, out_path: Optional[Path] = None, tim
     if not r_dump.get("ok") or not isinstance(scene, dict):
         return {"ok": False, "stage": "dump_silk_scene", "detail": r_dump}
 
+    if board_title:
+        scene["board_title"] = board_title
+    if silkscreen_labels:
+        scene["silkscreen_labels"] = silkscreen_labels
+    scene["auto_annotate"] = auto_annotate
+
     plan = plan_silkscreen(scene)
-    js_apply = build_apply_silk_js(plan["placements"])
+    js_apply = build_apply_silk_js(plan["placements"], plan.get("annotations"))
     r_app = invoke_js_body(session_id, js_apply, timeout_ms=timeout_ms)
     aval = (r_app.get("parsed") or {}).get("value") if isinstance(r_app.get("parsed"), dict) else None
     report = {
         "ok": bool(plan["ok"] and r_app.get("ok") and isinstance(aval, dict) and aval.get("ok")),
         "applied": (aval or {}).get("applied", 0) if isinstance(aval, dict) else 0,
+        "annotations_created": (aval or {}).get("annotationsCreated", 0) if isinstance(aval, dict) else 0,
         "apply_errors": (aval or {}).get("errs", []) if isinstance(aval, dict) else [],
-        **{k: v for k, v in plan.items() if k != "placements"},
+        **{k: v for k, v in plan.items() if k not in ("placements", "annotations")},
     }
     if out_path:
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -648,9 +1039,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_plan.add_argument("--in", dest="inp", required=True, help="Scene JSON path")
     p_plan.add_argument("--out", help="Optional output plan JSON path")
 
-    p_fix = sub.add_parser("fix", help="Live 1-shot bitmap auto-silkscreen cleanup on active JLCEDA PCB")
+    p_fix = sub.add_parser("fix", help="Live 1-shot bitmap auto-silkscreen cleanup + functional annotations on active JLCEDA PCB")
     p_fix.add_argument("--session", required=True, help="Live JLCEDA session UUID")
     p_fix.add_argument("--out", help="Optional report JSON path")
+    p_fix.add_argument("--title", help="Optional board title silkscreen override (default: project name + v1.0)")
+    p_fix.add_argument("--no-annotate", action="store_true", help="Rearrange designators only without adding functional pin/interface/title labels")
     p_fix.add_argument("--timeout", type=int, default=90000)
 
     args = parser.parse_args(argv)
@@ -660,11 +1053,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.out:
             Path(args.out).parent.mkdir(parents=True, exist_ok=True)
             Path(args.out).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        summary = {k: v for k, v in plan.items() if k != "placements"}
+        summary = {k: v for k, v in plan.items() if k not in ("placements", "annotations")}
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0 if plan.get("ok") else 1
     if args.cmd == "fix":
-        rep = fix_live_silkscreen(args.session, out_path=Path(args.out) if args.out else None, timeout_ms=args.timeout)
+        rep = fix_live_silkscreen(
+            args.session,
+            out_path=Path(args.out) if args.out else None,
+            timeout_ms=args.timeout,
+            board_title=args.title,
+            auto_annotate=not args.no_annotate,
+        )
         print(json.dumps(rep, ensure_ascii=False, indent=2))
         return 0 if rep.get("ok") else 1
     return 1

@@ -743,7 +743,22 @@ def main(argv: Optional[List[str]] = None) -> int:
                 try:
                     from pcb_silkscreen import fix_live_silkscreen  # noqa: E402
 
-                    silk_report = fix_live_silkscreen(args.session, timeout_ms=min(args.timeout, 90000))
+                    bp_board_title = None
+                    bp_silk_labels = None
+                    sib_bp = Path(args.plan).resolve().parent / "pcb_blueprint.json"
+                    if sib_bp.exists():
+                        try:
+                            bp_meta = json.loads(sib_bp.read_text(encoding="utf-8"))
+                            bp_board_title = bp_meta.get("board_title") or None
+                            bp_silk_labels = bp_meta.get("silkscreen_labels") or None
+                        except Exception:
+                            pass
+                    silk_report = fix_live_silkscreen(
+                        args.session,
+                        timeout_ms=min(args.timeout, 90000),
+                        board_title=bp_board_title,
+                        silkscreen_labels=bp_silk_labels,
+                    )
                 except Exception as exc:
                     silk_report = {"ok": False, "error": str(exc)}
             payload = {

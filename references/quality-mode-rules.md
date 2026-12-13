@@ -48,8 +48,9 @@
   - **`PCB-Q11`**：严禁信号线割裂内层 GND 参考地平面（如 `Inner1`/`Inner4`）与大面积孤立死铜；
   - **`PCB-Q12`**：BGA/DDR 高速器件需审查去耦电容密度/距离及大电流电源平面/干线宽度；
   - **`PCB-Q13`**：晶振回路最短路径/0 过孔/下方禁布 + DDR/USB/ETH 高速差分对偏斜（≤0.25mm）+ 50Ω RF 微带线检查；同步审查 `eda_bridge.py audit-live` 返回的实时 `siPiAudit`，对裸片 BGA/LPDDR 未完成原厂逐脚审图时必须如实标注风险分级。
-- **丝印防重叠强制门禁（`S001 ~ S005`）**：
-  - 全部人类可读丝印跟随用户对话语言，多针排母保留 1 对 1 短丝印；运行 `scripts/silkscreen_checker.py --auto-fix` 达 0 丝印互叠、0 压焊盘/过孔、0 器件遮挡、0 超板框、字高 ≥30mil / 线宽 ≥6mil / 禁 180° 倒置。
+- **丝印防重叠与完整功能标注强制门禁（`S001 ~ S005` + 量产丝印标注标准）**：
+  - **四类必标功能丝印（禁止只留冷冰冰的 `U1/J1/SW1` 位号！）**：① **板名与版本号**（如 `ESP32-S3-Hub v1.0`，顶层空位或底层镜像丝印）；② **全部排针/端子/电源/电池/喇叭座逐脚丝印**（`3V3/5V/GND/SCK/MOSI/TX/RX/+/-` 贴靠对应焊盘板内侧对齐，一眼可读防反插）；③ **对外接口/按键/拨动开关/状态灯功能丝印**（`USB-C 5V / RST / BOOT / PWR / TF CARD / LCD FPC / SPK / BAT / CHG / FULL`）；④ **清晰可辨的位号丝印**（可在 `circuit.json` 中通过 `"board_title"` 与 `"silkscreen_labels": {"SW1": "RST", ...}` 精确指定，缺省由 `scripts/pcb_silkscreen.py` 按真实网络自动推断并在 5mil 2D 位图上零重叠落位）。
+  - **防重叠硬门禁（`S001 ~ S005`）**：经 `scripts/pcb_silkscreen.py` + `scripts/silkscreen_checker.py` 达成 0 丝印互叠、0 压焊盘/过孔/元件本体/白框、0 超板框、正放（0°/90°，禁 180° 倒置）、字高 ≥22mil（推荐 26~36mil）/ 线宽 ≥4.5mil（推荐 5~6mil）。
 - **门禁脚本**：运行 `scripts/pcb_layout_checker.py` + `scripts/check_jlcpcb_dfm.py` + `scripts/silkscreen_checker.py` 达 **0 Error / 0 Warning**，原生 **DRC = 0 & 飞线 = 0**。
 
 ---
@@ -78,9 +79,9 @@
    - **3 秒快调闭环**：只要有任何一颗元件看着别扭（含隔离副边混放、接口偏位或拥堵），立刻用 `pcb_placer.py move-group` / 改 `pcb_blueprint.json` 并直接跑 **`pcb_builder.py layout --skip-import`**（跳过网表重导，仅需 ~3 秒，**严禁在手动微调后再跑 `pcb_placer.py auto` 把刚调好的坐标吸回覆盖！**）+ 重拍 `--stage layout`，**迭代 1~3 轮直到摆件视觉无可挑剔，才允许运行 `pcb_router.py` 连线！**
 3. **阶段 C · PCB 布线后双图 + 4 象限视觉终审（交付前必过！）**：
    - 跑完 `pcb_router.py` + `pcb_builder.py apply-route` 后，MUST 跑 `eda_bridge.py audit-live --kind pcb --stage routed` 查看 `pcb_preview.png` + `pcb_2d_preview.png` + **4 张 `pcb_2d_zoom_tl/tr/bl/br.png`**：
-   - ① 所有位号丝印在板框内、正放（禁 180° 倒置）、零压焊盘/过孔/器件外框/互叠；
+   - ① **位号与功能丝印双清零检查**：所有位号与功能标注在板框内、正放（禁 180° 倒置）、零压焊盘/过孔/器件外框/互叠；
    - ② 全板 45° 走线流畅无锐角/死铜孤岛，电源线加粗，天线净空与边界 GND 缝合孔清晰；
-   - ③ 顶底层功能丝印语言一致、与接口/极性精准对应、无裁切。
+   - ③ **功能标注齐全核验**：逐一确认板名版本号、全部排针/端子逐脚引脚名（`3V3/GND/SCK/...`）、电源/电池/喇叭极性（`+/-`）、接口与按键功能标（`USB-C 5V / RST / BOOT / PWR / TF CARD`）清晰无遗漏、无裁切；如发现漏标或局部遮挡，直接补写 `pcb_blueprint.json` 的 `silkscreen_labels` 后跑 3 秒 `python <S>/scripts/pcb_silkscreen.py fix --session <UUID>` 即刻修复。
    - 检出瑕疵即改 `pcb_blueprint.json` 并重跑直至整洁（纯文本无视觉模型导出截图后提示用户复核）。
 
 ---
