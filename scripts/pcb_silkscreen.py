@@ -1015,7 +1015,7 @@ if (annotations.length && eda.pcb_PrimitiveString && typeof eda.pcb_PrimitiveStr
         Number(ann.rot || 0),
         false,
         0,
-        false,  // JLCEDA Pro auto-mirrors Layer 4 (BottomSilkScreen) for physical bottom readability; NEVER pass lay === 4!
+        false,  // JLCEDA Pro auto-mirrors Layer 4 (BottomSilkScreen) for physical bottom readability; keep mirror=false!
         false
       );
       annotationsCreated++;
