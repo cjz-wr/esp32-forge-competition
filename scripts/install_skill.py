@@ -37,7 +37,11 @@ EXCLUDED_SCRIPTS = {"sync_competition_repo.py"}
 DSH_FAST_LANE_BANNER = """
 > [!IMPORTANT]
 > ## ⚡ DSH (DeepSeek Harness) 专属极速 5 步铁律（目标总耗时 6~8 分钟，严禁超时！）
-> 1. **绝对禁止在项目目录下手写任何一次性 `*.py` 辅助脚本，且绝对禁止修改 `<S>/scripts/*.py` 技能源码**（严禁编写 `reframe_zones.py`、`grid_relayout.py`、`_stitch*.py`、`_apply_usb.py` 等循环修补 `route_plan.json`！如遇布线剩 1~2 根未通，只用 `pcb_placer.py move-group` 挪开挡道元件或旋转细间距 IC `90°` 后跑 **`forge_run.py --stage reroute`** 保留手调坐标重布，严禁重跑 `--stage pcb` 覆盖摆件！）。
+> 1. **绝对禁止在项目目录下手写任何一次性 `*.py` 辅助脚本、禁止写 PowerShell `foreach` 暴力穷举布线循环，且绝对禁止修改 `<S>/scripts/*.py` 技能源码**！
+>    - 若 98% 已布通仅剩 **1~3 根飞线**：先看 `route_plan.json` 返回的 **`congestion_diagnosis`**（已直接列出挡路网络 `blocking_nets`、最近空过孔 `nearest_free_via_mil` 与 9×9 拥堵图），直接运行 **1 秒 AI 手术刀局部补线**（锁住 98% 已通走线、只拆重布挡路网并支持指定中转点/换层）：
+>      `python <S>/scripts/pcb_router.py --pads-json hardware/pcb_pads.json --patch-plan hardware/route_plan.json --rip-nets <挡路网> --prioritize-nets <未通网> --waypoints "<未通网>:<x_mil>,<y_mil>,L2" --out hardware/route_plan.json`
+>      通了之后直接 `pcb_builder.py apply-route`！
+>    - 若仍需微调摆件：只用 `pcb_placer.py move-group` 挪开挡道小件或旋转细间距 IC `90°` 后跑 **`forge_run.py --stage reroute`** 保留手调坐标重布，严禁重跑 `--stage pcb` 覆盖摆件！
 > 2. **全程严格折叠为 5 步，拒绝把命令拆碎成 25~40 轮思考**：
 >    - **Step 1**：简短询问用户 1 次确认档位/层数/是否要固件（默认仅硬件）。
 >    - **Step 2**：跑 1 条 `python <S>/scripts/parallel_prep.py --name "<ASCII名>" --blocks ... --out hardware/prep_report.json`（自动启独立无头会话建工程，绝不碰用户 GUI）。

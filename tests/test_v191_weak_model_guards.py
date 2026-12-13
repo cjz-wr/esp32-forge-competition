@@ -290,6 +290,64 @@ class TestV191WeakModelGuards(unittest.TestCase):
         self.assertIn("modifySchematicPageName", js_pcb)
         self.assertIn("importChanges", js_pcb)
 
+    def test_surgical_patch_waypoints_and_smart_auto_heal_neighbors(self) -> None:
+        import forge_run as fr
+        import pcb_router as pr
+
+        # 1) parse_waypoints_spec parses compact CLI syntax & JSON syntax cleanly
+        wps = pr.parse_waypoints_spec("SPI_SCK:1320,2240,L2->1720,620,L16;AMP_CTRL:1200,2180")
+        self.assertEqual(wps["SPI_SCK"], [(1320.0, 2240.0, pr.BOT), (1720.0, 620.0, pr.IN2)])
+        self.assertEqual(wps["AMP_CTRL"], [(1200.0, 2180.0, None)])
+
+        # 2) surgical_patch_route_plan locks untouched nets verbatim and routes failed net through AI waypoint!
+        pads = [
+            {"des": "R1", "num": "1", "net": "NET_LOCK", "x": 200.0, "y": 200.0, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "R2", "num": "1", "net": "NET_LOCK", "x": 800.0, "y": 200.0, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "R3", "num": "1", "net": "NET_FIX", "x": 200.0, "y": 500.0, "layer": 1, "size": ["RECT", 30, 30]},
+            {"des": "R4", "num": "1", "net": "NET_FIX", "x": 800.0, "y": 500.0, "layer": 1, "size": ["RECT", 30, 30]},
+        ]
+        # Simulate a base_plan where NET_LOCK is already routed and NET_FIX failed
+        base_plan = {
+            "passed": False,
+            "layers": 2,
+            "grid_mil": 20.0,
+            "power_width_mil": 20.0,
+            "failed_connections": ["NET_FIX: R4.1"],
+            "tracks": [{"net": "NET_LOCK", "layer": 1, "x1": 200.0, "y1": 200.0, "x2": 800.0, "y2": 200.0, "width": 8.0}],
+            "vias": [],
+        }
+        patched = pr.surgical_patch_route_plan(
+            pads,
+            base_plan,
+            board_w=1000.0,
+            board_h=900.0,
+            antenna_keepout_y=850.0,
+            prioritize_nets=["NET_FIX"],
+            net_waypoints={"NET_FIX": [(640.0, 680.0, pr.BOT), (360.0, 680.0, pr.BOT)]},
+        )
+        self.assertTrue(patched["passed"], patched)
+        self.assertEqual(patched["surgical_patch"]["failed_after"], 0)
+        # Untouched NET_LOCK track MUST remain intact verbatim!
+        lock_tracks = [t for t in patched["tracks"] if t["net"] == "NET_LOCK"]
+        self.assertEqual(len(lock_tracks), 1)
+        self.assertEqual((lock_tracks[0]["x1"], lock_tracks[0]["y1"], lock_tracks[0]["x2"], lock_tracks[0]["y2"]), (200.0, 200.0, 800.0, 200.0))
+        # NET_FIX MUST have routed through Bottom layer (layer=2) near the AI waypoint (y ~ 680)!
+        fix_bot = [t for t in patched["tracks"] if t["net"] == "NET_FIX" and t["layer"] == 2]
+        self.assertTrue(len(fix_bot) >= 1, patched["tracks"])
+
+        # 3) _nearest_movable_neighbors skips immovable U1/FPC/USB and picks closest movable small parts!
+        with tempfile.TemporaryDirectory() as td:
+            pp = Path(td) / "pcb_pads.json"
+            pp.write_text(json.dumps({"pads": [
+                {"des": "U1", "num": "20", "x": 1200.0, "y": 2400.0},
+                {"des": "USB1", "num": "1", "x": 1210.0, "y": 2380.0},
+                {"des": "C5", "num": "1", "x": 1220.0, "y": 2300.0},
+                {"des": "U11", "num": "1", "x": 1250.0, "y": 2150.0},
+                {"des": "R99", "num": "1", "x": 300.0, "y": 300.0},
+            ]}), encoding="utf-8")
+            nbrs = fr._nearest_movable_neighbors(pp, ["SPI_SCK: U1.20"], ("USB", "J", "ETH", "RJ", "TF", "SD", "SW", "BT", "SP"))
+            self.assertEqual(nbrs, ["C5", "U11"])
+
 
 if __name__ == "__main__":
     unittest.main()

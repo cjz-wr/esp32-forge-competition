@@ -283,8 +283,55 @@ def run_sch_stage(
 
 
 def _route_hints(report: Dict[str, Any]) -> Dict[str, Any]:
-    keys = ("blocker_components", "recommended_action", "next_fix_cmd", "fix_note")
+    keys = ("blocker_components", "recommended_action", "next_fix_cmd", "fix_note", "congestion_diagnosis", "surgical_patch")
     return {key: report[key] for key in keys if key in report}
+
+
+def _nearest_movable_neighbors(
+    pads_path: Path,
+    failed_connections: List[str],
+    edge_prefixes: Tuple[str, ...],
+) -> List[str]:
+    """When the blocked pad belongs to an immovable edge module (e.g. U1 ESP32-WROOM or FPC1),
+    find the nearest 2 movable interior components (R*/C*/L*/Q*/D*/U2+) crowding that pad so
+    --auto-heal opens a real fanout corridor instead of shoving U1 off the board edge!"""
+    if not pads_path.exists() or not failed_connections:
+        return []
+    try:
+        raw = json.loads(pads_path.read_text(encoding="utf-8"))
+        payload = raw["parsed"]["value"] if "parsed" in raw and isinstance(raw["parsed"], dict) else raw
+        pads = payload.get("pads") or []
+    except Exception:
+        return []
+    pad_xy: Dict[str, Tuple[float, float]] = {}
+    comp_pts: Dict[str, List[Tuple[float, float]]] = {}
+    for p in pads:
+        des = str(p.get("des") or "")
+        num = str(p.get("num") or "")
+        if not des:
+            continue
+        xy = (float(p.get("x", 0.0)), float(p.get("y", 0.0)))
+        pad_xy[f"{des}.{num}"] = xy
+        comp_pts.setdefault(des, []).append(xy)
+    fail_pts: List[Tuple[float, float]] = []
+    for fc in failed_connections[:4]:
+        tag = fc.split(":", 1)[1].strip() if ":" in fc else ""
+        if tag in pad_xy:
+            fail_pts.append(pad_xy[tag])
+    if not fail_pts:
+        return []
+    scored: List[Tuple[float, str]] = []
+    for des, pts in comp_pts.items():
+        du = des.upper()
+        if du == "U1" or du.startswith(edge_prefixes) or du.startswith(("MH", "FPC", "LCD")):
+            continue
+        cx = sum(x for x, _ in pts) / len(pts)
+        cy = sum(y for _, y in pts) / len(pts)
+        min_d = min(((cx - fx) ** 2 + (cy - fy) ** 2) ** 0.5 for fx, fy in fail_pts)
+        if min_d <= 550.0:  # within ~14mm of failing pad
+            scored.append((min_d, des))
+    scored.sort()
+    return [des for _, des in scored[:2]]
 
 
 def _needs_netlist_resync(hw: Path, pads_path: Path, reports_dir: Path) -> bool:
@@ -573,25 +620,52 @@ def run_pcb_stage(
         if not isinstance(rt_val, dict):
             rt_val = {}
 
-        # 4b. Bounded Safe Auto-Heal Loop (--auto-heal): nudge movable blocker parts 2-3.5mm & re-route (never edits netlist/parts/layers; rolls back if worse!)
+        # 4b. Bounded Safe Auto-Heal Loop (--auto-heal):
+        # Step 1: Try <2s AI-Guided Surgical Patch (--patch-plan --auto-rip) before moving any parts!
+        if (
+            auto_heal
+            and not rt_val.get("passed")
+            and route_path.exists()
+            and 0 < len(rt_val.get("failed_connections") or []) <= 4
+            and rt_val.get("recommended_action") == "surgical_patch"
+        ):
+            best_failed_sp = len(rt_val.get("failed_connections") or [])
+            best_route_sp = route_path.read_bytes()
+            r_sp = _run_step(
+                "auto_heal_surgical_patch",
+                [py, str(SCRIPT_DIR / "pcb_router.py"), "--pads-json", str(pads_path), "--patch-plan", str(route_path), "--auto-rip", "--out", str(route_path), "--layers", str(layers)],
+                timeout_s=90,
+            )
+            timings["auto_heal_surgical_s"] = r_sp["elapsed_s"]
+            sp_val = r_sp.get("parsed") if isinstance(r_sp.get("parsed"), dict) else {}
+            sp_failed = len(sp_val.get("failed_connections") or []) if sp_val else 9999
+            if sp_val.get("passed") or sp_failed < best_failed_sp:
+                r_rt = r_sp
+                rt_val = sp_val
+                heal_history.append({"round": 0, "mode": "surgical_patch", "accepted": True, "failed_after": sp_failed, "passed": bool(sp_val.get("passed"))})
+            else:
+                route_path.write_bytes(best_route_sp)
+                heal_history.append({"round": 0, "mode": "surgical_patch", "accepted": False, "failed_after": sp_failed, "reason": "no_improvement_rollback"})
+
+        # Step 2: Bounded local blocker-neighbor nudge (never shoves U1 off board edge; rolls back if worse!)
         if (
             auto_heal
             and max_heal_rounds > 0
             and not rt_val.get("passed")
-            and rt_val.get("recommended_action") == "move_parts_locally"
+            and rt_val.get("recommended_action") in ("move_parts_locally", "surgical_patch")
             and 0 < len(rt_val.get("failed_connections") or []) <= 16
         ):
             best_failed = len(rt_val.get("failed_connections") or [])
             best_bp_bytes = bp_path.read_bytes() if bp_path.exists() else None
             best_pads_bytes = pads_path.read_bytes() if pads_path.exists() else None
             best_route_bytes = route_path.read_bytes() if route_path.exists() else None
-            nudge_vectors: Tuple[Tuple[float, float], ...] = ((3.0, 2.0), (-3.5, 2.5), (2.5, -3.0))
+            nudge_vectors: Tuple[Tuple[float, float], ...] = ((0.0, -3.5), (3.0, -2.5), (-3.5, -2.5))
             edge_prefixes = ("USB", "J", "ETH", "RJ", "TF", "SD", "SW", "BT", "SP")
             for h_idx, (dx_mm, dy_mm) in enumerate(nudge_vectors[:max_heal_rounds], 1):
                 raw_blockers = list(rt_val.get("blocker_components") or [])
-                movable = [d for d in raw_blockers if not str(d).upper().startswith(edge_prefixes) and str(d).upper() != "U1"]
+                movable = [d for d in raw_blockers if not str(d).upper().startswith(edge_prefixes) and str(d).upper() != "U1" and not str(d).upper().startswith(("FPC", "LCD"))]
                 if not movable:
-                    movable = [d for d in raw_blockers if not str(d).upper().startswith(edge_prefixes)]
+                    movable = _nearest_movable_neighbors(pads_path, list(rt_val.get("failed_connections") or []), edge_prefixes)
                 if not movable:
                     break
                 refs_arg = ",".join(movable[:2])

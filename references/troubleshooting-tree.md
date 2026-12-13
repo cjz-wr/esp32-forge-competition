@@ -94,7 +94,7 @@ ESP32-Forge 决策树
 
 | 节点 | DRC 报错 / 症状 | 精确根因 | 确定性 1 步修法 |
 | :--- | :--- | :--- | :--- |
-| **PCB-DRC-01** | **`UNROUTED`** / 飞线残留 | 细间距器件（如 0.5mm LQFP-48 `W5500` 或 16P Type-C）周围太挤封死 A* 扇出；或 IC 朝向导致差分/SPI 交叉；或 2 层板走线通道不足 | **严禁手写 `_stitch*.py` 循环修补 `route_plan.json`！** ① 复杂高速板用 `--layers 4`（内层包圆 GND/电源）；② 若 Type-C 扇出被旁路电容/ESD（如 `C4`/`D4`）挡住，用 `pcb_placer.py move-group` 挪开 3mm；③ **若 4 边细间距 IC（如 `W5500`）仍剩 1~2 颗边角/中间脚夹死，将该 IC 原地旋转 `90°`（`rot=90`）重跑 `layout --skip-import` + `pcb_router.py` 通常 1 遍 100% 布通**；④ 仍偏密再微扩板框 4~6mm |
+| **PCB-DRC-01** | **`UNROUTED`** / 飞线残留 | 细间距器件（如 0.5mm LQFP-48 `W5500` 或 16P Type-C）或大模组（ESP32-WROOM）底排引脚被 Top 层横线封死；或 2 层板通道不足 | **严禁手写 `_stitch*.py` 或 PowerShell `foreach` 循环暴力穷举！** ① 若 98% 已通仅剩 **1~4 根飞线**，直接看 `congestion_diagnosis` 的 `blocking_nets` 与 `nearest_free_via_mil`，跑 **1 秒 AI 手术刀局部补线**：`pcb_router.py --pads-json hardware/pcb_pads.json --patch-plan hardware/route_plan.json --rip-nets <挡路网> --prioritize-nets <未通网> --waypoints "<未通网>:<x_mil>,<y_mil>,L2" --out hardware/route_plan.json`（保留 98% 已通铜皮，只拆重布局部并 100% 过 DRC 碰撞检测）；② 若仍拥堵则用 `pcb_placer.py move-group` 挪开挡路小件 3mm + `forge_run.py --stage reroute`（或复杂板升级 4/6 层） |
 | **PCB-DRC-02** | **`CLEARANCE`**（导线/焊盘到覆铜或板边间距） | 走线距板边 `< 0.3mm`；或修改走线后未重建覆铜；或 Type-C 壳体槽孔未留 Keepout | ① 走线离板边 ≥ 0.4mm；② 重新跑 `apply-route`（自动重建覆铜）；③ Type-C 槽孔保留 Keepout 禁布区 |
 | **PCB-DRC-03** | **`ANNULAR_RING`** / **`HOLE_TO_HOLE`** | 过孔孔环 `< 6mil`（0.15mm）或过孔贴通孔太近（`< 0.2mm`）；Type-C 槽孔环宽天然偏窄 | 统一用安全过孔 `外径 24mil / 内径 12mil`（0.6/0.3mm），避开 Type-C 壳体槽孔区 |
 | **PCB-DRC-04** | **`PAD_TO_INTERNAL_PLANE`** / 内电层孤岛（4层板） | 信号线误打入内层切割了 `Inner1(GND)`，或通孔太密切出孤岛 | 严禁在内层 `L15/L16` 走普通信号线；保持 `Inner1=整面 GND`、`Inner2=整面主电源`，修改后重建内电层 |
