@@ -2182,7 +2182,18 @@ const snapDown = (v) => Math.floor(v / 10) * 10;
 const snapUp = (v) => Math.ceil(v / 10) * 10;
 
 const allComps = (await eda.sch_PrimitiveComponent.getAll(undefined, false).catch(() => []) || []).filter(Boolean);
-const allWires = (await eda.sch_PrimitiveWire.getAll().catch(() => []) || []).filter(Boolean);
+const _wGetAll = (await eda.sch_PrimitiveWire.getAll().catch(() => []) || []).filter(Boolean);
+const _wSeen = new Set(_wGetAll.map(w => String(w.getState_PrimitiveId ? w.getState_PrimitiveId() : '')));
+const allWires = [..._wGetAll];
+if (typeof eda.sch_PrimitiveWire.getAllPrimitiveId === 'function' && typeof eda.sch_PrimitiveWire.get === 'function') {{
+  const _wAllIds = (await eda.sch_PrimitiveWire.getAllPrimitiveId().catch(() => [])) || [];
+  for (const wid of _wAllIds) {{
+    if (!_wSeen.has(String(wid))) {{
+      const gw = await eda.sch_PrimitiveWire.get(wid).catch(() => null);
+      if (gw) allWires.push(gw);
+    }}
+  }}
+}}
 const allAttrs = (await eda.sch_PrimitiveAttribute.getAll().catch(() => []) || []).filter(Boolean);
 
 // Helper: query official JLCEDA Pro real graphical bounding box (body + pins + text), safe fallback if unavailable
@@ -2255,14 +2266,24 @@ for (const c of allComps) {{
   }}
 }}
 
-// Extract wire segments & standalone NetLabels
+// Extract ALL wire segments (supporting both 4-number segments and multi-vertex polylines) & standalone NetLabels
 const wireSegs = [];
+const pushWirePoly = (arr) => {{
+  if (!Array.isArray(arr) || arr.length < 4) return;
+  for (let i = 0; i + 3 < arr.length; i += 2) {{
+    const x1 = Number(arr[i]), y1 = Number(arr[i + 1]), x2 = Number(arr[i + 2]), y2 = Number(arr[i + 3]);
+    if ([x1, y1, x2, y2].every(Number.isFinite) && Math.hypot(x2 - x1, y2 - y1) >= 0.01) {{
+      wireSegs.push([x1, y1, x2, y2]);
+    }}
+  }}
+}};
 for (const w of allWires) {{
   const raw = w.getState_Line ? w.getState_Line() : [];
   if (!Array.isArray(raw) || !raw.length) continue;
-  const flat = Array.isArray(raw[0]) ? raw.flat() : raw;
-  for (let i = 0; i + 3 < flat.length; i += 4) {{
-    wireSegs.push([Number(flat[i]), Number(flat[i+1]), Number(flat[i+2]), Number(flat[i+3])]);
+  if (Array.isArray(raw[0])) {{
+    for (const sub of raw) pushWirePoly(sub);
+  }} else {{
+    pushWirePoly(raw);
   }}
 }}
 const labelPts = [];
@@ -2270,16 +2291,39 @@ for (const a of allAttrs) {{
   const pid = String(a.getState_ParentPrimitiveId ? a.getState_ParentPrimitiveId() : '');
   const key = String(a.getState_Key ? a.getState_Key() : '');
   const val = String(a.getState_Value ? a.getState_Value() : '').trim();
-  if (key === 'Name' && val && !allCompIds.has(pid)) {{
-    labelPts.push({{ x: Number(a.getState_X()), y: Number(a.getState_Y()), len: val.length }});
+  if ((key === 'Name' || key === 'Net') && val && (!pid || !allCompIds.has(pid))) {{
+    const aid = a.getState_PrimitiveId ? String(a.getState_PrimitiveId()) : '';
+    const realBb = aid ? await getRealBBox(aid) : null;
+    const lx = Number(a.getState_X ? a.getState_X() : 0);
+    const ly = Number(a.getState_Y ? a.getState_Y() : 0);
+    const rot = Number(a.getState_Rotation ? a.getState_Rotation() : 0);
+    const lw = Math.max(24, val.length * 5.6);
+    let bb = realBb;
+    if (!bb) {{
+      const isLeft = ((Math.round(rot) % 360) + 360) % 360 === 180;
+      bb = isLeft ? [lx - lw, ly - 10, lx + 8, ly + 14] : [lx - 8, ly - 10, lx + lw, ly + 14];
+    }}
+    labelPts.push({{ x: lx, y: ly, len: val.length, val, rot, bb }});
   }}
 }}
 
-// Assign live components to zones (explicit zone.refs first, fallback to initial rough box / nearest center)
+const ptSegDist = (px, py, s) => {{
+  const dx = s[2] - s[0], dy = s[3] - s[1];
+  const l2 = dx * dx + dy * dy;
+  if (l2 < 1e-6) return Math.hypot(px - s[0], py - s[1]);
+  const t = Math.max(0, Math.min(1, ((px - s[0]) * dx + (py - s[1]) * dy) / l2));
+  return Math.hypot(px - (s[0] + t * dx), py - (s[1] + t * dy));
+}};
+const segTouchesSeg = (a, b, tol = 2.5) => (
+  ptSegDist(a[0], a[1], b) < tol || ptSegDist(a[2], a[3], b) < tol ||
+  ptSegDist(b[0], b[1], a) < tol || ptSegDist(b[2], b[3], a) < tol
+);
+
+// Pass 1: Assign live components to zones (explicit zone.refs first, fallback to initial rough box)
 const zoneSpecs = Array.isArray(cfg.zones) ? cfg.zones : [];
 const assignedRefs = new Set();
-const zoneBoxes = [];
-
+const zonePartLists = [];
+const allZonePinOwners = []; // [x, y, zoneIndex]
 for (let zi = 0; zi < zoneSpecs.length; zi++) {{
   const z = zoneSpecs[zi];
   const explicitRefs = Array.isArray(z.refs) ? z.refs.map(r => String(r).trim().toUpperCase()).filter(Boolean) : [];
@@ -2298,6 +2342,19 @@ for (let zi = 0; zi < zoneSpecs.length; zi++) {{
       }}
     }}
   }}
+  zonePartLists.push(zParts);
+  for (const p of zParts) {{
+    for (const pt of p.pts) allZonePinOwners.push([pt[0], pt[1], zi]);
+  }}
+}}
+
+const segOwners = wireSegs.map(() => new Set());
+const touchesOtherZonePin = (s, zi) => allZonePinOwners.some(po => po[2] !== zi && ptSegDist(po[0], po[1], s) < 2.5);
+const zoneBoxes = [];
+
+for (let zi = 0; zi < zoneSpecs.length; zi++) {{
+  const z = zoneSpecs[zi];
+  const zParts = zonePartLists[zi];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const seedPts = [];
   let content = null;
@@ -2306,49 +2363,58 @@ for (let zi = 0; zi < zoneSpecs.length; zi++) {{
     x1 = Math.max(x1, p.bb[2]); y1 = Math.max(y1, p.bb[3]);
     seedPts.push(...p.pts);
   }}
-  // Pull in ALL connected local multi-segment wires, Power/GND flags, and NetLabels via full BFS
+  // Pull in ALL connected local multi-segment wires (including T-junctions), Power/GND flags, and NetLabels via full BFS
   if (seedPts.length > 0) {{
     const attachedPts = [...seedPts];
     const usedSegs = new Set();
     let bfsChanged = true;
     let bfsIter = 0;
-    while (bfsChanged && bfsIter < 12) {{
+    while (bfsChanged && bfsIter < 14) {{
       bfsChanged = false;
       bfsIter++;
       for (let si = 0; si < wireSegs.length; si++) {{
         if (usedSegs.has(si)) continue;
         const s = wireSegs[si];
-        const hit1 = attachedPts.some(pt => Math.hypot(pt[0] - s[0], pt[1] - s[1]) < 2.5);
-        const hit2 = attachedPts.some(pt => Math.hypot(pt[0] - s[2], pt[1] - s[3]) < 2.5);
-        // Only absorb local stubs/wires (<= 240 units) so long cross-zone buses don't merge zones
         const slen = Math.hypot(s[2] - s[0], s[3] - s[1]);
-        if ((hit1 || hit2) && slen <= 240) {{
+        if (slen > 260) continue;
+        if (touchesOtherZonePin(s, zi)) continue;
+        let hit = attachedPts.some(pt => ptSegDist(pt[0], pt[1], s) < 2.5);
+        if (!hit && usedSegs.size > 0) {{
+          for (const ui of usedSegs) {{
+            if (segTouchesSeg(wireSegs[ui], s, 2.5)) {{ hit = true; break; }}
+          }}
+        }}
+        if (hit) {{
           usedSegs.add(si);
+          segOwners[si].add(zi);
           bfsChanged = true;
           x0 = Math.min(x0, s[0], s[2]); y0 = Math.min(y0, s[1], s[3]);
           x1 = Math.max(x1, s[0], s[2]); y1 = Math.max(y1, s[1], s[3]);
-          if (hit1 && !hit2) attachedPts.push([s[2], s[3]]);
-          if (hit2 && !hit1) attachedPts.push([s[0], s[1]]);
+          attachedPts.push([s[0], s[1]], [s[2], s[3]]);
         }}
       }}
     }}
     for (const f of flagPts) {{
-      if (attachedPts.some(pt => Math.hypot(pt[0] - f.x, pt[1] - f.y) < 18)) {{
+      const nearFlag = attachedPts.some(pt => Math.hypot(pt[0] - f.x, pt[1] - f.y) < 18) ||
+        Array.from(usedSegs).some(si => ptSegDist(f.x, f.y, wireSegs[si]) < 12);
+      if (nearFlag) {{
         const fw = Math.max(24, f.net.length * 5.0);
         let fx0 = f.x - fw / 2, fx1 = f.x + fw / 2, fy0 = f.y - 30, fy1 = f.y + 26;
         if (f.bb) {{
           fx0 = Math.min(fx0, f.bb[0]); fy0 = Math.min(fy0, f.bb[1]);
           fx1 = Math.max(fx1, f.bb[2]); fy1 = Math.max(fy1, f.bb[3]);
         }}
+        f._bb = [fx0, fy0, fx1, fy1];
         x0 = Math.min(x0, fx0); x1 = Math.max(x1, fx1);
         y0 = Math.min(y0, fy0); y1 = Math.max(y1, fy1);
       }}
     }}
     for (const lb of labelPts) {{
-      if (attachedPts.some(pt => Math.hypot(pt[0] - lb.x, pt[1] - lb.y) < 18)) {{
-        const lw = Math.max(24, lb.len * 5.2);
-        x0 = Math.min(x0, lb.x - 10); x1 = Math.max(x1, lb.x + lw);
-        y0 = Math.min(y0, lb.y - 10); y1 = Math.max(y1, lb.y + 14);
+      const nearLbl = attachedPts.some(pt => Math.hypot(pt[0] - lb.x, pt[1] - lb.y) < 18) ||
+        Array.from(usedSegs).some(si => ptSegDist(lb.x, lb.y, wireSegs[si]) < 12);
+      if (nearLbl) {{
+        x0 = Math.min(x0, lb.bb[0]); x1 = Math.max(x1, lb.bb[2]);
+        y0 = Math.min(y0, lb.bb[1]); y1 = Math.max(y1, lb.bb[3]);
       }}
     }}
     content = [x0, y0, x1, y1];
@@ -2375,28 +2441,195 @@ for (let zi = 0; zi < zoneSpecs.length; zi++) {{
   }});
 }}
 
-// Resolve any pairwise overlap between zone rectangles cleanly with >= cfg.gap corridor
-for (let i = 0; i < zoneBoxes.length; i++) {{
-  for (let j = i + 1; j < zoneBoxes.length; j++) {{
-    const a = zoneBoxes[i], b = zoneBoxes[j];
-    const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
-    const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
-    if (ox > -cfg.gap && oy > -cfg.gap) {{
-      if (ox < oy) {{
-        const mid = Math.round(((a.x0 + a.x1) < (b.x0 + b.x1) ? (a.x1 + b.x0) : (b.x1 + a.x0)) / 20) * 10;
-        if ((a.x0 + a.x1) < (b.x0 + b.x1)) {{ a.x1 = mid - cfg.gap / 2; b.x0 = mid + cfg.gap / 2; }}
-        else {{ b.x1 = mid - cfg.gap / 2; a.x0 = mid + cfg.gap / 2; }}
-      }} else {{
-        const mid = Math.round(((a.y0 + a.y1) < (b.y0 + b.y1) ? (a.y1 + b.y0) : (b.y1 + a.y0)) / 20) * 10;
-        if ((a.y0 + a.y1) < (b.y0 + b.y1)) {{ a.y1 = mid - cfg.gap / 2; b.y0 = mid + cfg.gap / 2; }}
-        else {{ b.y1 = mid - cfg.gap / 2; a.y0 = mid + cfg.gap / 2; }}
+// Identify true cross-zone bridge wires (connect >= 2 distinct zones' pins); only those may cross a border perpendicularly.
+const isCrossZoneSeg = wireSegs.map((s, si) => {{
+  if (segOwners[si].size >= 2) return true;
+  const hitZones = new Set();
+  for (const po of allZonePinOwners) {{
+    if (ptSegDist(po[0], po[1], s) < 2.5) hitZones.add(po[2]);
+  }}
+  return hitZones.size >= 2;
+}});
+const obstacleBoxes = [];
+for (const lb of labelPts) {{ if (lb.bb) obstacleBoxes.push(lb.bb); }}
+for (const f of flagPts) {{
+  if (f._bb) obstacleBoxes.push(f._bb);
+  else if (f.bb) obstacleBoxes.push(f.bb);
+  else obstacleBoxes.push([f.x - 14, f.y - 26, f.x + 14, f.y + 22]);
+}}
+
+// Exact edge-vs-wire & edge-vs-label/flag collision scorer
+const evalEdgeCollision = (axis, pos, spanA, spanB) => {{
+  const sMin = Math.min(spanA, spanB), sMax = Math.max(spanA, spanB);
+  let penalty = 0;
+  let hits = 0;
+  for (let si = 0; si < wireSegs.length; si++) {{
+    const s = wireSegs[si];
+    const crossOk = isCrossZoneSeg[si];
+    const wx0 = Math.min(s[0], s[2]), wx1 = Math.max(s[0], s[2]);
+    const wy0 = Math.min(s[1], s[3]), wy1 = Math.max(s[1], s[3]);
+    if (axis === 'x') {{
+      // Vertical border at x = pos, y in [sMin, sMax]
+      if (Math.abs(s[0] - s[2]) < 0.5) {{
+        // Collinear vertical wire overlapping border
+        if (Math.abs(s[0] - pos) < 6 && wy1 >= sMin - 2 && wy0 <= sMax + 2) {{
+          penalty += 1000;
+          hits++;
+        }}
+      }} else if (wx0 - 1.5 <= pos && pos <= wx1 + 1.5) {{
+        const t = Math.max(0, Math.min(1, (pos - s[0]) / (s[2] - s[0])));
+        const yAt = s[1] + t * (s[3] - s[1]);
+        if (yAt >= sMin - 1.5 && yAt <= sMax + 1.5) {{
+          if (!crossOk) {{ penalty += 500; hits++; }}
+          else if (Math.abs(s[0] - pos) < 3 || Math.abs(s[2] - pos) < 3) {{ penalty += 30; }}
+        }}
+      }}
+    }} else {{
+      // Horizontal border at y = pos, x in [sMin, sMax]
+      if (Math.abs(s[1] - s[3]) < 0.5) {{
+        // Collinear horizontal wire overlapping border
+        if (Math.abs(s[1] - pos) < 6 && wx1 >= sMin - 2 && wx0 <= sMax + 2) {{
+          penalty += 1000;
+          hits++;
+        }}
+      }} else if (wy0 - 1.5 <= pos && pos <= wy1 + 1.5) {{
+        const t = Math.max(0, Math.min(1, (pos - s[1]) / (s[3] - s[1])));
+        const xAt = s[0] + t * (s[2] - s[0]);
+        if (xAt >= sMin - 1.5 && xAt <= sMax + 1.5) {{
+          if (!crossOk) {{ penalty += 500; hits++; }}
+          else if (Math.abs(s[1] - pos) < 3 || Math.abs(s[3] - pos) < 3) {{ penalty += 30; }}
+        }}
       }}
     }}
   }}
+  for (const ob of obstacleBoxes) {{
+    if (axis === 'x') {{
+      if (ob[0] - 2 <= pos && pos <= ob[2] + 2 && ob[3] >= sMin - 2 && ob[1] <= sMax + 2) {{
+        penalty += 400;
+        hits++;
+      }}
+    }} else {{
+      if (ob[1] - 2 <= pos && pos <= ob[3] + 2 && ob[2] >= sMin - 2 && ob[0] <= sMax + 2) {{
+        penalty += 400;
+        hits++;
+      }}
+    }}
+  }}
+  return {{ penalty, hits }};
+}};
+
+const boxClearOfOthers = (cand, selfBox, minGap) => {{
+  if (cand.x1 - cand.x0 < 60 || cand.y1 - cand.y0 < 60) return false;
+  if (cand.x0 < sheetLim[0] || cand.y0 < sheetLim[1] || cand.x1 > sheetLim[2] || cand.y1 > sheetLim[3]) return false;
+  if (cand.x1 > tbLim[0] && cand.y0 < tbLim[3]) return false;
+  for (const q of zoneBoxes) {{
+    if (q === selfBox) continue;
+    const sep = (cand.x1 + minGap <= q.x0) || (q.x1 + minGap <= cand.x0) ||
+                (cand.y1 + minGap <= q.y0) || (q.y1 + minGap <= cand.y0);
+    if (!sep) return false;
+  }}
+  return true;
+}};
+
+// Resolve pairwise zone-box conflicts using content- & wire-aware corridor splitting (never blindly slice wires!)
+for (let pass = 0; pass < 3; pass++) {{
+  let changed = false;
+  for (let i = 0; i < zoneBoxes.length; i++) {{
+    for (let j = i + 1; j < zoneBoxes.length; j++) {{
+      const a = zoneBoxes[i], b = zoneBoxes[j];
+      const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+      const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      if (ox > -cfg.gap && oy > -cfg.gap) {{
+        // Prefer splitting along the axis where real contents are already separated
+        let splitX = ox < oy;
+        if (a.content && b.content) {{
+          const cgx = Math.max(b.content[0] - a.content[2], a.content[0] - b.content[2]);
+          const cgy = Math.max(b.content[1] - a.content[3], a.content[1] - b.content[3]);
+          if (cgx > 0 && cgy <= 0) splitX = true;
+          else if (cgy > 0 && cgx <= 0) splitX = false;
+          else if (cgx > 0 && cgy > 0) splitX = cgx >= cgy;
+        }}
+        if (splitX) {{
+          const L = (a.x0 + a.x1) <= (b.x0 + b.x1) ? a : b;
+          const R = L === a ? b : a;
+          const cL = L.content ? L.content[2] : L.x0 + 40;
+          const cR = R.content ? R.content[0] : R.x1 - 40;
+          const corridor = cR - cL;
+          const effGap = corridor >= cfg.gap + 16 ? cfg.gap : (corridor >= 16 ? 10 : Math.min(cfg.gap, 10));
+          const lo = cL + 6 + effGap / 2;
+          const hi = cR - 6 - effGap / 2;
+          const ideal = (cL + cR) / 2;
+          const cands = new Set();
+          if (lo <= hi) {{
+            for (let m = Math.ceil(lo / 10) * 10; m <= Math.floor(hi / 10) * 10; m += 10) cands.add(m);
+            cands.add(Math.round(((lo + hi) / 2) / 10) * 10);
+          }} else {{
+            const baseMid = Math.round(((L.x1 + R.x0) / 2) / 10) * 10;
+            for (const d of [-20, -10, 0, 10, 20]) cands.add(baseMid + d);
+          }}
+          let bestM = Math.round(ideal / 10) * 10;
+          let bestScore = Infinity;
+          for (const m of cands) {{
+            const lx1 = m - effGap / 2, rx0 = m + effGap / 2;
+            if (lx1 - L.x0 < 60 || R.x1 - rx0 < 60) continue;
+            const pL = evalEdgeCollision('x', lx1, L.y0, L.y1).penalty;
+            const pR = evalEdgeCollision('x', rx0, R.y0, R.y1).penalty;
+            const clipPen = (lx1 < cL + 2 ? (cL + 2 - lx1) * 40 : 0) + (rx0 > cR - 2 ? (rx0 - (cR - 2)) * 40 : 0);
+            const sc = pL + pR + clipPen + Math.abs(m - ideal) * 0.1;
+            if (sc < bestScore) {{ bestScore = sc; bestM = m; }}
+          }}
+          const newLx1 = Math.max(L.x0 + 60, bestM - effGap / 2);
+          const newRx0 = Math.min(R.x1 - 60, bestM + effGap / 2);
+          if (Math.abs(L.x1 - newLx1) > 0.1 || Math.abs(R.x0 - newRx0) > 0.1) {{
+            L.x1 = newLx1;
+            R.x0 = newRx0;
+            changed = true;
+          }}
+        }} else {{
+          const B = (a.y0 + a.y1) <= (b.y0 + b.y1) ? a : b;
+          const T = B === a ? b : a;
+          const cB = B.content ? B.content[3] : B.y1 - 40;
+          const cT = T.content ? T.content[1] : T.y0 + 40;
+          const corridor = cT - cB;
+          const effGap = corridor >= cfg.gap + 44 ? cfg.gap : (corridor >= 40 ? 10 : Math.min(cfg.gap, 10));
+          const titleNeed = corridor >= 50 ? 34 : Math.max(18, Math.floor((corridor - effGap - 8)));
+          const lo = cB + titleNeed + effGap / 2;
+          const hi = cT - 6 - effGap / 2;
+          const ideal = (lo <= hi) ? (lo + hi) / 2 : (cB + cT) / 2;
+          const cands = new Set();
+          if (lo <= hi) {{
+            for (let m = Math.ceil(lo / 10) * 10; m <= Math.floor(hi / 10) * 10; m += 10) cands.add(m);
+            cands.add(Math.round(ideal / 10) * 10);
+          }} else {{
+            const baseMid = Math.round(((B.y1 + T.y0) / 2) / 10) * 10;
+            for (const d of [-20, -10, 0, 10, 20]) cands.add(baseMid + d);
+          }}
+          let bestM = Math.round(ideal / 10) * 10;
+          let bestScore = Infinity;
+          for (const m of cands) {{
+            const by1 = m - effGap / 2, ty0 = m + effGap / 2;
+            if (by1 - B.y0 < 60 || T.y1 - ty0 < 60) continue;
+            const pB = evalEdgeCollision('y', by1, B.x0, B.x1).penalty;
+            const pT = evalEdgeCollision('y', ty0, T.x0, T.x1).penalty;
+            const clipPen = (by1 < cB + 22 ? (cB + 22 - by1) * 40 : 0) + (ty0 > cT - 2 ? (ty0 - (cT - 2)) * 40 : 0);
+            const sc = pB + pT + clipPen + Math.abs(m - ideal) * 0.1;
+            if (sc < bestScore) {{ bestScore = sc; bestM = m; }}
+          }}
+          const newBy1 = Math.max(B.y0 + 60, bestM - effGap / 2);
+          const newTy0 = Math.min(T.y1 - 60, bestM + effGap / 2);
+          if (Math.abs(B.y1 - newBy1) > 0.1 || Math.abs(T.y0 - newTy0) > 0.1) {{
+            B.y1 = newBy1;
+            T.y0 = newTy0;
+            changed = true;
+          }}
+        }}
+      }}
+    }}
+  }}
+  if (!changed) break;
 }}
 
-// Recover padding lost when neighboring frames were split. Never move
-// symbols if the frame itself can grow without hitting another zone.
+// Recover padding lost during neighbor splits AND auto-nudge any border that still hits a wire/label into free grid space
 for (const z of zoneBoxes) {{
   if (!z.content) continue;
   const [l, b, r, t] = z.content;
@@ -2404,11 +2637,51 @@ for (const z of zoneBoxes) {{
     x0: Math.min(z.x0, snapDown(l - 8)), x1: Math.max(z.x1, snapUp(r + 8)),
     y0: Math.min(z.y0, snapDown(b - 8)), y1: Math.max(z.y1, snapUp(t + 36)),
   }};
-  const a = candidate;
-  if (a.x0 < sheetLim[0] || a.y0 < sheetLim[1] || a.x1 > sheetLim[2] || a.y1 > sheetLim[3]) continue;
-  if (a.x1 > tbLim[0] && a.y0 < tbLim[3]) continue;
-  if (zoneBoxes.every(q => q === z || a.x1 + cfg.gap <= q.x0 || q.x1 + cfg.gap <= a.x0 ||
-      a.y1 + cfg.gap <= q.y0 || q.y1 + cfg.gap <= a.y0)) Object.assign(z, candidate);
+  if (boxClearOfOthers(candidate, z, cfg.gap)) Object.assign(z, candidate);
+}}
+
+for (let nudgePass = 0; nudgePass < 2; nudgePass++) {{
+  let nudgedAny = false;
+  for (const z of zoneBoxes) {{
+    const edgeSpecs = [
+      {{ key: 'x0', axis: 'x', dir: -1, span: () => [z.y0, z.y1], minBound: () => z.content ? z.content[0] - 6 : null }},
+      {{ key: 'x1', axis: 'x', dir:  1, span: () => [z.y0, z.y1], minBound: () => z.content ? z.content[2] + 6 : null }},
+      {{ key: 'y0', axis: 'y', dir: -1, span: () => [z.x0, z.x1], minBound: () => z.content ? z.content[1] - 6 : null }},
+      {{ key: 'y1', axis: 'y', dir:  1, span: () => [z.x0, z.x1], minBound: () => z.content ? z.content[3] + 32 : null }},
+    ];
+    for (const es of edgeSpecs) {{
+      const [sA, sB] = es.span();
+      const curPos = z[es.key];
+      const curEval = evalEdgeCollision(es.axis, curPos, sA, sB);
+      const bound = es.minBound();
+      const clipped = bound !== null && ((es.dir < 0 && curPos > bound) || (es.dir > 0 && curPos < bound));
+      if (curEval.penalty === 0 && !clipped) continue;
+      let bestPos = curPos;
+      let bestScore = curEval.penalty + (clipped ? 250 : 0);
+      for (const step of [10, 20, 30, 40, 50, 60, -10, -20]) {{
+        const pos = curPos + es.dir * step;
+        const cand = {{ x0: z.x0, y0: z.y0, x1: z.x1, y1: z.y1 }};
+        cand[es.key] = pos;
+        // Require >= 10 mil hard clearance from every other zone box; prefer >= cfg.gap
+        if (!boxClearOfOthers(cand, z, 10)) continue;
+        // Never shrink inward across own content
+        if (step < 0 && bound !== null && ((es.dir < 0 && pos > bound) || (es.dir > 0 && pos < bound))) continue;
+        const ev = evalEdgeCollision(es.axis, pos, sA, sB);
+        const stillClipped = bound !== null && ((es.dir < 0 && pos > bound) || (es.dir > 0 && pos < bound));
+        const tightGapPen = boxClearOfOthers(cand, z, cfg.gap) ? 0 : 15;
+        const sc = ev.penalty + (stillClipped ? 250 : 0) + tightGapPen + Math.abs(step) * 0.2;
+        if (sc < bestScore) {{
+          bestScore = sc;
+          bestPos = pos;
+        }}
+      }}
+      if (Math.abs(bestPos - curPos) > 0.1) {{
+        z[es.key] = bestPos;
+        nudgedAny = true;
+      }}
+    }}
+  }}
+  if (!nudgedAny) break;
 }}
 
 // Delete old rectangles and texts before drawing finalized crisp solid-line zone frames
@@ -2426,6 +2699,18 @@ const titleWidth = text => Array.from(text).reduce((w, ch) =>
   w + (ch.codePointAt(0) > 255 ? 16 : /[MW@]/.test(ch) ? 14 : 10), 0);
 const drawnZones = [];
 const zone_overflows = [];
+let wireBorderCrossings = 0;
+let zoneBoxOverlaps = 0;
+for (let i = 0; i < zoneBoxes.length; i++) {{
+  const a = zoneBoxes[i];
+  for (let j = i + 1; j < zoneBoxes.length; j++) {{
+    const b = zoneBoxes[j];
+    if (Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > -1 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > -1) {{
+      zoneBoxOverlaps++;
+      zone_overflows.push({{ kind: 'zone_box_overlap', zones: [a.title, b.title] }});
+    }}
+  }}
+}}
 for (let i = 0; i < flagPts.length; i++) {{
   const a = flagPts[i];
   for (const b of flagPts.slice(i + 1)) {{
@@ -2463,6 +2748,36 @@ for (const zb of zoneBoxes) {{
       zone_overflows.push({{zone: zb.title, kind: 'title_bbox', bounds: tb}});
   }}
   drawnZones.push({{ title: zb.title, displayTitle, x: zb.x0, y: zb.y1, w, h, tx, ty, refs: zb.refs }});
+  // Verify finalized border edges against ALL local wires and NetLabels/NetFlags
+  const finalEdges = [
+    ['x0', 'x', zb.x0, zb.y0, zb.y1,  20,  0],
+    ['x1', 'x', zb.x1, zb.y0, zb.y1, -20,  0],
+    ['y0', 'y', zb.y0, zb.x0, zb.x1,   0,  20],
+    ['y1', 'y', zb.y1, zb.x0, zb.x1,   0, -20],
+  ];
+  for (const [ename, axis, pos, sA, sB, hDx, hDy] of finalEdges) {{
+    const ev = evalEdgeCollision(axis, pos, sA, sB);
+    if (ev.hits > 0) {{
+      wireBorderCrossings += ev.hits;
+      // Pick the zone member nearest to the colliding border so sch_recovery.heal can shift it inward if needed
+      let nearestRef = '';
+      let bestDist = Infinity;
+      for (const r of (zb.refs || [])) {{
+        const p = partInfo[r];
+        if (!p) continue;
+        const d = ename === 'x0' ? Math.abs(p.bb[0] - pos) :
+                  ename === 'x1' ? Math.abs(p.bb[2] - pos) :
+                  ename === 'y0' ? Math.abs(p.bb[1] - pos) : Math.abs(p.bb[3] - pos);
+        if (d < bestDist) {{ bestDist = d; nearestRef = r; }}
+      }}
+      const rec = {{ kind: 'wire_border_overlap', zone: zb.title, edge: ename, hits: ev.hits }};
+      if (nearestRef) {{
+        rec.ref = nearestRef;
+        rec.suggested_move_group = {{ dx: hDx, dy: hDy }};
+      }}
+      zone_overflows.push(rec);
+    }}
+  }}
   // Detect any component whose real BBox still overflows its finalized blue zone border (e.g. after box split)
   // and emit exact 10-mil-snapped move-group dx/dy hint for Tier-1 visual polish!
   for (const r of (zb.refs || [])) {{
@@ -2498,6 +2813,8 @@ if (cfg.skip_erc) {{
     drawnCount: drawnZones.length,
     drawnZones,
     zone_overflows,
+    wireBorderCrossings,
+    zoneBoxOverlaps,
     ercPassed: true,
     electricalErcPassed: true,
     ercSkipped: true,
@@ -2519,6 +2836,8 @@ return {{
   drawnCount: drawnZones.length,
   drawnZones,
   zone_overflows,
+  wireBorderCrossings,
+  zoneBoxOverlaps,
   ercPassed,
   electricalErcPassed: nonCosmeticErc.length === 0,
   ercCount: (ercDetails || []).reduce((acc, g) => acc + (g.count || 1), 0),

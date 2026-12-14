@@ -68,14 +68,22 @@ def _build_symbol_extents(
             oy = float(pinfo.get("y", comp.get("y", 0.0)))
             dxs = [float(p["x"]) - ox for p in pinfo["pins"]]
             dys = [float(p["y"]) - oy for p in pinfo["pins"]]
-            # Add symbol body + designator/value text breathing padding around pins.
+            # Add symbol body + designator/value text + horizontal stub/NetLabel breathing padding around pins.
             # Tall RF modules / large ICs (>=24 pins, e.g. ESP32-S3-WROOM-1) have an antenna/body box
             # extending ~70-85 mil ABOVE their highest pin — reserve 95 mil top headroom so they never
             # punch through the blue zone title bar or A3 top frame!
-            top_pad = 95.0 if len(pinfo["pins"]) >= 24 else 32.0
-            left = max(25.0, -min(dxs) + 15.0)
-            right = max(25.0, max(dxs) + 15.0)
-            bottom = max(25.0, -min(dys) + 22.0)
+            pins = pinfo["pins"]
+            is_multi = len(pins) >= 3
+            has_left_pins = any((float(p["x"]) - ox) < -1.0 or int(p.get("rot", -1)) == 180 for p in pins)
+            has_right_pins = any((float(p["x"]) - ox) > 1.0 or int(p.get("rot", -1)) == 0 for p in pins)
+            has_bot_pins = any((float(p["y"]) - oy) < -1.0 or int(p.get("rot", -1)) == 270 for p in pins)
+            left_pad = 36.0 if (is_multi and has_left_pins) else 18.0
+            right_pad = 36.0 if (is_multi and has_right_pins) else 18.0
+            bot_pad = 30.0 if (is_multi and has_bot_pins) else 22.0
+            top_pad = 95.0 if len(pins) >= 24 else 32.0
+            left = max(25.0, -min(dxs) + left_pad)
+            right = max(25.0, max(dxs) + right_pad)
+            bottom = max(25.0, -min(dys) + bot_pad)
             top = max(25.0, max(dys) + top_pad)
             extents[ref] = (round(left, 1), round(bottom, 1), round(right, 1), round(top, 1))
         else:
@@ -248,21 +256,24 @@ def distribute_sch_components(
 
 
 def _pack_zone_shelves(zones, extents, gx, gy):
-    """Fit complete functional groups (1..10 zones) into compact A3 shelves, retaining title margins."""
+    """Fit complete functional groups (1..10 zones) into compact A3 shelves with wire-stub & inter-zone corridors."""
     refs = [str(r) for z in zones for r in z.get("refs", [])]
     if not 1 <= len(zones) <= 10 or sorted(refs) != sorted(extents):
         return None
     up = lambda n: int(math.ceil(n / 10)) * 10
     dims = {r: tuple(map(up, extents[r])) for r in refs}
 
-    def group(zone, height):
+    def group(zone, box_h, pad_x, top_m, bot_m):
+        avail_h = box_h - top_m - bot_m
+        if avail_h <= 0:
+            return None
         columns = []
         for ref in sorted(map(str, zone["refs"]), key=lambda r: -sum(dims[r][1::2])):
             left, bottom, right, top = dims[ref]
-            if top + bottom > height - 80:
+            if top + bottom > avail_h:
                 return None
             for col in columns:
-                if col[1] + top + bottom <= height - 80:
+                if col[1] + top + bottom <= avail_h:
                     break
             else:
                 col = [0, 0, []]
@@ -270,53 +281,71 @@ def _pack_zone_shelves(zones, extents, gx, gy):
             col[2].append((ref, left, col[1] + top))
             col[1] += top + bottom + up(gy)
             col[0] = max(col[0], left + right)
-        x, coords = 30, {}
+        x, coords = pad_x, {}
         for width, _, items in columns:
             for ref, left, dy in items:
-                coords[ref] = (x + left, 50 + dy)
+                coords[ref] = (x + left, top_m + dy)
             x += width + up(gx)
-        return x - up(gx) + 30, coords
+        return (x - up(gx) + pad_x) if columns else (2 * pad_x), coords
 
-    best = None
+    # Try wire-safe comfortable corridors first (40 mil inner stub margin, 30 mil inter-zone corridor),
+    # then gracefully fall back to tighter 30/20 mil corridors on unusually dense sheets.
+    tiers = [
+        (40, 30, 30, 65, 30),
+        (30, 20, 20, 55, 20),
+    ]
+
     if len(zones) == 1:
         # Compact single-zone shelf packing (eliminates sprawling A3 voids on single-group pages like 33-part Power!)
         z0 = zones[0]
-        for h in range(360, 821, 20):
-            placement = group(z0, h)
-            if not placement:
-                continue
-            width, coords = placement
-            if width <= 1490:
-                used_h = max((dy + dims[r][1] for r, (_, dy) in coords.items()), default=h) + 40
-                box_h = min(h, up(used_h))
-                # Minimize bounding area while favoring a pleasing ~1.6:1 landscape ratio
-                area = width * box_h
-                aspect_pen = abs((width / max(1.0, box_h)) - 1.65) * 80000.0
-                score = (area + aspect_pen, width)
-                points = {r: (90 + dx, 1080 - dy) for r, (dx, dy) in coords.items()}
-                boxes = [(90, 1080, width - 10, box_h - 10)]
-                if not best or score < best[0]:
-                    best = score, points, boxes
-        return best
+        for pad_x, _zgx, _zgy, top_m, bot_m in tiers:
+            best = None
+            for h in range(360, 841, 20):
+                placement = group(z0, h, pad_x, top_m, bot_m)
+                if not placement:
+                    continue
+                box_w, coords = placement
+                if box_w <= 1490:
+                    used_h = max((dy + dims[r][1] for r, (_, dy) in coords.items()), default=h) + bot_m
+                    box_h = min(h, up(used_h))
+                    # Minimize bounding area while favoring a pleasing ~1.6:1 landscape ratio
+                    area = box_w * box_h
+                    aspect_pen = abs((box_w / max(1.0, box_h)) - 1.65) * 80000.0
+                    score = (area + aspect_pen, box_w)
+                    points = {r: (90 + dx, 1080 - dy) for r, (dx, dy) in coords.items()}
+                    boxes = [(90, 1080, box_w, box_h)]
+                    if not best or score < best[0]:
+                        best = score, points, boxes
+            if best:
+                return best
+        return None
 
-    for h in range(310, 541, 10):
-        for cut in range(1, len(zones)):
-            points, boxes, widths = {}, [], []
-            for row, y, height in ((zones[:cut], 1080, h), (zones[cut:], 1080-h, 850-h)):
-                x = 90
-                for zone in row:
-                    placement = group(zone, height)
-                    if not placement:
-                        break
-                    width, coords = placement
-                    boxes.append((x, y, width-10, height-10))
-                    points.update({r: (x+dx, y-dy) for r, (dx, dy) in coords.items()})
-                    x += width
-                widths.append(x-90)
-            score = max(widths), abs(h-425)
-            if len(boxes) == len(zones) and max(widths) <= 1490 and (not best or score < best[0]):
-                best = score, points, boxes
-    return best
+    for pad_x, zgap_x, zgap_y, top_m, bot_m in tiers:
+        best = None
+        for h in range(300, 561, 10):
+            row1_h = h - zgap_y
+            row2_h = 850 - h
+            if row1_h < 220 or row2_h < 220:
+                continue
+            for cut in range(1, len(zones)):
+                points, boxes, widths = {}, [], []
+                for row, y, row_box_h in ((zones[:cut], 1080, row1_h), (zones[cut:], 1080 - h, row2_h)):
+                    x = 90
+                    for zone in row:
+                        placement = group(zone, row_box_h, pad_x, top_m, bot_m)
+                        if not placement:
+                            break
+                        box_w, coords = placement
+                        boxes.append((x, y, box_w, row_box_h))
+                        points.update({r: (x + dx, y - dy) for r, (dx, dy) in coords.items()})
+                        x += box_w + zgap_x
+                    widths.append(max(0, (x - zgap_x) - 90))
+                score = max(widths), abs(h - 425)
+                if len(boxes) == len(zones) and max(widths) <= 1490 and (not best or score < best[0]):
+                    best = score, points, boxes
+        if best:
+            return best
+    return None
 
 
 def auto_place_schematic(
@@ -552,7 +581,7 @@ def auto_place_schematic(
                 return (eff_dx, eff_dy)
             return (0.0, 0.0)
 
-        min_zone_gap = 25.0
+        min_zone_gap = 30.0
         for _ in range(12):
             moved_any_z = False
             for i in range(len(zones_list)):

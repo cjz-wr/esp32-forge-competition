@@ -78,3 +78,112 @@ const eda = {sch_PrimitiveComponent: api, sch_PrimitiveWire: api, sch_PrimitiveA
                         self.assertNotIn("--stage pcb", result["next_action"])
                     else:
                         self.assertEqual(len(result["page_previews"]), 2)
+
+    @unittest.skipUnless(shutil.which("node"), "Node required for generated editor JS")
+    def test_draw_zones_avoids_wires_labels_and_neighbor_boxes(self):
+        """Zone borders must wrap asymmetric local wire stubs + multi-vertex polylines + NetLabels,
+        split neighboring zones inside the clean corridor (never blind midpoint), keep >=10 mil box
+        clearance, allow genuine perpendicular cross-zone wires, and flag jammed collisions."""
+        zones = [
+            {"title": "SPI LCD 接口", "refs": ["J1"]},
+            {"title": "I2S 音频功放", "refs": ["U2"]},
+        ]
+        js = sch_builder.build_draw_zones_js({"sheet_size": "A3", "zones": zones}, skip_erc=True)
+        mock = """
+const mkComp = (id, des, x, y, pins) => ({
+  getState_PrimitiveId: () => id,
+  getState_ComponentType: () => 'part',
+  getState_Designator: () => des,
+  getState_Name: () => des,
+  getState_X: () => x,
+  getState_Y: () => y,
+  _pins: pins.map(([px, py]) => ({ getState_X: () => px, getState_Y: () => py })),
+});
+const comps = [
+  mkComp('c1', 'J1', 200, 600, [[220, 620], [220, 600], [220, 580]]),
+  mkComp('c2', 'U2', 430, 600, [[400, 620], [400, 600], [400, 580]]),
+];
+const wires = [
+  // Multi-vertex polyline local stub sticking far right from J1 (+80 mil to x=300)
+  { getState_PrimitiveId: () => 'w1', getState_Line: () => [220, 620, 260, 620, 300, 620] },
+  // T-junction local branch off w1
+  { getState_PrimitiveId: () => 'w2', getState_Line: () => [260, 620, 260, 650] },
+  // Short stub on U2 left side (x=380..400)
+  { getState_PrimitiveId: () => 'w3', getState_Line: () => [400, 600, 380, 600] },
+  // Genuine cross-zone direct wire from J1(220,580) to U2(400,580)
+  { getState_PrimitiveId: () => 'w4', getState_Line: () => [220, 580, 400, 580] },
+];
+const attrs = [
+  // NetLabel at right end of J1 stub
+  { getState_PrimitiveId: () => 'a1', getState_ParentPrimitiveId: () => '', getState_Key: () => 'Name',
+    getState_Value: () => 'LCD_MOSI', getState_X: () => 300, getState_Y: () => 620, getState_Rotation: () => 0 },
+];
+const bboxes = {
+  a1: { minX: 300, minY: 614, maxX: 342, maxY: 628 },
+};
+const eda = {
+  sch_Primitive: { getPrimitivesBBox: async ([id]) => bboxes[id] || null },
+  sch_PrimitiveComponent: {
+    getAll: async () => comps,
+    getAllPinsByPrimitiveId: async (id) => (comps.find(c => c.getState_PrimitiveId() === id) || {})._pins || [],
+  },
+  sch_PrimitiveWire: { getAll: async () => wires, getAllPrimitiveId: async () => wires.map(w => w.getState_PrimitiveId()), get: async () => null },
+  sch_PrimitiveAttribute: { getAll: async () => attrs },
+  sch_PrimitiveRectangle: { getAll: async () => [], create: async () => null, delete: async () => {} },
+  sch_PrimitiveText: { getAll: async () => [], create: async () => null, delete: async () => {} },
+  sch_Document: { save: async () => {} },
+};
+(async () => {
+"""
+        result = subprocess.run(["node", "-"], input=mock + js + "\n})().then(v=>console.log(JSON.stringify(v)))",
+                                encoding="utf8", capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["wireBorderCrossings"], 0, data)
+        self.assertEqual(data["zoneBoxOverlaps"], 0, data)
+        self.assertEqual(data["zone_overflows"], [], data)
+        z1, z2 = data["drawnZones"]
+        z1_right = z1["x"] + z1["w"]
+        z2_left = z2["x"]
+        # J1's stub + LCD_MOSI label (up to x=342) must stay strictly inside z1, and z1 must stay clear of z2!
+        self.assertGreaterEqual(z1_right, 344, data)
+        self.assertLessEqual(z1_right + 10, z2_left, data)
+        self.assertLessEqual(z2_left, 378, data)
+
+    def test_shelf_packer_reserves_inter_zone_corridor_and_stub_margins(self):
+        zones = [
+            {"title": "Z1", "refs": ["U1"]},
+            {"title": "Z2", "refs": ["U2"]},
+            {"title": "Z3", "refs": ["U3"]},
+        ]
+        bp = {
+            "sheet_size": "A3",
+            "components": [{"ref": r, "x": 200, "y": 500} for r in ("U1", "U2", "U3")],
+            "zones": zones,
+        }
+        pins_data = {
+            "components": [
+                {"ref": r, "x": 200, "y": 500, "pins": [
+                    {"num": "1", "x": 160, "y": 520, "rot": 180},
+                    {"num": "2", "x": 160, "y": 500, "rot": 180},
+                    {"num": "3", "x": 240, "y": 520, "rot": 0},
+                    {"num": "4", "x": 240, "y": 500, "rot": 0},
+                ]}
+                for r in ("U1", "U2", "U3")
+            ]
+        }
+        extents = sch_placer._build_symbol_extents(bp, pins_data)
+        # Multi-pin IC with left+right pins reserves >=36 mil beyond pin tips (40 + 36 = 76)
+        self.assertGreaterEqual(extents["U1"][0], 76.0)
+        self.assertGreaterEqual(extents["U1"][2], 76.0)
+        packed = sch_placer._pack_zone_shelves(zones, extents, 40, 45)
+        self.assertIsNotNone(packed)
+        _, _, boxes = packed
+        # Pairwise corridors between every pair of packed boxes must be >= 30 mil on at least one axis
+        for i in range(len(boxes)):
+            ax, ay, aw, ah = boxes[i]
+            for j in range(i + 1, len(boxes)):
+                bx, by, bw, bh = boxes[j]
+                gx = max(bx - (ax + aw), ax - (bx + bw))
+                gy = max((by - bh) - ay, (ay - ah) - by)
+                self.assertGreaterEqual(max(gx, gy), 30.0, f"Boxes {i} and {j} too close: gx={gx}, gy={gy}")
