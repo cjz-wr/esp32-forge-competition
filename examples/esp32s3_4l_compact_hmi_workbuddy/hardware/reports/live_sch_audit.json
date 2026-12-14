@@ -1,0 +1,105 @@
+{
+  "kind": "sch",
+  "sheetSize": "A3",
+  "activePageIndex": 2,
+  "zones": [
+    {
+      "title": "USB/电池电源…",
+      "x0": 60,
+      "y0": 565,
+      "x1": 215,
+      "y1": 1110
+    },
+    {
+      "title": "3.3V/2A 降压",
+      "x0": 225,
+      "y0": 565,
+      "x1": 595,
+      "y1": 1130
+    },
+    {
+      "title": "LCD 屏：FPC 排线 + 排针双接口",
+      "x0": 605,
+      "y0": 620,
+      "x1": 1040,
+      "y1": 1100
+    },
+    {
+      "title": "I2S 功放与喇叭",
+      "x0": 1060,
+      "y0": 590,
+      "x1": 1490,
+      "y1": 1090
+    },
+    {
+      "title": "MicroSD 卡",
+      "x0": 60,
+      "y0": 230,
+      "x1": 635,
+      "y1": 555
+    },
+    {
+      "title": "气压温湿度 BME280 + 三轴加速度 LIS2DH12",
+      "x0": 645,
+      "y0": 200,
+      "x1": 1345,
+      "y1": 560
+    },
+    {
+      "title": "触摸按钮预留",
+      "x0": 1355,
+      "y0": 380,
+      "x1": 1530,
+      "y1": 570
+    }
+  ],
+  "longNames": [],
+  "ercPassed": false,
+  "electricalErcPassed": true,
+  "ercCount": 1,
+  "electricalErcCount": 0,
+  "ercDetails": [
+    {
+      "type": "warn",
+      "rule": "ATTRMATCHCODE",
+      "primitives": [
+        {
+          "primitiveId": "8848f33d8acb286a",
+          "sheet": "56e138ea79811629",
+          "name": "U22($1I186)"
+        },
+        {
+          "primitiveId": "853381039a7030cd",
+          "sheet": "56e138ea79811629",
+          "name": "BT1($1I189)"
+        },
+        {
+          "primitiveId": "4b8dd583f4aff693",
+          "sheet": "56e138ea79811629",
+          "name": "LED2($1I194)"
+        },
+        {
+          "primitiveId": "f3ed3e6c955b1d0c",
+          "sheet": "c1174058f61875bb",
+          "name": "J20($2I449)"
+        },
+        {
+          "primitiveId": "a042408fe4244c51",
+          "sheet": "c1174058f61875bb",
+          "name": "SP1($2I459)"
+        },
+        {
+          "primitiveId": "551148c9a3308ba5",
+          "sheet": "c1174058f61875bb",
+          "name": "J21($2I470)"
+        }
+      ]
+    }
+  ],
+  "overlaps": {
+    "pageUuid": "c1174058f61875bb",
+    "checkedCount": 33,
+    "overlaps": [],
+    "uncheckedComponents": []
+  }
+}

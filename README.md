@@ -8,6 +8,15 @@
 >
 > **一句话定位**：构建在 **嘉立创 EDA 专业版 CLI（`lceda-pro`）与 `.eprj3` 工程** 之上的 ESP32 垂直领域全生命周期硬件研发系统——覆盖「一句话许愿建板 → 四平台零幻觉选型 → 45 条确定性硬规则防呆（含高速/BGA SI-PI 门禁） → 三轨闭环验证（硬校验 + 原生 ERC/DRC + 多模态视觉看图） → 软硬件双图谱增量改版 ECO → PinMap 联动固件真实编译 → 5 件套小白交付文档」。
 
+### ⚡ v2.0.0 实测核心指标速览
+
+| 维度 | 实测战绩 | 实机证明 |
+| :--- | :--- | :--- |
+| **极致速度** | 4 层 60 件 PCB 全流程 **`100.8 秒`**（33.3s 45° A* 全通）；6 层 66 件复杂主板从零交付 **`7 分 06 秒`** | `examples/esp32s3_4l_compact_hmi_workbuddy/` · `examples/esp32s3_6l_handheld_deepseek_dsh/` |
+| **极致经济** | DeepSeek 缓存命中率 **`98.7%`**，6 层复杂板闲时 **`¥0.30/板`** / 标准 **`¥0.61/板`**；WorkBuddy **`¥0` 免费模型**直出 4 层 `DRC=0` 制造包；严守嘉立创 **`10×10cm` 免费打样红线** | 真实账单与 `live_pcb_audit.json` (`drcCount: 0`) |
+| **核心工程差异** | 零坐标编译 + 14 验证积木块；100% 确定性 45° A*（含局部细网格自愈）；原理图蓝框自动避导线/标签/他框；PCB 四边环绕均布 + 空象限自动舒展；2D 位图避让丝印 + AI 误标拦截 | 全套 **`162/162` 项自动化单元测试全绿**（~10 秒） |
+| **全生态多平台** | 一键同步 **7 大主流 AI Agent 平台**（Antigravity / GitHub Copilot / OpenAI Codex / Claude Code / DeepSeek Harness / TRAE CN / WorkBuddy，64 文件/平台），为 DSH / WorkBuddy / TRAE CN 内置 5 步极速防超时护栏 | `python scripts/install_skill.py --platforms all` |
+
 ---
 
 ## 一、实机真跑视觉成果预览（CyberTank-ESP32S3 示范工程）
@@ -68,6 +77,18 @@
 
 > 完整设计说明、GPIO 映射表、零坐标 `circuit.json`、3 页原理图、原生 ERC/DRC 与丝印审计报告、6 层 Gerber/BOM/CPL/.epro2 制造包见 [`examples/esp32s3_6l_handheld_deepseek_dsh/`](examples/esp32s3_6l_handheld_deepseek_dsh/)。
 
+#### 5. ESP32-S3 四层紧凑型交互主控（`ESP32S3-Compact-HMI` · **WorkBuddy 免费模型 · PCB 全流程 `100.8 秒` · `68×70mm` 四边均布 · 严格 `DRC = 0`**）
+
+验证 **v2.0.0 免费轻量模型直出 + 四边环绕均衡摆件 + 4 层优先细网格自愈 + 原理图蓝框避导线** 的最新实机标杆工程：
+- **核心硬件（60 颗 LCSC 官方库器件 / `68.0 × 70.0 mm` 4 层免费窗口板，空间利用率 `41.7%`）**：`ESP32-S3-WROOM-1-N16R8` + LCD FPC & 8P 排针双屏口（含 `AO3400A` PWM 背光）+ `NS4168` 3W I2S 功放 + `BME280` 气压温湿度 + `LIS2DH12` 三轴加速度计 + `TF-01A` MicroSD + `TP4056 / DW01+G / FS8205A` 锂电充保护 + 双 `SS34` 电源路径 + `SY8089` 2A 降压 + 4P 触摸扩展。
+- **四边环绕均布 & 原生双零**：**2 页 A3 原理图原生电气 `ERC = 0`；4 层板（`Top / L15(GND) / L16(+3V3) / Bottom`）最小器件间距 `1.04 mm`，顶/左/下/右四边接口均衡排布且零天线区侵入，PCB 全流程仅耗时 `100.8 秒`（含 33.3s 45° A* 布线 + 29 项功能丝印），原生严格 `DRC = 0`（`drcPassed: true, drcCount: 0, unrouted: 0`）**，已导出完整 `Gerber.zip` / `BOM_LCSC.csv` / `PickAndPlace.csv` / `.epro2`。
+
+| 4 层紧凑板 2D 实物渲染（`68×70mm` · `100.8s` · 严格 `DRC = 0`） | 2 页 A3 原理图实机渲染（Page 1 · 原生电气 `ERC = 0`） |
+| :---: | :---: |
+| ![ESP32S3-Compact-HMI 4L 2D 渲染图](examples/esp32s3_4l_compact_hmi_workbuddy/hardware/reports/pcb_2d_preview.png) | ![ESP32S3-Compact-HMI 原理图 Page 1](examples/esp32s3_4l_compact_hmi_workbuddy/hardware/reports/schematic_page_1.png) |
+
+> 完整零坐标 `circuit.json`、2 页原理图、四象限高清丝印放大图、原生 `DRC=0` 审计 JSON 与 4 层 Gerber/BOM/CPL/.epro2 制造包见 [`examples/esp32s3_4l_compact_hmi_workbuddy/`](examples/esp32s3_4l_compact_hmi_workbuddy/)。官方样例 `BREATH-555-688164` 星芒呼吸灯复刻与性能基准指南见 [`docs/breath555-official-replication-guide.md`](docs/breath555-official-replication-guide.md)。
+
 ### 跨平台极速与 4 层复杂工业板实机范例（WorkBuddy `hy4flash` & DeepSeek Harness `dsh`）
 
 为验证本 Skill 对**不同模型与不同 Agent 宿主**的零坐标一键成板与复杂 4 层工业板自主闭环能力，我们在 **Tencent WorkBuddy（`Hunyuan 4 Flash`）** 与 **DeepSeek Harness（`dsh`）** 上均独立实机跑通了 **4 层 66~73 器件工业网关** 与 **2 层 555 锂电呼吸灯** 全套工程（**零偷看、零手画、全部 `DRC=0` 导出可下单制造包**）：
@@ -114,7 +135,7 @@
 git clone https://github.com/cjz-wr/esp32-forge-competition.git
 cd esp32-forge-competition
 
-# 1. 运行全量单元测试（132 项确定性规则、L1 内存缓存、高层声明式 board_composer + 自动零冲突 GPIO、零坐标多页编译、先删后移平铺导线、真 GPIO 引脚表导出、6 层 3 信号层免费过孔确定性路由与安全自愈、2D 位图功能丝印标注、三档流水线、高速 SI/PI 与 DFM 基准测试）
+# 1. 运行全量单元测试（162 项确定性规则、L1 内存缓存、高层声明式 board_composer + 自动零冲突 GPIO、蓝框避导线/标签/他框、PCB 四边环绕均布与空象限舒展、4/6 层细网格自愈确定性路由、2D 位图功能丝印与防 AI 误标、三档流水线、高速 SI/PI 与 DFM 基准测试）
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 运行 3 个竞赛黄金测试案例（绿地新建 + 增量改版 ECO + 异常拦截与自愈）

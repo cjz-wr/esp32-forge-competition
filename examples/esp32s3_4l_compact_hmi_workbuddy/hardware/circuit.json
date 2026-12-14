@@ -1,0 +1,366 @@
+{
+  "project_name": "ESP32S3-Compact-HMI",
+  "layers": 4,
+  "assembly_mode": "discrete_smt",
+  "board_title": "ESP32-S3 紧凑型多用终端",
+  "silkscreen_labels": {
+    "J20": "LCD FPC",
+    "J21": "TOUCH",
+    "J22": "SPK",
+    "J1": "USB-C 5V"
+  },
+  "groups": {
+    "MCU": "主控 ESP32-S3-WROOM-1-N16R8",
+    "USB": "USB-C 5V 下载供电",
+    "CHARGE": "锂电池充电与保护",
+    "PWR_MUX": "USB/电池电源路径",
+    "PWR_3V3": "3.3V/2A 降压",
+    "DISPLAY": "LCD 屏：FPC 排线 + 排针双接口",
+    "AUDIO": "I2S 功放与喇叭",
+    "STORAGE": "MicroSD 卡",
+    "SENSOR": "气压温湿度 BME280 + 三轴加速度 LIS2DH12",
+    "TOUCH": "触摸按钮预留"
+  },
+  "uses": [
+    {
+      "block": "esp32s3_core",
+      "group": "MCU",
+      "gpio": {
+        "4": "TOUCH1",
+        "5": "TOUCH2",
+        "6": "I2S_BCLK",
+        "7": "I2S_LRCK",
+        "8": "I2S_DOUT",
+        "9": "I2S_CTRL",
+        "10": "LCD_RST",
+        "11": "LCD_DC",
+        "12": "I2C_SDA",
+        "17": "I2C_SCL",
+        "18": "TF_CS",
+        "19": "SPI_MOSI",
+        "20": "SPI_SCK",
+        "21": "SPI_MISO",
+        "22": "LCD_CS",
+        "23": "LCD_BL",
+        "24": "IMU_INT1",
+        "25": "IMU_INT2"
+      }
+    },
+    {
+      "block": "typec_5v_cc",
+      "group": "USB",
+      "ports": {
+        "VBUS": "+5V"
+      }
+    },
+    {
+      "block": "tp4056_dw01_lipo",
+      "group": "CHARGE",
+      "ports": {
+        "VBUS": "+5V",
+        "VBAT_SW": "VBAT"
+      }
+    },
+    {
+      "block": "power_path_or_5v",
+      "group": "PWR_MUX",
+      "ports": {
+        "VBUS": "+5V",
+        "VBAT_SW": "VBAT",
+        "VSYS": "VSYS"
+      }
+    },
+    {
+      "block": "buck_5v_3v3_sy8089",
+      "group": "PWR_3V3",
+      "ports": {
+        "VIN": "VSYS"
+      }
+    },
+    {
+      "block": "spi_display_hdr",
+      "group": "DISPLAY",
+      "ports": {
+        "SCK": "SPI_SCK",
+        "MOSI": "SPI_MOSI",
+        "RST": "LCD_RST",
+        "DC": "LCD_DC",
+        "CS": "LCD_CS",
+        "BL_PWM": "LCD_BL"
+      }
+    },
+    {
+      "block": "audio_ns4168_spk",
+      "group": "AUDIO",
+      "ports": {
+        "VDD": "VSYS",
+        "BCLK": "I2S_BCLK",
+        "LRCK": "I2S_LRCK",
+        "DOUT": "I2S_DOUT",
+        "CTRL": "I2S_CTRL"
+      }
+    },
+    {
+      "block": "tf_card_spi",
+      "group": "STORAGE",
+      "ports": {
+        "SCK": "SPI_SCK",
+        "MOSI": "SPI_MOSI",
+        "MISO": "SPI_MISO",
+        "CS": "TF_CS"
+      }
+    }
+  ],
+  "parts": [
+    {
+      "ref": "U20",
+      "lcsc": "C92489",
+      "group": "SENSOR",
+      "role": "ic",
+      "near": "U1"
+    },
+    {
+      "ref": "U21",
+      "lcsc": "C110926",
+      "group": "SENSOR",
+      "role": "ic",
+      "near": "U1"
+    },
+    {
+      "ref": "C20",
+      "part": "100nf_0603",
+      "group": "SENSOR",
+      "near": "U20",
+      "role": "decouple"
+    },
+    {
+      "ref": "C21",
+      "part": "100nf_0603",
+      "group": "SENSOR",
+      "near": "U21",
+      "role": "decouple"
+    },
+    {
+      "ref": "R20",
+      "part": "4.7k_0603",
+      "group": "SENSOR",
+      "near": "U20",
+      "role": "pull_array"
+    },
+    {
+      "ref": "R21",
+      "part": "4.7k_0603",
+      "group": "SENSOR",
+      "near": "U20",
+      "role": "pull_array"
+    },
+    {
+      "ref": "J20",
+      "lcsc": "C54333559",
+      "group": "DISPLAY",
+      "edge": "top",
+      "role": "edge_conn"
+    },
+    {
+      "ref": "J21",
+      "part": "hdr_1x4",
+      "group": "TOUCH",
+      "edge": "bottom",
+      "role": "edge_conn"
+    }
+  ],
+  "nets": {
+    "GND": [
+      [
+        "U20",
+        "1"
+      ],
+      [
+        "U20",
+        "5"
+      ],
+      [
+        "U20",
+        "7"
+      ],
+      [
+        "U21",
+        "3"
+      ],
+      [
+        "U21",
+        "6"
+      ],
+      [
+        "U21",
+        "7"
+      ],
+      [
+        "U21",
+        "8"
+      ],
+      [
+        "C20",
+        "2"
+      ],
+      [
+        "C21",
+        "2"
+      ],
+      [
+        "J20",
+        "1"
+      ],
+      [
+        "J21",
+        "2"
+      ]
+    ],
+    "I2C_SDA": [
+      [
+        "U20",
+        "3"
+      ],
+      [
+        "U21",
+        "4"
+      ],
+      [
+        "R20",
+        "2"
+      ]
+    ],
+    "I2C_SCL": [
+      [
+        "U20",
+        "4"
+      ],
+      [
+        "U21",
+        "1"
+      ],
+      [
+        "R21",
+        "2"
+      ]
+    ],
+    "IMU_INT1": [
+      [
+        "U21",
+        "12"
+      ]
+    ],
+    "IMU_INT2": [
+      [
+        "U21",
+        "11"
+      ]
+    ],
+    "SPI_SCK": [
+      [
+        "J20",
+        "3"
+      ]
+    ],
+    "SPI_MOSI": [
+      [
+        "J20",
+        "4"
+      ]
+    ],
+    "LCD_RST": [
+      [
+        "J20",
+        "5"
+      ]
+    ],
+    "LCD_DC": [
+      [
+        "J20",
+        "6"
+      ]
+    ],
+    "LCD_CS": [
+      [
+        "J20",
+        "7"
+      ]
+    ],
+    "TOUCH1": [
+      [
+        "J21",
+        "3"
+      ]
+    ],
+    "TOUCH2": [
+      [
+        "J21",
+        "4"
+      ]
+    ],
+    "+3V3": [
+      [
+        "U20",
+        "2"
+      ],
+      [
+        "U20",
+        "6"
+      ],
+      [
+        "U20",
+        "8"
+      ],
+      [
+        "U21",
+        "2"
+      ],
+      [
+        "U21",
+        "5"
+      ],
+      [
+        "U21",
+        "9"
+      ],
+      [
+        "U21",
+        "10"
+      ],
+      [
+        "R20",
+        "1"
+      ],
+      [
+        "R21",
+        "1"
+      ],
+      [
+        "C20",
+        "1"
+      ],
+      [
+        "C21",
+        "1"
+      ],
+      [
+        "J20",
+        "2"
+      ],
+      [
+        "J21",
+        "1"
+      ]
+    ]
+  },
+  "nc_pins": [
+    [
+      "J20",
+      "8"
+    ],
+    [
+      "J20",
+      "9"
+    ]
+  ]
+}
