@@ -1045,14 +1045,37 @@ def auto_place_pcb(
     def _clamp_inside(r: str) -> None:
         cx, cy = _get_xy_mm(comps[r])
         e = _effective_env_mm(comps[r], envs[r])
-        if not _is_edge_part(r, comps[r]):
-            margin = 0.8
-            cx = max(e["left"] + margin, min(bw - e["right"] - margin, cx))
-            top_lim = min(bh - e["top"] - margin, (ant_y_mm - e["top"] - 0.5) if ant_y_mm < bh - 2.0 else bh)
-            cy = max(e["bottom"] + margin, min(top_lim, cy))
-        else:
-            cx = max(0.5, min(bw - 0.5, cx))
-            cy = max(0.5, min(bh - 0.5, cy))
+        is_edge = _is_edge_part(r, comps[r])
+
+        def _clamp_bounds(x_val: float, y_val: float) -> Tuple[float, float]:
+            if not is_edge:
+                margin = 0.8
+                x_val = max(e["left"] + margin, min(bw - e["right"] - margin, x_val))
+                top_lim = min(bh - e["top"] - margin, (ant_y_mm - e["top"] - 0.5) if ant_y_mm < bh - 2.0 else bh)
+                y_val = max(e["bottom"] + margin, min(top_lim, y_val))
+                return x_val, y_val
+            # Edge-mounted parts: keep REAL copper pads strictly inside board outline (>= 0.45 mm
+            # so JLCEDA Board Outline to SMD Pad DRC NEVER fails on PH2.0 / USB-C mounting tabs!),
+            # while honoring explicit positive overhang_mm when a designer intentionally overhangs a shell.
+            explicit_ovh = float(comps[r].get("overhang_mm") or 0.0)
+            if e.get("from_live") and explicit_ovh <= 0.0:
+                pad_margin = 0.45
+                pl = float(e.get("pad_left", e["left"]))
+                pr = float(e.get("pad_right", e["right"]))
+                pb = float(e.get("pad_bottom", e["bottom"]))
+                pt = float(e.get("pad_top", e["top"]))
+                if bw > pl + pr + 2.0 * pad_margin:
+                    x_val = max(pl + pad_margin, min(bw - pr - pad_margin, x_val))
+                else:
+                    x_val = max(0.5, min(bw - 0.5, x_val))
+                if bh > pb + pt + 2.0 * pad_margin:
+                    y_val = max(pb + pad_margin, min(bh - pt - pad_margin, y_val))
+                else:
+                    y_val = max(0.5, min(bh - 0.5, y_val))
+                return x_val, y_val
+            return max(0.5, min(bw - 0.5, x_val)), max(0.5, min(bh - 0.5, y_val))
+
+        cx, cy = _clamp_bounds(cx, cy)
         # Push clear of mounting holes
         for hx, hy, hr in holes:
             b = (cx - e["left"], cy - e["bottom"], cx + e["right"], cy + e["top"])
@@ -1065,6 +1088,8 @@ def auto_place_pcb(
                 push = (hr - dist) + 0.4
                 cx += (vx / vn) * push
                 cy += (vy / vn) * push
+        # Re-clamp after mounting-hole push so copper pads can NEVER be shoved past the board outline!
+        cx, cy = _clamp_bounds(cx, cy)
         _set_xy_mm(comps[r], cx, cy)
 
     # Unpinch fine-pitch 4-sided ICs (e.g. W5500 LQFP-48, ESP32-P4 QFN-104) if cornered between TWO perpendicular
@@ -1170,7 +1195,20 @@ def auto_place_pcb(
                             return xm, ym, False
 
                         handled_edge = False
-                        if p1_fixed and not p2_fixed:
+                        if p1_fixed and p2_fixed:
+                            ed1 = str(comps[r1].get("edge") or "").lower()
+                            ed2 = str(comps[r2].get("edge") or "").lower()
+                            # Perpendicular edge connectors colliding near a corner (e.g. BT1 on left vs SP1 on bottom):
+                            # slide each connector ALONG its own edge away from the corner (never push off the board edge!)
+                            if ed1 in ("left", "right") and ed2 in ("bottom", "top"):
+                                y1 += (need_y * 0.65) if ed2 == "bottom" else -(need_y * 0.65)
+                                x2 += (need_x * 0.65) if ed1 == "left" else -(need_x * 0.65)
+                                handled_edge = True
+                            elif ed2 in ("left", "right") and ed1 in ("bottom", "top"):
+                                y2 += (need_y * 0.65) if ed1 == "bottom" else -(need_y * 0.65)
+                                x1 += (need_x * 0.65) if ed2 == "left" else -(need_x * 0.65)
+                                handled_edge = True
+                        elif p1_fixed and not p2_fixed:
                             x2, y2, handled_edge = _edge_inward_push(r1, b1, r2, x2, y2)
                         elif p2_fixed and not p1_fixed:
                             x1, y1, handled_edge = _edge_inward_push(r2, b2, r1, x1, y1)

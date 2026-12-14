@@ -1262,6 +1262,32 @@ class TestFastBuilders(unittest.TestCase):
         self.assertGreaterEqual(int_left, 4, f"Left interior still empty: L={int_left}, R={int_right}")
         self.assertEqual(summary["after_overlaps"], 0)
 
+        # 5) Perpendicular corner edge connectors (e.g. PH2.0 BT1 on left edge vs SP1 on bottom edge)
+        #    MUST slide along their own edges and NEVER push real copper mounting pads past the board outline!
+        corner_bp = {
+            "width_mm": 60.0,
+            "height_mm": 70.0,
+            "layers": 4,
+            "components": {
+                "BT1": {"x": 155.5, "y": 466.5, "rot": 270, "edge": "left", "role": "edge_conn"},
+                "SP1": {"x": 520.0, "y": 210.0, "rot": 0, "edge": "bottom", "role": "edge_conn"},
+            },
+        }
+        corner_pads = {
+            "board_w": 2362.2,
+            "board_h": 2755.9,
+            "components": [
+                {"des": "BT1", "x": 155.5, "y": 466.5, "rot": 270, "pad_bbox_mil": [-26.7, 305.1, 345.5, 627.9]},
+                {"des": "SP1", "x": 520.0, "y": 210.0, "rot": 0, "pad_bbox_mil": [350.0, 20.0, 690.0, 390.0]},
+            ],
+            "pads": [],
+        }
+        out_c, sum_c = auto_place_pcb(corner_bp, pads_data=corner_pads)
+        bt1_x_mm = out_c["components"]["BT1"]["x"] / 39.3700787
+        # Real pad left overhang from origin is 182.2 mil = 4.63 mm; left pad edge MUST stay >= 0.45 mm inside outline!
+        self.assertGreaterEqual(bt1_x_mm - 4.63, 0.45, out_c["components"]["BT1"])
+        self.assertEqual(sum_c["after_overlaps"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
