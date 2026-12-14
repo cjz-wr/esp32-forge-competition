@@ -133,6 +133,7 @@ def _chamfer_right_angles(
     enriched_pads: List[Dict[str, Any]],
     clearance_mil: float = 6.5,
     only_nets: Optional[Set[str]] = None,
+    merge_only: Optional[Set[str]] = None,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """Convert 90-degree elbows into collision-free 45-degree chamfered (135-degree obtuse) bends."""
     def pt_key(x: float, y: float) -> Tuple[float, float]:
@@ -154,7 +155,8 @@ def _chamfer_right_angles(
         changed = False
         adj: Dict[Tuple[str, int, Tuple[float, float]], List[int]] = defaultdict(list)
         for idx, s in enumerate(segs):
-            if s.get("_dead") or (only_nets is not None and s["net"] not in only_nets):
+            if s.get("_dead") or (only_nets is not None and s["net"] not in only_nets) or (
+                    merge_only is not None and s["net"] not in merge_only):
                 continue
             adj[(s["net"], s["layer"], pt_key(s["x1"], s["y1"]))].append(idx)
             adj[(s["net"], s["layer"], pt_key(s["x2"], s["y2"]))].append(idx)
@@ -215,7 +217,7 @@ def _chamfer_right_angles(
                 continue
             if _point_to_seg_dist(v["x"], v["y"], x1, y1, x2, y2) < req_via:
                 return False
-        for idx, other in enumerate(segs):
+        for idx, other in enumerate(segs + new_miters):
             if idx in ignore_ids or other.get("_dead") or other["layer"] != lay or other["net"] == net:
                 continue
             req_trk = (width + other["width"]) / 2.0 + clearance_mil
@@ -447,6 +449,7 @@ def surgical_patch_route_plan(
     prioritize_nets: Optional[List[str]] = None,
     net_waypoints: Optional[Dict[str, List[Tuple[float, float, Optional[int]]]]] = None,
     auto_rip: bool = False,
+    polish_all_on_success: bool = False,
     layers: Optional[int] = None,
     inner_power_net: str = "auto",
     allow_microvia: bool = False,
@@ -456,6 +459,8 @@ def surgical_patch_route_plan(
     first (optionally guided through AI `net_waypoints`) with 100% deterministic DRC collision checking!
     """
     eff_layers = int(layers if layers is not None else base_plan.get("layers", 2))
+    if int(base_plan.get("layers", eff_layers)) != eff_layers:
+        raise ValueError("Stackup changed: rebuild the full route instead of patching")
     eff_grid = float(base_plan.get("grid_mil", 10.0))
     eff_pw = float(base_plan.get("power_width_mil", 20.0))
     plane_pwrs = _resolve_inner_power_nets(pads, layers=eff_layers, inner_power_net=inner_power_net)
@@ -520,6 +525,7 @@ def surgical_patch_route_plan(
         layers=eff_layers,
         allow_microvia=allow_microvia,
         seed_plan=base_plan,
+        polish_all_on_success=polish_all_on_success,
         rip_nets=rip_set,
         net_waypoints=net_waypoints,
     )
@@ -538,6 +544,38 @@ def surgical_patch_route_plan(
         layers=eff_layers,
         inner_power_net=inner_power_net,
     )
+
+
+def refine_local_routes(pads, plan, **options):
+    """Try finer search lattices without reducing copper widths or clearance."""
+    best = plan
+    history = []
+    for mode, step in (("escape", 6), ("unblock", 6), ("finish", 5)):
+        failures = best.get("failed_connections", [])
+        if best.get("passed") or not 1 <= len(failures) <= 4:
+            break
+        failed = list(dict.fromkeys(f.split(":", 1)[0].strip() for f in failures))
+        priority = list(reversed(failed)) if mode == "escape" else failed[:]
+        if mode == "unblock":
+            planes = {p["net"] for p in best.get("inner_planes", [])} | {"GND"}
+            for item in best.get("congestion_diagnosis", []):
+                # Limit the disturbed area to one additional signal per obstruction.
+                for net in reversed(item.get("blocking_nets", [])):
+                    if net and net not in planes and net not in priority:
+                        priority.append(net)
+                        break
+        grid = min(step, best.get("grid_mil", 10))
+        candidate = surgical_patch_route_plan(
+            pads, dict(best, grid_mil=grid), prioritize_nets=priority,
+            polish_all_on_success=True, **options)
+        after = candidate["failed_connections"]
+        accepted = (len(after) < len(failures) and candidate["passed"] == (not after)
+                    and candidate["layers"] == best["layers"])
+        history.append(dict(mode=mode, grid_mil=grid, priority=priority,
+                            before=len(failures), after=len(after), accepted=accepted))
+        if accepted:
+            best = candidate
+    return dict(best, repair_history=history) if history else best
 
 
 def route_pcb_from_pads(
@@ -704,6 +742,7 @@ def _route_pcb_single_pass(
     layers: int = 2,
     allow_microvia: bool = False,
     seed_plan: Optional[Dict[str, Any]] = None,
+    polish_all_on_success: bool = False,
     rip_nets: Optional[Set[str]] = None,
     net_waypoints: Optional[Dict[str, List[Tuple[float, float, Optional[int]]]]] = None,
 ) -> Dict[str, Any]:
@@ -1041,7 +1080,9 @@ def _route_pcb_single_pass(
         # For off-grid vias (e.g. hollow-cavity pre-stitch), compute TRUE Euclidean distance to (vx, vy) and inflate
         # by +0.9mil midpoint margin so orthogonal grid tracks passing between grid nodes still keep >=6.3mil clearance!
         is_offgrid = (abs(vx - gx * g_mil) > 0.25) or (abs(vy - gy * g_mil) > 0.25)
-        if is_offgrid:
+        # At finer pitches 3 grid steps may be only 15-18 mil. The 10-mil
+        # lattice shortcut would let a signal graze an existing via.
+        if is_offgrid or g_mil < 10:
             sig_w_ref = sig_w_fine if g_mil <= 10.5 else 8.0
             sig_halo_r = math.hypot(via_r + sig_w_ref * 0.5 + (4.3 if is_6l else 6.3), g_mil * 0.5)
             wide_clr = math.hypot(wide_via_clr, g_mil * 0.5)
@@ -2829,7 +2870,9 @@ def _route_pcb_single_pass(
         tracks_out,
         vias_out,
         enriched,
-        only_nets=(rip_net_set if is_surgical_patch else None),
+        only_nets=(rip_net_set if is_surgical_patch and
+                   (failed_connections or not polish_all_on_success) else None),
+        merge_only=rip_net_set if is_surgical_patch else None,
     )
 
     out_plan: Dict[str, Any] = {
@@ -2861,7 +2904,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--layers", type=int, choices=[2, 4, 6], default=None, help="Copper layer count (2, 4, or 6; auto-reads pads JSON `layers`)")
     parser.add_argument("--inner-power-net", default=None, help="Inner2 (Layer 16) power plane net for 4/6L boards (default: auto-detect +3V3 or GND)")
     parser.add_argument("--microvia", action="store_true", help="Allow <0.30mm vias (8/14mil + 6/12mil VIP) on 6L boards (triggers JLCPCB TG155 + 4-wire paid process; omit for 0-cost free 6L coupon!)")
-    parser.add_argument("--repair", action="store_true", help="Try one finer-grid pass after a near miss")
+    parser.add_argument("--repair", action="store_true", help="Bounded finer-grid retries and local obstacle negotiation")
     parser.add_argument("--patch-plan", default=None, help="Incremental AI-Guided Surgical Patch (<2s): path to an existing route_plan.json to lock 95-98% untouched nets and rip/reroute only failed + blocking nets")
     parser.add_argument("--rip-nets", default="", help="Comma-separated blocking net names to rip & re-route alongside failed nets in --patch-plan mode")
     parser.add_argument("--prioritize-nets", default="", help="Comma-separated net names to route FIRST in --patch-plan mode")
@@ -2908,6 +2951,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                                             layers=layers, inner_power_net=inner_pwr, allow_microvia=bool(args.microvia))
             if len(candidate["failed_connections"]) < len(plan["failed_connections"]):
                 plan = candidate
+    if (args.patch_plan and (args.auto_rip or Path(args.patch_plan).resolve() == Path(args.out).resolve())
+            and not plan["passed"] and len(plan["failed_connections"]) >= len(base_plan["failed_connections"])):
+        plan = base_plan
+    if args.repair and not plan["passed"]:
+        plan = refine_local_routes(pads, plan, board_w=w_mil, board_h=h_mil,
+                                   antenna_keepout_y=ant_y, layers=plan["layers"],
+                                   inner_power_net=inner_pwr, allow_microvia=bool(args.microvia))
     plan["free_6l_via_compliant"] = all(float(v.get("hole", 12)) >= 11.8 and float(v.get("diameter", 18)) >= 15.8 for v in plan.get("vias", []))
     # Deterministic next-step guidance on routing failure (prefers <2s AI surgical patch over slow blind loops!)
     if not plan["passed"] and plan.get("failed_connections"):
@@ -2938,13 +2988,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "98%+ routed! Run 1-second AI-guided surgical patch (`--patch-plan --rip-nets --prioritize-nets` "
                 "and optional `--waypoints \"NET:x_mil,y_mil,L2\"`) using `congestion_diagnosis` instead of re-routing the whole board!"
             )
-        elif layers < 6 and len(plan["failed_connections"]) >= 4:
-            plan["recommended_action"] = "upgrade_6l"
-            plan["next_fix_cmd"] = "python scripts/forge_run.py --stage pcb --project . --session <UUID> --layers 6"
-            plan["fix_note"] = (
-                "4-layer 2-signal congestion detected; switch to 6-layer (3 signal layers + 0-cost free 12/18mil vias, "
-                "still JLCPCB 10x10cm free-coupon eligible!). DO NOT rewrite hardware/circuit.json!"
-            )
+        elif len(plan["failed_connections"]) >= 4:
+            plan["recommended_action"] = "inspect_congestion"
+            plan["next_fix_cmd"] = "python scripts/pcb_vision.py --project . --failures-only"
+            plan["fix_note"] = "Inspect local congestion before moving parts. Preserve the requested stackup."
         else:
             _movable_blockers = [d for d in _top_blockers if not d.upper().startswith(("USB", "J", "ETH", "RJ", "TF", "SD", "U1"))]
             _refs_arg = ",".join((_movable_blockers or _top_blockers)[:2]) if _top_blockers else "U1"
@@ -2964,7 +3011,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         for k in (
             "passed", "layers", "free_6l_via_compliant", "routed_nets", "track_count",
             "chamfered_corners", "via_count", "gnd_stitch_vias", "failed_connections",
-            "surgical_patch", "congestion_diagnosis", "blocker_components",
+            "surgical_patch", "repair_history", "congestion_diagnosis", "blocker_components",
             "recommended_action", "next_fix_cmd", "fix_note",
         )
         if k in plan

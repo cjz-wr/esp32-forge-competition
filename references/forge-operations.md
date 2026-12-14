@@ -34,7 +34,7 @@
 - **1 秒起盘 / 1 秒体检**：ESP32 绿地项目可用 `scripts/quick_scaffold.py` 1 秒生成合规骨架；任何时刻迷路跑 `scripts/quick_inspect.py --project <dir>` 看红绿灯与精确下一步命令；
 - **全在线 / 半离线先探测**：多项目并行先用 `eda_bridge.py session-bind --match <项目名>` 防串台，再用 `eda_bridge.py env-info` 查模式（全在线模式交付前须导出 `.eprj3` 备份）；
 - **安全 API、电源预算与防误标铁律**：`openProject()` 必须独立一次 `invoke`（直接用 `eda_bridge.py create-project` 自动处理重载）；标 `NC` 只能用 `pinObj.setState_NoConnected(true); await pinObj.done()`；自动烧录三极管必选 NPN `C2149`（SS8050），严禁误选 PNP `C2150`；**ESP32 + D 类功放/LCD 背光等重载方案 3.3V 电源必选 ≥1A 稳压（如 `buck_5v_3v3_sy8089` / `AMS1117-3.3`），严禁只用 500mA `ME6211` 拖功放（`audio_ns4168_spk` 默认接 `VSYS`/`5V`）**；**普通 IC（`role: "ic"`）严禁写 `"edge"` 贴死板边，且严禁手动改 `route_plan.json` 硬加粗细间距传感器的内层电源打孔引线**；**原理图摆件/连线完成后，严禁再把多页二次重拆或手写 `reframe_zones.py` / `compact_layout.py` 盲改坐标**，遇到局部拥挤/偏边直接用 3 秒 `sch_builder.py move-group --group/--refs --dx/--dy --pins-out pins.json`；**只要原理图 `electricalErcPassed: true`（仅剩嘉立创无害前缀提醒 `ATTRMATCHCODE`），严禁返工原理图，立刻进入 PCB！**
-- **⚡ 慢思考/推理模型抗返工铁律（DeepSeek / DSH / R1 提速 4 倍关键！）**：① 全程用 2 条宏观命令 `forge_run.py --stage sch` 与 `forge_run.py --stage pcb` 收口（避免 15~25 轮碎片命令，每轮白耗 60 秒推理！）；② 当 `netlist_to_board.py compile` 输出 **`recommended_layers: 6`**（器件 `≥60` 颗或含多颗细间距 QFN/LGA/FPC）时，**第一步就直接传 `--layers 6`**（嘉立创 6 层 ≤10×10cm 免费打样），严禁先赌 4 层失败再返工；③ 若 `pcb_router.py` 报未连通，**直接执行它输出的 `next_fix_cmd`**（3 秒 `pcb_placer.py move-group` + `layout --skip-import` + 重布或升 6 层），**严禁因为局部 PCB 布线拥挤去重写 `circuit.json` 或重跑原理图！**
+- **DSH 选层与布线**：执行 forge_run.py 的 sch 和 pcb 两阶段。未指定层数时省略 layers，常见 ESP32-S3-WROOM 外设板优先四层。明确指定的层数始终保留。器件数不能单独决定升层。仅剩少量连接时内置局部修复会自动比较候选。仍失败先看 vision_index 和局部 SVG，禁止自动升层或覆盖原理图。
 
 ### 3.2 高频命令精确参数速查（免跑 `--help` / `rg`，拿来即用！）
 ```bash

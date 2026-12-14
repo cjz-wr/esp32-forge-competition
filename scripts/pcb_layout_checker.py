@@ -437,7 +437,8 @@ def check_pcb_layout(
     # PCB-Q06 / Q07 / Q08: Trace width, Espressif power trunk width & JLCPCB board-edge clearance
     # ------------------------------------------------------------------
     layer_count_dfm = int(data.get("layer_count", data.get("layers", 2)) or 2)
-    min_track_w = 4.5 if layer_count_dfm >= 4 else 5.0  # JLCPCB 2L >= 5.0mil, 4L/6L fine-pitch >= 3.5mil (safe floor 4.5mil)
+    # JLCPCB process floors: 2L >= 5.0mil, 4L >= 4.5mil, 6L >= 3.5mil (router uses 4.0mil fine stems / 4.8mil signals!)
+    min_track_w = 3.8 if layer_count_dfm >= 6 else (4.5 if layer_count_dfm >= 4 else 5.0)
     power_nets = {"VBUS_5V", "+5V", "+3V3", "VCC"}
     edge_clearance_mil = 12.0  # JLCPCB recommended >= 0.3mm (12mil) copper-to-board-edge
     thin_power_trunk_count = 0
@@ -513,18 +514,26 @@ def check_pcb_layout(
                 }
             )
 
+    # Layer-aware JLCPCB safe via drill & annular ring limits:
+    # - 2L/4L free: >= 11.5mil hole, >= 20.0mil diam (0.3/0.5mm), >= 8.0mil ring
+    # - 6L free coupon: >= 11.5mil hole, >= 16.0mil diam (0.3/0.45mm -> router emits 12/18mil), >= 5.5mil ring
+    # - 6L paid microvia (free_6l_via_compliant explicitly False): >= 7.5mil hole, >= 13.5mil diam (0.2/0.35mm), >= 5.5mil ring
+    allow_6l_micro = (layer_count_dfm >= 6) and (data.get("free_6l_via_compliant") is False)
+    min_via_hole = 7.5 if allow_6l_micro else 11.5
+    min_via_diam = 13.5 if allow_6l_micro else (16.0 if layer_count_dfm >= 6 else 20.0)
+    min_via_ring = 5.5 if layer_count_dfm >= 6 else 8.0
     for v in vias:
         hole = float(v.get("hole", 12.0))
         diam = float(v.get("diameter", 24.0))
         vx, vy = float(v["x"]), float(v["y"])
-        if hole < 11.5 or diam < 20.0 or (diam - hole) < 8.0:
+        if hole < min_via_hole or diam < min_via_diam or (diam - hole) < min_via_ring:
             errors.append(
                 {
                     "code": "PCB-Q06",
                     "net": v.get("net"),
                     "hole": hole,
                     "diameter": diam,
-                    "message": f"Via ({hole}/{diam}mil) violates JLCPCB safe annular ring / drill limits.",
+                    "message": f"Via ({hole}/{diam}mil) violates JLCPCB {layer_count_dfm}L safe annular ring / drill limits (min {min_via_hole}/{min_via_diam}mil).",
                 }
             )
         via_edge = min(vx - diam / 2.0, board_w - (vx + diam / 2.0), vy - diam / 2.0, board_h - (vy + diam / 2.0))

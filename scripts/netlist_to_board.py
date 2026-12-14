@@ -291,7 +291,6 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
         layers = int(explicit_layers)
     else:
         # Auto-select recommended layer count (2 / 4 / 6) when circuit.json omits explicit layers
-        # so dense 60+ part / fine-pitch boards default to 6L instead of trapping weak models on 2L!
         _auto_advice = recommend_layer_count(
             circuit,
             {"components": {str(p.get("ref", i)): {} for i, p in enumerate(raw_parts)}, "nets": circuit.get("nets") or {}},
@@ -1008,7 +1007,17 @@ def recommend_layer_count(
         ).lower()
         if any(tok in blob for tok in fine_tokens):
             fine_pitch_count += 1
-    if comp_count >= 60 or (comp_count >= 48 and fine_pitch_count >= 2) or net_count >= 55:
+    # A module contains its own flash/RAM routing. Passive count alone is
+    # a poor proxy for external escape density. Never downgrade a bare BGA.
+    parts = expanded_circuit.get("parts") or []
+    module = any(str(p.get("part", "")).lower() == "esp32_s3" or
+                 str(p.get("lcsc", "")).upper() == "C2913202" or
+                 "esp32-s3-wroom" in str(p).lower() for p in parts)
+    demanding = any(token in str(parts).lower() for token in
+                    ("bga", "lpddr", "ddr3", "ddr4", "mipi", "rk3566", "h618", "esp32-p4"))
+    if module and not demanding and comp_count <= 85 and net_count < 65:
+        rec = 4
+    elif comp_count >= 60 or (comp_count >= 48 and fine_pitch_count >= 2) or net_count >= 55:
         rec = 6
     elif comp_count >= 28 or net_count >= 25 or fine_pitch_count >= 1:
         rec = 4

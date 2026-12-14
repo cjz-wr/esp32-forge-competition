@@ -675,7 +675,17 @@ def compile_wire_plan(
             if _vert_seg_hits_foreign_pin(px, py, round(py - 10.0, 1)):
                 _emit_safe_horiz_netlabel(net, ref, px, py)
             else:
-                # Bottom-facing pin assigned to Power: escape down 10, jog right 20, turn up 20 so flag points UP cleanly
+                # The return leg can land on a neighbour even when the first
+                # vertical leg is clear. Do not cross a future GND stub either.
+                jog_hits_pin = any(px < ox <= px + 20.5 and abs(oy-py) < .5 for ox, oy in all_pin_pts)
+                if (jog_hits_pin or _horiz_seg_hits_foreign_pin(py-10, px, px+20)
+                        or _vert_seg_hits_foreign_pin(px+20, py-10, py+10)):
+                    if not _vert_seg_hits_foreign_pin(px, py, py-20):
+                        wires_out.append({"net": net, "seg": [px, py, px, py-20]})
+                        labels_out.append({"net": net, "x": px, "y": py-20})
+                    else:
+                        _emit_safe_horiz_netlabel(net, ref, px, py)
+                    continue
                 wires_out.append({"net": net, "seg": [px, py, px, py - 10.0]})
                 wires_out.append({"net": net, "seg": [px, py - 10.0, px + 20.0, py - 10.0]})
                 wires_out.append({"net": net, "seg": [px + 20.0, py - 10.0, px + 20.0, py + 10.0]})

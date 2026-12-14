@@ -247,6 +247,78 @@ def distribute_sch_components(
     return out, {"ok": True, "axis": axis.lower(), "step": step_s, "count": len(targets), "moved_refs": moved}
 
 
+def _pack_zone_shelves(zones, extents, gx, gy):
+    """Fit complete functional groups (1..10 zones) into compact A3 shelves, retaining title margins."""
+    refs = [str(r) for z in zones for r in z.get("refs", [])]
+    if not 1 <= len(zones) <= 10 or sorted(refs) != sorted(extents):
+        return None
+    up = lambda n: int(math.ceil(n / 10)) * 10
+    dims = {r: tuple(map(up, extents[r])) for r in refs}
+
+    def group(zone, height):
+        columns = []
+        for ref in sorted(map(str, zone["refs"]), key=lambda r: -sum(dims[r][1::2])):
+            left, bottom, right, top = dims[ref]
+            if top + bottom > height - 80:
+                return None
+            for col in columns:
+                if col[1] + top + bottom <= height - 80:
+                    break
+            else:
+                col = [0, 0, []]
+                columns.append(col)
+            col[2].append((ref, left, col[1] + top))
+            col[1] += top + bottom + up(gy)
+            col[0] = max(col[0], left + right)
+        x, coords = 30, {}
+        for width, _, items in columns:
+            for ref, left, dy in items:
+                coords[ref] = (x + left, 50 + dy)
+            x += width + up(gx)
+        return x - up(gx) + 30, coords
+
+    best = None
+    if len(zones) == 1:
+        # Compact single-zone shelf packing (eliminates sprawling A3 voids on single-group pages like 33-part Power!)
+        z0 = zones[0]
+        for h in range(360, 821, 20):
+            placement = group(z0, h)
+            if not placement:
+                continue
+            width, coords = placement
+            if width <= 1490:
+                used_h = max((dy + dims[r][1] for r, (_, dy) in coords.items()), default=h) + 40
+                box_h = min(h, up(used_h))
+                # Minimize bounding area while favoring a pleasing ~1.6:1 landscape ratio
+                area = width * box_h
+                aspect_pen = abs((width / max(1.0, box_h)) - 1.65) * 80000.0
+                score = (area + aspect_pen, width)
+                points = {r: (90 + dx, 1080 - dy) for r, (dx, dy) in coords.items()}
+                boxes = [(90, 1080, width - 10, box_h - 10)]
+                if not best or score < best[0]:
+                    best = score, points, boxes
+        return best
+
+    for h in range(310, 541, 10):
+        for cut in range(1, len(zones)):
+            points, boxes, widths = {}, [], []
+            for row, y, height in ((zones[:cut], 1080, h), (zones[cut:], 1080-h, 850-h)):
+                x = 90
+                for zone in row:
+                    placement = group(zone, height)
+                    if not placement:
+                        break
+                    width, coords = placement
+                    boxes.append((x, y, width-10, height-10))
+                    points.update({r: (x+dx, y-dy) for r, (dx, dy) in coords.items()})
+                    x += width
+                widths.append(x-90)
+            score = max(widths), abs(h-425)
+            if len(boxes) == len(zones) and max(widths) <= 1490 and (not best or score < best[0]):
+                best = score, points, boxes
+    return best
+
+
 def auto_place_schematic(
     bp: Dict[str, Any],
     pins_data: Optional[Dict[str, Any]] = None,
@@ -601,6 +673,27 @@ def auto_place_schematic(
                     if not z.get("refs") and z_members[zi]:
                         z["refs"] = [str(c.get("ref", "")) for c in z_members[zi]]
 
+    if pins_data and sheet_size == "A3" and zones_list and all(z.get("refs") for z in zones_list):
+        current = score_sch_placement(out, pins_data, min_gap_x=min_gap_x, min_gap_y=min_gap_y)
+        xs_cur = [float(c["x"]) for c in comps]
+        ys_cur = [float(c["y"]) for c in comps]
+        span_area = ((max(xs_cur) - min(xs_cur) + 120.0) * (max(ys_cur) - min(ys_cur) + 120.0)) if comps else 0.0
+        comp_area = sum((e[0] + e[2] + min_gap_x) * (e[1] + e[3] + min_gap_y) for e in extents.values())
+        is_sparse = len(comps) >= 8 and span_area > max(420000.0, comp_area * 2.15)
+        if current["crowded_pairs"] or current["out_of_bounds"] or is_sparse:
+            packed = _pack_zone_shelves(zones_list, extents, min_gap_x, min_gap_y)
+            if packed:
+                _, points, boxes = packed
+                p_xs = [pt[0] for pt in points.values()]
+                p_ys = [pt[1] for pt in points.values()]
+                packed_area = (max(p_xs) - min(p_xs) + 120.0) * (max(p_ys) - min(p_ys) + 120.0) if points else span_area
+                # Always accept when fixing overlaps/bounds; when compacting sparse sheets, accept if genuinely tighter!
+                if current["crowded_pairs"] or current["out_of_bounds"] or packed_area < span_area * 0.90:
+                    for comp in comps:
+                        comp["x"], comp["y"] = points[str(comp["ref"])]
+                    for zone, box in zip(zones_list, boxes):
+                        zone["x"], zone["y"], zone["w"], zone["h"] = box
+                    aligned_pairs = []
     moved_refs = [
         str(c.get("ref", ""))
         for c in comps
@@ -754,8 +847,8 @@ def split_schematic_pages(
             bx0 = _snap(70.0 + col_i * eff_cell_w)
             by_top = _snap(1080.0 - row_i * cell_h)
             sub_cols = max(2, min(6 if items_in_this_row == 1 else 5, int(math.ceil(math.sqrt(len(clist) * 1.6)))))
-            step_x = max(145.0, _snap((eff_cell_w - 130.0) / max(1, sub_cols)))
-            step_y = max(115.0, _snap((cell_h - 130.0) / max(1, math.ceil(len(clist) / sub_cols))))
+            step_x = max(145.0, min(190.0, _snap((eff_cell_w - 130.0) / max(1, sub_cols))))
+            step_y = max(115.0, min(135.0, _snap((cell_h - 130.0) / max(1, math.ceil(len(clist) / sub_cols)))))
             z_ref_list = []
             zxs, zys = [], []
             for k, orig_c in enumerate(clist):

@@ -542,13 +542,17 @@ class TestV191WeakModelGuards(unittest.TestCase):
         wplan = sb.compile_wire_plan(sch_bp, pins_data)
         self.assertEqual(wplan["collisions"], [], wplan["collisions"])
 
-        # 2) netlist_to_board auto-selects recommended 6L for dense >=60-part circuits when layers omitted,
-        #    honors board.layers, and still respects explicit layers=2!
+        # 2) A WROOM plus passives tries four layers. Retain dense BGA and explicit stackups.
         dense_parts = [{"ref": "U1", "lcsc": "C2913202", "group": "mcu"}]
         for i in range(1, 61):
             dense_parts.append({"ref": f"R{i}", "part": "10k_0603", "group": "misc"})
-        _, pcb_auto6 = ntb.compile_circuit_to_blueprints({"project_name": "DenseAuto", "parts": dense_parts, "nets": {}})
+        _, pcb_module = ntb.compile_circuit_to_blueprints({"project_name": "DenseAuto", "parts": dense_parts, "nets": {}})
+        self.assertEqual(pcb_module["layers"], 4)
+        dense_bga = [dict(dense_parts[0], lcsc="C123456", package="BGA-284")] + dense_parts[1:]
+        _, pcb_auto6 = ntb.compile_circuit_to_blueprints({"project_name": "DenseAuto", "parts": dense_bga, "nets": {}})
         self.assertEqual(pcb_auto6["layers"], 6)
+        _, pcb_exp6 = ntb.compile_circuit_to_blueprints({"project_name": "Six", "layers": 6, "parts": dense_parts, "nets": {}})
+        self.assertEqual(pcb_exp6["layers"], 6)
         _, pcb_board4 = ntb.compile_circuit_to_blueprints({"project_name": "BoardCfg4", "board": {"layers": 4}, "parts": dense_parts[:10], "nets": {}})
         self.assertEqual(pcb_board4["layers"], 4)
         _, pcb_exp2 = ntb.compile_circuit_to_blueprints({"project_name": "Explicit2", "layers": 2, "parts": dense_parts, "nets": {}})
@@ -581,6 +585,54 @@ class TestV191WeakModelGuards(unittest.TestCase):
         wplan_pcb = pr.route_pcb_from_pads(wroom_pads, board_w=2992.0, board_h=2834.0, layers=6, antenna_keepout_y=2750.0)
         self.assertTrue(wplan_pcb["passed"], wplan_pcb.get("failed_connections"))
         self.assertEqual(wplan_pcb["failed_connections"], [])
+
+    def test_6l_free_via_layout_checker_and_single_zone_schematic_compaction(self) -> None:
+        import pcb_layout_checker as plc
+        import sch_placer as sp
+
+        # 1) 6-layer JLCPCB free-coupon vias (12/18 mil) & 4.0 mil fine stems MUST pass PCB-Q06 on 6L,
+        #    while STILL failing PCB-Q06 on 4L/2L boards!
+        base = {
+            "board_w": 2362.0,
+            "board_h": 1969.0,
+            "antenna_keepout_y": 1650.0,
+            "components": [],
+            "pads": [],
+            "tracks": [{"net": "SIG1", "layer": 1, "x1": 400.0, "y1": 400.0, "x2": 600.0, "y2": 400.0, "width": 4.0}],
+            "vias": [{"net": "SIG1", "x": 600.0, "y": 400.0, "hole": 12.0, "diameter": 18.0}],
+        }
+        rep_6l = plc.check_pcb_layout({**base, "layers": 6})
+        q06_6l = [e for e in rep_6l["errors"] if e["code"] == "PCB-Q06"]
+        self.assertEqual(q06_6l, [], q06_6l)
+
+        rep_4l = plc.check_pcb_layout({**base, "layers": 4})
+        q06_4l = [e for e in rep_4l["errors"] if e["code"] == "PCB-Q06"]
+        self.assertGreaterEqual(len(q06_4l), 2, rep_4l["errors"])
+
+        # 2) Single-zone overly sparse A3 schematic page MUST compact tightly with zero crowding!
+        comps = []
+        pins = []
+        refs = []
+        for idx in range(20):
+            ref = f"R{idx + 1}"
+            refs.append(ref)
+            # Deliberately sparse 240x160 grid across A3
+            x = 150.0 + (idx % 5) * 260.0
+            y = 980.0 - (idx // 5) * 180.0
+            comps.append({"ref": ref, "x": x, "y": y, "rot": 0})
+            pins.append({"ref": ref, "x": x, "y": y, "pins": [{"num": "1", "x": x - 20.0, "y": y}, {"num": "2", "x": x + 20.0, "y": y}]})
+        bp = {
+            "sheet_size": "A3",
+            "components": comps,
+            "zones": [{"title": "Power", "x": 90.0, "y": 1080.0, "w": 1400.0, "h": 780.0, "refs": refs}],
+            "wires": [],
+        }
+        area_before = (max(c["x"] for c in comps) - min(c["x"] for c in comps) + 120.0) * (max(c["y"] for c in comps) - min(c["y"] for c in comps) + 120.0)
+        out_bp, summary = sp.auto_place_schematic(bp, {"components": pins})
+        oc = out_bp["components"]
+        area_after = (max(c["x"] for c in oc) - min(c["x"] for c in oc) + 120.0) * (max(c["y"] for c in oc) - min(c["y"] for c in oc) + 120.0)
+        self.assertEqual(summary["after_crowded_pairs"], 0)
+        self.assertLess(area_after, area_before * 0.75)
 
 
 if __name__ == "__main__":

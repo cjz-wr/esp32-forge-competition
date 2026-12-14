@@ -77,10 +77,10 @@ def build_stage_plan(
     circuit_path: Optional[Path],
     session: str,
     layers: int,
-    max_per_page: int = 30,
+    max_per_page: int = 40,
     skip_shrink_wrap: bool = False,
 ) -> Dict[str, Any]:
-    max_per_page = max(20, int(max_per_page or 30))
+    max_per_page = max(20, int(max_per_page or 40))
     hw = project_dir / "hardware"
     py = sys.executable
     plan: Dict[str, Any] = {
@@ -179,10 +179,10 @@ def run_sch_stage(
     project_dir: Path,
     circuit_path: Path,
     session: str,
-    max_per_page: int = 30, *, resume=False, page=None, rebuild=False,
+    max_per_page: int = 40, *, resume=False, page=None, rebuild=False,
 ) -> Dict[str, Any]:
     t_stage = time.time()
-    max_per_page = max(20, int(max_per_page or 30))
+    max_per_page = max(20, int(max_per_page or 40))
     hw = project_dir / "hardware"
     pages_dir = hw / "pages"
     reports_dir = hw / "reports"
@@ -399,7 +399,7 @@ def run_sch_stage(
     aud_val = r_aud.get("parsed") or {}
     aud_sum = aud_val.get("summary") or {}
     cmp_val = r_cmp.get("parsed") or {}
-    rec_layers = int(cmp_val.get("recommended_layers") or cmp_val.get("layers") or 2)
+    rec_layers = int(cmp_val.get("layers") or cmp_val.get("recommended_layers") or 2)
     elec_ok = bool(aud_sum.get("electricalErcPassed", aud_sum.get("ercPassed", False)))
     erc_ok = bool(r_aud["ok"] and elec_ok and aud_sum.get("electricalErcCount", aud_sum.get("ercCount")) == 0)
     sch_ok = erc_ok and not failed_pages
@@ -603,7 +603,7 @@ def summarize_brief(result: Dict[str, Any], full_report_path: Optional[Path] = N
     elif result.get("page_previews"):
         out["preview"] = result["page_previews"][0]
         out["page_previews"] = result["page_previews"]
-    for k in ("blocker_components", "recommended_action", "next_fix_cmd", "next_action"):
+    for k in ("blocker_components", "recommended_action", "next_fix_cmd", "next_action", "vision_index", "vision_error", "layout_errors"):
         if result.get(k):
             out[k] = result[k]
     if full_report_path:
@@ -668,6 +668,30 @@ def run_silk_stage(
         "report": aud_val.get("report"),
         "timings": timings,
     }
+
+
+def _route_review(pads_path, route_path, reports_dir):
+    if __package__:
+        from . import pcb_vision, pcb_layout_checker
+    else:
+        import pcb_vision, pcb_layout_checker
+    result = {}
+    try:
+        plan = json.loads(route_path.read_text(encoding="utf8"))
+        raw = json.loads(pads_path.read_text(encoding="utf8"))
+        data = raw["parsed"]["value"] if "parsed" in raw else raw
+        if "tracks" not in plan or not data.get("pads"):
+            return result
+        if plan.get("passed"):
+            audit = pcb_layout_checker.check_pcb_layout({**data, **plan})
+            report = reports_dir / "route_layout_check.json"
+            report.write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding="utf8")
+            result.update(layout_errors=len(audit["errors"]), layout_report=str(report))
+        result["vision_index"] = str(pcb_vision.export_views(
+            pads_path, route_path, reports_dir / "vision"))
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        result["vision_error"] = str(exc)
+    return result
 
 
 def run_pcb_stage(
@@ -813,7 +837,7 @@ def run_pcb_stage(
             timings["auto_heal_surgical_s"] = r_sp["elapsed_s"]
             sp_val = r_sp.get("parsed") if isinstance(r_sp.get("parsed"), dict) else {}
             sp_failed = len(sp_val.get("failed_connections") or []) if sp_val else 9999
-            if sp_val.get("passed") or sp_failed < best_failed_sp:
+            if sp_val.get("passed") or (0 < sp_failed < best_failed_sp):
                 r_rt = r_sp
                 rt_val = sp_val
                 heal_history.append({"round": 0, "mode": "surgical_patch", "accepted": True, "failed_after": sp_failed, "passed": bool(sp_val.get("passed"))})
@@ -873,7 +897,7 @@ def run_pcb_stage(
                 timings[f"auto_heal_{h_idx}_s"] = round(r_mv["elapsed_s"] + r_hl["elapsed_s"] + r_hr["elapsed_s"], 2)
                 hr_val = r_hr.get("parsed") if isinstance(r_hr.get("parsed"), dict) else {}
                 new_failed = len(hr_val.get("failed_connections") or []) if hr_val else 9999
-                improved = bool(hr_val.get("passed")) or (new_failed < best_failed)
+                improved = bool(hr_val.get("passed")) or (0 < new_failed < best_failed)
                 if improved:
                     best_failed = new_failed
                     best_bp_bytes = bp_path.read_bytes() if bp_path.exists() else best_bp_bytes
@@ -904,6 +928,7 @@ def run_pcb_stage(
                 "ok": False,
                 "stage": "pcb",
                 "failed_step": "pcb_route",
+                **_route_review(pads_path, route_path, reports_dir),
                 "detail": r_rt,
                 "timings": timings,
                 **_route_hints(rt_val),
@@ -918,6 +943,7 @@ def run_pcb_stage(
         except OSError:
             pass
 
+    review = _route_review(pads_path, route_path, reports_dir)
     # 5. Apply tracks, vias, multi-layer copper pours, and 2D bitmap auto-silkscreen
     # (Always proceed to step 6 `audit-live` even if drcCount > 0 so the user & AI get the 2D render + exact DRC details!)
     r_ap = _run_step(
@@ -942,10 +968,12 @@ def run_pcb_stage(
     aud_val = r_aud.get("parsed") or {}
     aud_sum = aud_val.get("summary") or {}
     silk_val = ap_val.get("bitmap_silkscreen") or {}
-    pcb_ok = bool(r_ap["ok"] and r_aud["ok"] and aud_sum.get("drcPassed") and aud_sum.get("drcCount") == 0 and rt_val.get("passed"))
+    native_ok = bool(r_ap["ok"] and r_aud["ok"] and aud_sum.get("drcPassed") and aud_sum.get("drcCount") == 0 and rt_val.get("passed"))
+    pcb_ok = native_ok and not review.get("layout_errors") and not review.get("vision_error")
     out_pcb: Dict[str, Any] = {
         "ok": pcb_ok,
-        "state": "PCB_VERIFIED" if pcb_ok else "PCB_DRC_FAILED",
+        **review,
+        "state": "PCB_VERIFIED" if pcb_ok else ("PCB_REVIEW_FAILED" if native_ok else "PCB_DRC_FAILED"),
         "can_continue": pcb_ok,
         "blocked_stages": [] if pcb_ok else ["manufacturing"],
         "stage": "reroute" if keep_placement else "pcb",
@@ -973,7 +1001,7 @@ def run_pcb_stage(
         "timings": timings,
         "next_action": (
             f"Inspect pcb_2d_preview.png & zoom crops; if clean, run: python scripts/eda_bridge.py export-mfg --session {session} --out-dir hardware/manufacturing --name <BoardName>"
-            if pcb_ok
+            if pcb_ok else f"Review {review.get('vision_error') or review.get('layout_report')}" if native_ok
             else f"REPAIR_DRC: python scripts/troubleshoot_tree.py diagnose --report {aud_val.get('report') or (reports_dir / 'live_pcb_audit.json')}"
         ),
     }
@@ -1002,11 +1030,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--layers", type=int, choices=[2, 4, 6], default=None, help="PCB copper layers (auto-read from circuit/pcb_blueprint if omitted)")
     parser.add_argument("--page", type=int, help="Failed schematic page to repair (1-based)")
     parser.add_argument("--rebuild-sch", action="store_true", help="Explicitly reset schematic pagination and repair budget")
-    parser.add_argument("--max-per-page", type=int, default=30, help="Max schematic visual weight per A3 page (default: 30)")
+    parser.add_argument("--max-per-page", type=int, default=40, help="Max schematic visual weight per A3 page (default: 40)")
     parser.add_argument("--skip-shrink-wrap", action="store_true", help="Skip PCB auto-shrink-wrap")
     parser.add_argument("--keep-placement", action="store_true", help="Preserve manual PCB placement (skip netlist re-import and pcb_placer auto)")
     parser.add_argument("--resume", action="store_true", help="Resume a failed schematic page or reuse a matching passed PCB route")
-    parser.add_argument("--auto-heal", action="store_true", help="Automatically try up to 2 safe local blocker-nudge rounds on routing failure (rolls back if worse)")
+    parser.add_argument("--auto-heal", "--autonomous", action="store_true", help="Automatically try up to 2 safe local blocker-nudge rounds on routing failure (rolls back if worse)")
     parser.add_argument("--max-heal-rounds", type=int, default=2, help="Max bounded local auto-heal rounds when --auto-heal is enabled (default: 2)")
     parser.add_argument("--title", help="Optional board title override for --stage silk")
     parser.add_argument("--brief", action="store_true", help="Emit compact <200-token JSON summary (saves full report to hardware/reports/last_forge_run.json)")
