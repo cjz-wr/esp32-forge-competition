@@ -1203,6 +1203,65 @@ class TestFastBuilders(unittest.TestCase):
         self.assertIsNone(_infer_interface_callout("U1", ["TOUCH1", "SPK_P"], {}))
         self.assertIsNone(_infer_interface_callout("C_FPC1", ["LCD_DC"], {}))
 
+    def test_pcb_perimeter_and_quadrant_decongestion_balance(self) -> None:
+        from pcb_placer import auto_place_pcb
+
+        # Reproduce the real overloaded-right-edge + empty-left-half scenario (6 connectors on right, 1 on left,
+        # U1 shoved to top-right, and 14 interior parts crammed on the right half!)
+        bp = {
+            "width_mm": 75.0,
+            "height_mm": 100.0,
+            "layers": 4,
+            "antenna_keepout_y": 3517.0,  # ~89.3 mm
+            "components": {
+                "U1": {"x_mm": 58.0, "y_mm": 89.0, "rot": 0, "edge": "top", "role": "mcu_core"},
+                "USB1": {"x_mm": 15.0, "y_mm": 4.2, "rot": 0, "edge": "bottom", "role": "edge_conn"},
+                "J_TOUCH": {"x_mm": 2.3, "y_mm": 12.0, "rot": 270, "edge": "left", "role": "edge_conn"},
+                "J1": {"x_mm": 72.5, "y_mm": 70.0, "rot": 90, "edge": "right", "role": "edge_conn"},
+                "J_FPC": {"x_mm": 71.0, "y_mm": 93.0, "rot": 90, "edge": "right", "role": "edge_conn"},
+                "BT1": {"x_mm": 69.0, "y_mm": 52.0, "rot": 90, "edge": "right", "role": "edge_conn"},
+                "SW1": {"x_mm": 71.0, "y_mm": 26.0, "rot": 90, "edge": "right", "role": "edge_sw"},
+                "SW2": {"x_mm": 71.0, "y_mm": 38.0, "rot": 90, "edge": "right", "role": "edge_sw"},
+                "J_I2C": {"x_mm": 72.5, "y_mm": 13.0, "rot": 90, "edge": "right", "role": "edge_conn"},
+                # 3 interior IC clusters all jammed on the right half
+                "U2": {"x_mm": 56.0, "y_mm": 54.0, "rot": 0, "group": "CHARGE", "role": "ic"},
+                "C1": {"x_mm": 54.0, "y_mm": 52.0, "rot": 0, "group": "CHARGE", "near": "U2"},
+                "C2": {"x_mm": 58.0, "y_mm": 52.0, "rot": 0, "group": "CHARGE", "near": "U2"},
+                "R1": {"x_mm": 56.0, "y_mm": 50.0, "rot": 0, "group": "CHARGE", "near": "U2"},
+                "U3": {"x_mm": 50.0, "y_mm": 64.0, "rot": 0, "group": "PWR_3V3", "role": "ic"},
+                "C3": {"x_mm": 48.0, "y_mm": 62.0, "rot": 0, "group": "PWR_3V3", "near": "U3"},
+                "C4": {"x_mm": 52.0, "y_mm": 62.0, "rot": 0, "group": "PWR_3V3", "near": "U3"},
+                "L1": {"x_mm": 50.0, "y_mm": 60.0, "rot": 0, "group": "PWR_3V3", "near": "U3"},
+                "R2": {"x_mm": 47.0, "y_mm": 64.0, "rot": 0, "group": "PWR_3V3", "near": "U3"},
+                "U4": {"x_mm": 60.0, "y_mm": 34.0, "rot": 0, "group": "SENSOR", "role": "ic"},
+                "C5": {"x_mm": 58.0, "y_mm": 32.0, "rot": 0, "group": "SENSOR", "near": "U4"},
+                "R3": {"x_mm": 62.0, "y_mm": 32.0, "rot": 0, "group": "SENSOR", "near": "U4"},
+                "R4": {"x_mm": 60.0, "y_mm": 30.0, "rot": 0, "group": "SENSOR", "near": "U4"},
+            },
+        }
+        out, summary = auto_place_pcb(bp, pads_data=None)
+        comps = out["components"]
+        # 1) U1 must be recentered on top edge (x ~ 37.5 mm)
+        self.assertAlmostEqual(comps["U1"]["x_mm"], 37.5, delta=1.5)
+        # 2) Right-edge overload (6 parts) must rebalance around perimeter (<= 4 on any single side!)
+        edge_counts = {"left": 0, "right": 0, "bottom": 0, "top": 0}
+        for r, c in comps.items():
+            if c.get("edge") in edge_counts:
+                edge_counts[c["edge"]] += 1
+        self.assertLessEqual(edge_counts["right"], 4, edge_counts)
+        self.assertGreaterEqual(edge_counts["left"] + edge_counts["bottom"], 4, edge_counts)
+        self.assertTrue(summary["perimeter_rebalanced"])
+        # 3) Side connectors must stay strictly below antenna keepout (~89.3 mm)
+        for r, c in comps.items():
+            if c.get("edge") in ("left", "right"):
+                self.assertLess(c["y_mm"], 88.0, f"{r} invaded top antenna keepout: {c}")
+        # 4) Empty left half must receive cohesive IC cluster(s) so interior left/right stays balanced with 0 overlaps!
+        self.assertTrue(summary["quadrant_spread"])
+        int_left = sum(1 for r, c in comps.items() if not c.get("edge") and c["x_mm"] < 37.5)
+        int_right = sum(1 for r, c in comps.items() if not c.get("edge") and c["x_mm"] >= 37.5)
+        self.assertGreaterEqual(int_left, 4, f"Left interior still empty: L={int_left}, R={int_right}")
+        self.assertEqual(summary["after_overlaps"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

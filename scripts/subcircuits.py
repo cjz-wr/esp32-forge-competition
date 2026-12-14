@@ -135,7 +135,7 @@ VERIFIED_BLOCKS: Dict[str, Dict[str, Any]] = {
             {"id": "R_DW1", "prefix": "R", "part": "100r_0603", "near": "U_DW", "role": "series"},
             {"id": "R_DW2", "prefix": "R", "part": "1k_0603", "near": "U_DW", "role": "series"},
             {"id": "C_DW", "prefix": "C", "part": "100nf_0603", "near": "U_DW", "role": "decouple"},
-            {"id": "J_BAT", "prefix": "BT", "part": "ph2_2p", "edge": "right", "role": "edge_conn"},
+            {"id": "J_BAT", "prefix": "BT", "part": "ph2_2p", "edge": "left", "role": "edge_conn"},
             {"id": "SW_PWR", "prefix": "SW", "part": "slide_sw", "edge": "left", "role": "edge_sw"},
         ],
         "nets": {

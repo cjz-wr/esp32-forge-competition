@@ -725,16 +725,90 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
                 usable_y0 + fy * (usable_y1 - usable_y0),
             )
 
-    # Universal edge-role detector & outward-facing rotation mapper
+    # Resolve effective perimeter edges for all edge-mounted parts and rebalance overloaded edges
+    # around the board perimeter (left / bottom / right, keeping top clear for ESP32 RF antenna!)
     EDGE_PREFIXES = ("USB", "SW", "KEY", "BTN", "BT", "BAT", "DC", "TF", "SD", "RJ", "ETH", "AUDIO", "HDMI", "J")
     OUTWARD_ROT_BY_EDGE = {"bottom": 0, "right": 90, "top": 180, "left": 270}
     INWARD_VEC_BY_EDGE = {"bottom": (0.0, 1.0), "right": (-1.0, 0.0), "top": (0.0, -1.0), "left": (1.0, 0.0)}
+
+    resolved_edge: Dict[str, str] = {}
+    edge_parts_by_side: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for p in parts:
+        ref = p["ref"]
+        ru = ref.upper()
+        if p["lcsc"] in ESP32_LCSC_IDS:
+            resolved_edge[ref] = "top"
+            continue
+        edge = p["edge"]
+        pkg_u = p["pkg"].upper()
+        if not edge and ru.startswith(EDGE_PREFIXES):
+            if ru.startswith(("USB", "DC")) or "USB-C" in pkg_u:
+                edge = "bottom"
+            elif ru.startswith(("SW", "KEY", "BTN", "BT", "BAT")) or "SMD-7P" in pkg_u:
+                edge = "left"
+            elif ru.startswith(("TF", "SD", "RJ", "ETH", "AUDIO", "HDMI")) or "PH2" in pkg_u:
+                edge = "right"
+        if edge in OUTWARD_ROT_BY_EDGE:
+            resolved_edge[ref] = edge
+            edge_parts_by_side[edge].append(p)
+
+    # Rebalance perimeter when one edge piles up (>= 4 parts or >72% usable span) while other perimeter edges sit empty!
+    avail_edges = ["left", "bottom", "right"] if has_ant else ["left", "bottom", "right", "top"]
+    usable_edge_span = {
+        "left": max(400.0, (antenna_keepout_y - 100.0 if has_ant else h_mil - 280.0) - 300.0),
+        "right": max(400.0, (antenna_keepout_y - 100.0 if has_ant else h_mil - 280.0) - 300.0),
+        "bottom": max(400.0, w_mil - 600.0),
+        "top": 0.0 if has_ant else max(400.0, w_mil - 600.0),
+    }
+
+    def _part_span_on_edge(p_item: Dict[str, Any], ed: str) -> float:
+        bw0, bh0 = _pcb_footprint_box_mil(p_item["ref"], p_item["pkg"], p_item["lcsc"])
+        rot0 = OUTWARD_ROT_BY_EDGE[ed]
+        rbw0, rbh0 = (bh0, bw0) if (rot0 % 180 == 90) else (bw0, bh0)
+        return (rbw0 if ed in ("bottom", "top") else rbh0) + 120.0
+
+    moved_perim_refs: set = set()
+    for _rb_iter in range(8):
+        loads = {e: sum(_part_span_on_edge(pi, e) for pi in edge_parts_by_side[e]) for e in avail_edges}
+        counts = {e: len(edge_parts_by_side[e]) for e in avail_edges}
+        ratios = {e: loads[e] / max(1.0, usable_edge_span[e]) for e in avail_edges}
+        overloaded = [
+            e for e in avail_edges
+            if (counts[e] >= 4 and min(counts.values()) <= counts[e] - 2)
+            or (counts[e] >= 3 and ratios[e] > 0.85)
+        ]
+        if not overloaded:
+            break
+        src_e = max(overloaded, key=lambda e: (counts[e], ratios[e]))
+        # Choose movable candidate (never move USB/DC, already-moved, or explicitly locked parts; prefer switches/headers)
+        movables = [
+            pi for pi in edge_parts_by_side[src_e]
+            if pi["ref"] not in moved_perim_refs and not pi.get("edge_locked") and not pi["ref"].upper().startswith(("USB", "DC"))
+        ]
+        if not movables:
+            break
+        movables.sort(key=lambda pi: (0 if pi["ref"].upper().startswith(("SW", "KEY", "BTN")) else (1 if pi["ref"].upper().startswith("J") else 2), _part_span_on_edge(pi, src_e), pi["ref"]))
+        cand_p = movables[0]
+        dst_e = min(
+            (e for e in avail_edges if e != src_e),
+            key=lambda e: (counts[e], ratios[e]),
+        )
+        new_dst_ratio = (loads[dst_e] + _part_span_on_edge(cand_p, dst_e)) / max(1.0, usable_edge_span[dst_e])
+        if counts[dst_e] + 1 > counts[src_e] - 1 and new_dst_ratio >= ratios[src_e] - 0.12:
+            break
+        edge_parts_by_side[src_e].remove(cand_p)
+        edge_parts_by_side[dst_e].append(cand_p)
+        moved_perim_refs.add(cand_p["ref"])
+        resolved_edge[cand_p["ref"]] = dst_e
+        cand_p["edge"] = dst_e
+        # Reset rotation to follow the newly assigned outward edge unless explicitly set for that edge
+        cand_p["pcb_rot"] = None
 
     def _pcb_priority(p: Dict[str, Any]) -> Tuple[int, str]:
         ru = p["ref"].upper()
         if p["lcsc"] in ESP32_LCSC_IDS:
             return (0, p["ref"])
-        if p["edge"] or ru.startswith(EDGE_PREFIXES):
+        if p["ref"] in resolved_edge or p["edge"] or ru.startswith(EDGE_PREFIXES):
             return (1, p["ref"])
         if ru.startswith("U"):
             return (2, p["ref"])
@@ -742,9 +816,11 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             return (3, p["ref"])
         return (4, p["ref"])
 
-    # Track per-edge slot offsets so multiple connectors on the same edge spread cleanly
+    # Track per-edge slot offsets so multiple connectors on the same edge spread evenly around the perimeter
     edge_slot_count: Dict[str, int] = defaultdict(int)
+    edge_total_count: Dict[str, int] = {e: len(v) for e, v in edge_parts_by_side.items()}
     led_row_count = 0
+    group_edge_anchors: Dict[str, List[Tuple[float, float]]] = defaultdict(list)
 
     for p in sorted(parts, key=_pcb_priority):
         ref = p["ref"]
@@ -755,39 +831,39 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             edge_inward_dir[ref] = (0.0, -1.0)
             continue
 
-        edge = p["edge"]
+        edge = resolved_edge.get(ref, p["edge"])
         pkg_u = p["pkg"].upper()
-        if not edge:
-            if ru.startswith(("USB", "DC")) or "USB-C" in pkg_u:
-                edge = "bottom"  # Default bottom-edge rot=0: USB-C mouth faces outward (-Y), pins face inward (+Y)
-            elif ru.startswith(("SW", "KEY", "BTN")) or "SMD-7P" in pkg_u:
-                edge = "left"
-            elif ru.startswith(("BT", "BAT", "TF", "SD", "RJ", "ETH", "AUDIO", "HDMI")) or "PH2" in pkg_u:
-                edge = "right"
-
         if edge in OUTWARD_ROT_BY_EDGE:
             rot = p["pcb_rot"] if p["pcb_rot"] is not None else OUTWARD_ROT_BY_EDGE[edge]
             rbw, rbh = (bh, bw) if (rot % 180 == 90) else (bw, bh)
             slot_i = edge_slot_count[edge]
             edge_slot_count[edge] += 1
+            n_slots = max(1, edge_total_count.get(edge, 1))
             # Flush inset so physical plugs/switches align cleanly with board edge (never recessed 6mm inside,
             # while PH2.0 SMD front anchor pads extending 182mil from origin stay safely >=20mil inside board outline!)
             is_ph2_like = ("PH2" in pkg_u) or ru.startswith(("BT", "BAT"))
             flush_x = 205.0 if is_ph2_like else max(135.0, min(rbw / 2.0, 175.0))
             flush_y = 205.0 if is_ph2_like else max(125.0, min(rbh / 2.0, 165.0))
-            spread = 0.30 if slot_i == 0 else (0.68 if slot_i == 1 else 0.50)
+            # Even slot distribution across the ENTIRE usable edge (clear of corner holes AND RF antenna keepout!)
+            frac = 0.50 if n_slots == 1 else (slot_i + 0.5) / float(n_slots)
+            side_y_lo = 340.0
+            side_y_hi = max(side_y_lo + 120.0, min(h_mil - 340.0, (antenna_keepout_y - rbh / 2.0 - 80.0) if has_ant else h_mil - 340.0))
+            horiz_x_lo = 360.0
+            horiz_x_hi = max(horiz_x_lo + 120.0, w_mil - 360.0)
             if edge == "left":
-                tx, ty = flush_x, max(360.0, min(h_mil - 360.0, h_mil * (0.50 if slot_i == 0 else spread)))
+                tx, ty = flush_x, side_y_lo + frac * (side_y_hi - side_y_lo)
             elif edge == "right":
-                tx, ty = w_mil - flush_x, max(360.0, min(h_mil - 360.0, h_mil * (0.55 if slot_i == 0 else spread)))
+                tx, ty = w_mil - flush_x, side_y_lo + frac * (side_y_hi - side_y_lo)
             elif edge == "bottom":
-                # Keep USB at bottom-left-ish (0.28) and SW at bottom-center-right (0.60) so plugs & fingers never collide
-                bx_frac = 0.28 if ru.startswith(("USB", "DC")) else (0.62 if ru.startswith(("SW", "KEY", "BTN")) else spread)
-                tx, ty = max(380.0, min(w_mil - 380.0, w_mil * bx_frac)), flush_y
+                bx_frac = 0.25 if (ru.startswith(("USB", "DC")) and n_slots <= 2) else frac
+                tx, ty = horiz_x_lo + bx_frac * (horiz_x_hi - horiz_x_lo), flush_y
             else:  # top
-                tx, ty = max(380.0, min(w_mil - 380.0, w_mil * spread)), min(h_mil - flush_y, antenna_keepout_y - rbh / 2.0 - 20.0)
+                tx, ty = horiz_x_lo + frac * (horiz_x_hi - horiz_x_lo), min(h_mil - flush_y, antenna_keepout_y - rbh / 2.0 - 20.0)
             _place_near(ref, tx, ty, rbw, rbh, rot=rot, allow_edge=True)
             edge_inward_dir[ref] = INWARD_VEC_BY_EDGE[edge]
+            px_e, py_e = placed_xy[ref]
+            ix_e, iy_e = INWARD_VEC_BY_EDGE[edge]
+            group_edge_anchors[p["group"]].append((px_e + ix_e * 360.0, py_e + iy_e * 360.0))
             continue
 
         # Align indicator/breathing LEDs neatly in a clean visible row near upper-center when >= 2 LEDs exist
@@ -798,15 +874,39 @@ def compile_circuit_to_blueprints(circuit: Dict[str, Any]) -> Tuple[Dict[str, An
             _place_near(ref, min(usable_x1, led_x), max(usable_y0, led_y), bw, bh, rot=p["pcb_rot"] or 0, allow_edge=False)
             continue
 
-        # Resolve target parent: explicit `near` first, otherwise highest-affinity already-placed IC/connector!
+        # Functional ICs (U* without explicit `near`) stay balanced across the 2D `group_centers` grid
+        # (blended gently with their own group's perimeter connectors) instead of snowballing onto one side!
+        if ru.startswith("U") and not p["near"]:
+            gx, gy = group_centers[p["group"]]
+            anchors = group_edge_anchors.get(p["group"])
+            if anchors:
+                ax = sum(pt[0] for pt in anchors) / len(anchors)
+                ay = sum(pt[1] for pt in anchors) / len(anchors)
+                tx_ic = max(usable_x0, min(usable_x1, gx * 0.55 + ax * 0.45))
+                ty_ic = max(usable_y0, min(usable_y1, gy * 0.55 + ay * 0.45))
+            else:
+                tx_ic, ty_ic = gx, gy
+            _place_near(ref, tx_ic, ty_ic, bw, bh, rot=p["pcb_rot"] or 0, allow_edge=False)
+            continue
+
+        # Resolve target parent for passives & explicitly paired parts:
+        # explicit `near` first -> same-group placed IC/connector -> highest-affinity placed part!
         parent_ref = p["near"] if (p["near"] and p["near"] in placed_xy) else ""
         if not parent_ref and affinity_scores.get(ref):
             ranked = sorted(
-                ((sc, other) for other, sc in affinity_scores[ref].items() if other in placed_xy),
-                key=lambda item: (-item[0], item[1]),
+                (
+                    (
+                        1 if part_by_ref.get(other, {}).get("group") == p["group"] else 0,
+                        sc,
+                        other,
+                    )
+                    for other, sc in affinity_scores[ref].items()
+                    if other in placed_xy
+                ),
+                key=lambda item: (-item[0], -item[1], item[2]),
             )
             if ranked:
-                parent_ref = ranked[0][1]
+                parent_ref = ranked[0][2]
 
         if parent_ref and parent_ref in placed_xy:
             px, py = placed_xy[parent_ref]

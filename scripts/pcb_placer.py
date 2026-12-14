@@ -717,10 +717,19 @@ def auto_place_pcb(
         corner_pad = 7.5
         net_to_comps_edge, comp_to_nets_edge = _extract_net_graph(pads_data) if pads_data else ({}, {})
         for ed, members in by_edge.items():
+            is_h = ed in ("bottom", "top")
+            if ed == "top" and len(members) == 1 and members[0].upper().startswith("U"):
+                # Keep sole top-edge MCU module (e.g. ESP32-S3-WROOM) centered instead of colliding with a corner connector!
+                r_u = members[0]
+                if not comps[r_u].get("edge_locked"):
+                    ux_cur, uy_cur = _get_xy_mm(comps[r_u])
+                    if abs(ux_cur - board_w_mm * 0.5) > 6.0:
+                        _set_xy_mm(comps[r_u], board_w_mm * 0.5, uy_cur)
+                continue
             if len(members) < 2:
                 continue
-            is_h = ed in ("bottom", "top")
-            span = board_w_mm if is_h else min(board_h_mm, ant_y_mm + 2.0)
+            # Keep left/right perimeter connectors strictly below the top RF antenna keepout strip
+            span = board_w_mm if is_h else (min(board_h_mm, ant_y_mm - 1.5) if ant_y_mm < board_h_mm - 2.0 else board_h_mm)
             members.sort(key=lambda r_e: (_get_xy_mm(comps[r_e])[0] if is_h else _get_xy_mm(comps[r_e])[1], r_e))
             sizes = []
             for r_e in members:
@@ -774,6 +783,69 @@ def auto_place_pcb(
         if ru.startswith("U"):
             return -0.8
         return -1.2
+
+    # 0. Perimeter Overload Rebalancer: if one edge piles up (>= 4 connectors or >80% edge length)
+    #    while another perimeter edge is mostly empty, spread non-locked connectors around the board perimeter!
+    perimeter_rebalanced: List[Dict[str, str]] = []
+    outward_rot_map = {"bottom": 0, "right": 90, "top": 180, "left": 270}
+    has_top_ant = ant_y_mm < bh - 2.0
+    perim_edges = ["left", "bottom", "right"] if has_top_ant else ["left", "bottom", "right", "top"]
+    side_usable_h = max(12.0, (ant_y_mm - 1.5 if has_top_ant else bh) - 15.0)
+    perim_usable_mm = {
+        "left": side_usable_h,
+        "right": side_usable_h,
+        "bottom": max(12.0, bw - 15.0),
+        "top": 0.0 if has_top_ant else max(12.0, bw - 15.0),
+    }
+    by_perim: Dict[str, List[str]] = {e: [] for e in perim_edges}
+    for r in refs:
+        ed = str(comps[r].get("edge") or "").lower()
+        if ed in by_perim and _is_edge_part(r, comps[r]) and not (ed == "top" and r.upper().startswith("U")):
+            by_perim[ed].append(r)
+
+    def _edge_span_mm(r_name: str, ed: str) -> float:
+        e_rot = _effective_env_mm(comps[r_name], envs[r_name], rot_override=outward_rot_map[ed])
+        return ((e_rot["left"] + e_rot["right"]) if ed in ("bottom", "top") else (e_rot["bottom"] + e_rot["top"])) + 2.5
+
+    moved_perim: set = set()
+    for _ in range(8):
+        p_counts = {e: len(by_perim[e]) for e in perim_edges}
+        p_loads = {e: sum(_edge_span_mm(rn, e) for rn in by_perim[e]) for e in perim_edges}
+        p_ratios = {e: p_loads[e] / max(1.0, perim_usable_mm[e]) for e in perim_edges}
+        over = [
+            e for e in perim_edges
+            if (p_counts[e] >= 4 and min(p_counts.values()) <= p_counts[e] - 2)
+            or (p_counts[e] >= 3 and p_ratios[e] > 0.85)
+        ]
+        if not over:
+            break
+        src_e = max(over, key=lambda e: (p_counts[e], p_ratios[e]))
+        movs = [
+            rn for rn in by_perim[src_e]
+            if rn not in moved_perim and not comps[rn].get("edge_locked") and not rn.upper().startswith(("USB", "DC", "U"))
+        ]
+        if not movs:
+            break
+        # Prefer moving compact switches/headers first so main connectors stay where designer intended
+        movs.sort(key=lambda rn: (0 if rn.upper().startswith(("SW", "KEY", "BTN")) else (1 if rn.upper().startswith("J") else 2), _edge_span_mm(rn, src_e), rn))
+        cand_r = movs[0]
+        dst_e = min(
+            (e for e in perim_edges if e != src_e),
+            key=lambda e: (p_counts[e], p_ratios[e]),
+        )
+        new_src_cnt = p_counts[src_e] - 1
+        new_dst_cnt = p_counts[dst_e] + 1
+        new_dst_ratio = (p_loads[dst_e] + _edge_span_mm(cand_r, dst_e)) / max(1.0, perim_usable_mm[dst_e])
+        # Strictly improve perimeter balance (never worsen max count or create a worse ratio on dst)
+        if new_dst_cnt > p_counts[src_e] - 1 and new_dst_ratio >= p_ratios[src_e] - 0.12:
+            break
+        by_perim[src_e].remove(cand_r)
+        by_perim[dst_e].append(cand_r)
+        moved_perim.add(cand_r)
+        comps[cand_r]["edge"] = dst_e
+        cx_c, cy_c = _get_xy_mm(comps[cand_r])
+        _set_xy_mm(comps[cand_r], cx_c, cy_c, rot=outward_rot_map[dst_e])
+        perimeter_rebalanced.append({"ref": cand_r, "from": src_e, "to": dst_e})
 
     # 1. Snap explicit edge-tagged parts flush with their designated board edge & auto-slot multi-connector edges
     #    (Strip mistaken `edge` tags from ordinary non-MCU `role=="ic"` chips so bare SOP/QFN ICs stay inside the board!)
@@ -1130,6 +1202,76 @@ def auto_place_pcb(
     # 3. Deterministic iterative separation of all real-envelope collisions
     _run_separation()
 
+    # 3b. Empty-Quadrant De-congestion Spread: when >= 70% of interior components pile into one half
+    #     of the board leaving a large empty desert on the opposite side, shift cohesive IC+passive clusters
+    #     into the empty half so routing channels open up cleanly without breaking local decoupling!
+    quadrant_spread: List[Dict[str, Any]] = []
+    interior_refs = [r for r in refs if not _is_edge_part(r, comps[r])]
+    if len(interior_refs) >= 10:
+        left_int = [r for r in interior_refs if _get_xy_mm(comps[r])[0] < bw * 0.5]
+        right_int = [r for r in interior_refs if _get_xy_mm(comps[r])[0] >= bw * 0.5]
+        crowded_side = "right" if len(right_int) > len(left_int) else "left"
+        crowded_list = right_int if crowded_side == "right" else left_int
+        if len(crowded_list) / float(len(interior_refs)) >= 0.70:
+            crowded_set = set(crowded_list)
+            ic_seeds = [r for r in crowded_list if r.upper().startswith("U")]
+            clusters: Dict[str, List[str]] = {ic: [ic] for ic in ic_seeds}
+            assigned_int = set(ic_seeds)
+            # Attach passives in the crowded side to their nearest/same-group IC seed within 14 mm
+            for r in crowded_list:
+                if r in assigned_int or not ic_seeds:
+                    continue
+                rx, ry = _get_xy_mm(comps[r])
+                r_grp = str(comps[r].get("group") or "")
+                r_near = str(comps[r].get("near") or "")
+                best_ic = r_near if r_near in clusters else None
+                if not best_ic:
+                    best_key = (2, 1e9)
+                    for ic in ic_seeds:
+                        ix, iy = _get_xy_mm(comps[ic])
+                        d_ic = math.hypot(rx - ix, ry - iy)
+                        same_g = 0 if (r_grp and r_grp == str(comps[ic].get("group") or "")) else 1
+                        if d_ic <= 14.0 and (same_g, d_ic) < best_key:
+                            best_key = (same_g, d_ic)
+                            best_ic = ic
+                if best_ic:
+                    clusters[best_ic].append(r)
+                    assigned_int.add(r)
+            # Order clusters closest to board midline (least pinned to the crowded edge) first
+            ordered_clusters = sorted(
+                clusters.items(),
+                key=lambda kv: (abs(_get_xy_mm(comps[kv[0]])[0] - bw * 0.5), -len(kv[1])),
+            )
+            target_x = bw * (0.28 if crowded_side == "right" else 0.72)
+            usable_top = min(bh - 10.0, (ant_y_mm - 8.0) if ant_y_mm < bh - 2.0 else bh - 10.0)
+            usable_bot = 14.0
+            n_crowded = len(crowded_list)
+            slot_idx = 0
+            moved_any_cluster = False
+            for ic, members in ordered_clusters:
+                if n_crowded / float(len(interior_refs)) <= 0.58:
+                    break
+                # Keep at least 1 cluster on the original side so we don't flip all parts across
+                if n_crowded - len(members) < int(len(interior_refs) * 0.35):
+                    continue
+                ic_x, ic_y = _get_xy_mm(comps[ic])
+                # Place cluster cleanly into the open vertical band of the empty half
+                ty = max(usable_bot, min(usable_top, usable_top - 10.0 - slot_idx * 18.0))
+                if ty < usable_bot + 4.0:
+                    ty = max(usable_bot, min(usable_top, ic_y))
+                dx_c = target_x - ic_x
+                dy_c = ty - ic_y
+                for m in members:
+                    mx, my = _get_xy_mm(comps[m])
+                    _set_xy_mm(comps[m], mx + dx_c, my + dy_c)
+                    _clamp_inside(m)
+                n_crowded -= len(members)
+                slot_idx += 1
+                moved_any_cluster = True
+                quadrant_spread.append({"seed": ic, "members": members, "dx_mm": round(dx_c, 2), "dy_mm": round(dy_c, 2)})
+            if moved_any_cluster:
+                _run_separation()
+
     # 4. Optional Shrink-Wrap Auto-Trim to eliminate oversized empty boards!
     shrink_info: Optional[Dict[str, Any]] = None
     if shrink_wrap:
@@ -1161,6 +1303,8 @@ def auto_place_pcb(
         "moved_count": len(moved_refs),
         "moved_refs": moved_refs,
         "snapped_edges": snapped_edges,
+        "perimeter_rebalanced": perimeter_rebalanced,
+        "quadrant_spread": quadrant_spread,
         "pulled_decoupling_caps": pulled_caps,
         "crystals_placed": crystals_placed,
         "series_aligned": series_aligned,
