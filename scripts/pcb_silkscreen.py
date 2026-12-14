@@ -94,54 +94,82 @@ def _shorten_pin_net(net: str, *, two_pin_polar: bool = False) -> Optional[str]:
 
 
 def _infer_interface_callout(des: str, nets: List[str], custom_labels: Dict[str, str]) -> Optional[str]:
-    """Infer crisp human-readable functional silkscreen callout for connectors, switches, and status LEDs."""
+    """Infer crisp human-readable functional silkscreen callout for connectors, switches, and status LEDs.
+    Also guards against LLM-hallucinated custom_labels that directly contradict the connector's real nets
+    (e.g. AI labeling an LCD SPI header 'SPK' when it carries LCD_DC/LCD_CS/LCD_RST and zero SPK nets!)."""
     du = str(des or "").strip().upper()
     if not du:
         return None
-    if du in custom_labels:
-        return str(custom_labels[du]).strip()[:16] or None
-    for k, v in custom_labels.items():
-        if str(k).strip().upper() == du:
-            return str(v).strip()[:16] or None
-    # Only physical interfaces, switches, and status LEDs receive callouts (never ICs/passives like U1/U6/C_FPC1!)
-    if not du.startswith(("USB", "J", "P", "H", "CON", "CN", "SW", "KEY", "BTN", "TF", "SD", "SP", "BT", "LED", "FPC", "RJ", "ETH", "ANT", "DC")):
-        return None
     net_blob = " ".join(str(n or "").upper() for n in nets)
-    if du.startswith("USB"):
-        return "USB-C 5V"
-    if du.startswith(("TF", "SD")):
-        return "TF CARD"
-    if du.startswith("SP") or "SPK" in du or "SPK_P" in net_blob:
-        return "SPK"
-    if du.startswith("BT") or "BAT" in du or ("VBAT" in net_blob and du.startswith(("J", "CN", "CON"))):
-        return "BAT"
-    if "FPC" in du:
-        return "LCD FPC" if any(t in net_blob for t in ("LCD", "TFT", "MIPI", "SPI", "BL")) else "FPC"
-    if "ETH" in du or du.startswith("RJ"):
-        return "ETH"
-    if "485" in du or "RS485" in net_blob:
-        return "RS485"
-    if "TOUCH" in du or "TOUCH1" in net_blob:
-        return "TOUCH"
-    if "LCD" in du or "TFT" in du or ("LCD_DC" in net_blob and du.startswith(("J", "P", "H"))):
-        return "LCD"
-    if du.startswith(("SW", "KEY", "BTN")):
-        if any(t in net_blob for t in ("ESP_EN", "CHIP_EN", "RESET", "RST")):
-            return "RST"
-        if any(t in net_blob for t in ("BOOT", "IO0", "GPIO0", "IO9")):
-            return "BOOT"
-        if any(t in net_blob for t in ("VBAT", "VSYS", "PWR", "VBUS")):
-            return "PWR"
-        return "KEY"
-    if du.startswith("LED"):
-        if any(t in net_blob for t in ("CHRG", "CHG")):
-            return "CHG"
-        if any(t in net_blob for t in ("STDBY", "DONE", "FULL")):
-            return "FULL"
-        if any(t in net_blob for t in ("+3V3", "3V3", "+5V", "VBUS", "PWR")) and not any(t in net_blob for t in ("IO", "STAT", "USR", "LED_")):
-            return "PWR"
-        return "STAT"
-    return None
+
+    def _infer_from_nets() -> Optional[str]:
+        # Only physical interfaces, switches, and status LEDs receive callouts (never ICs/passives like U1/U6/C_FPC1!)
+        if not du.startswith(("USB", "J", "P", "H", "CON", "CN", "SW", "KEY", "BTN", "TF", "SD", "SP", "BT", "LED", "FPC", "RJ", "ETH", "ANT", "DC")):
+            return None
+        if du.startswith("USB"):
+            return "USB-C 5V"
+        if du.startswith(("TF", "SD")):
+            return "TF CARD"
+        if du.startswith("SP") or "SPK" in du or "SPK_P" in net_blob or "SPK_N" in net_blob:
+            return "SPK"
+        if du.startswith("BT") or "BAT" in du or ("VBAT" in net_blob and du.startswith(("J", "CN", "CON"))):
+            return "BAT"
+        if "FPC" in du:
+            return "LCD FPC" if any(t in net_blob for t in ("LCD", "TFT", "MIPI", "SPI", "BL")) else "FPC"
+        if "ETH" in du or du.startswith("RJ"):
+            return "ETH"
+        if "485" in du or "RS485" in net_blob:
+            return "RS485"
+        if "TOUCH" in du or "TOUCH1" in net_blob:
+            return "TOUCH"
+        if "LCD" in du or "TFT" in du or (any(t in net_blob for t in ("LCD_DC", "LCD_CS", "LCD_RST", "TFT_DC", "TFT_CS")) and du.startswith(("J", "P", "H", "CN", "CON"))):
+            return "LCD"
+        if du.startswith(("SW", "KEY", "BTN")):
+            if any(t in net_blob for t in ("ESP_EN", "CHIP_EN", "RESET", "RST")):
+                return "RST"
+            if any(t in net_blob for t in ("BOOT", "IO0", "GPIO0", "IO9")):
+                return "BOOT"
+            if any(t in net_blob for t in ("VBAT", "VSYS", "PWR", "VBUS")):
+                return "PWR"
+            return "KEY"
+        if du.startswith("LED"):
+            if any(t in net_blob for t in ("CHRG", "CHG")):
+                return "CHG"
+            if any(t in net_blob for t in ("STDBY", "DONE", "FULL")):
+                return "FULL"
+            if any(t in net_blob for t in ("+3V3", "3V3", "+5V", "VBUS", "PWR")) and not any(t in net_blob for t in ("IO", "STAT", "USR", "LED_")):
+                return "PWR"
+            return "STAT"
+        return None
+
+    inferred = _infer_from_nets()
+    custom_raw: Optional[str] = None
+    if du in custom_labels:
+        custom_raw = str(custom_labels[du]).strip()[:16] or None
+    else:
+        for k, v in custom_labels.items():
+            if str(k).strip().upper() == du:
+                custom_raw = str(v).strip()[:16] or None
+                break
+    if custom_raw:
+        cu = custom_raw.upper()
+        # Override ONLY when custom_label blatantly names a DIFFERENT hardware interface with zero matching nets!
+        domain_tokens = {
+            "SPK": ("SPK", "SPEAKER", "AMP", "VOP", "VON", "AUDIO"),
+            "LCD": ("LCD", "TFT", "MIPI", "DISP", "OLED"),
+            "BAT": ("BAT", "VBAT", "LIPO", "BATT"),
+            "USB-C 5V": ("USB", "VBUS", "CC1", "CC2"),
+            "TF CARD": ("SD_", "TF_", "DAT0"),
+            "TOUCH": ("TOUCH", "TP_"),
+            "ETH": ("ETH", "TXP", "RXP", "MDI"),
+            "RS485": ("485", "RS485"),
+        }
+        if inferred and inferred in domain_tokens:
+            custom_dom = next((dom for dom, toks in domain_tokens.items() if any(t in cu for t in toks)), None)
+            if custom_dom and custom_dom != inferred and not any(t in net_blob for t in domain_tokens[custom_dom]):
+                return inferred
+        return custom_raw
+    return inferred
 
 
 def _place_annotation_on_grid(

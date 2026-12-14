@@ -1288,6 +1288,54 @@ class TestFastBuilders(unittest.TestCase):
         self.assertGreaterEqual(bt1_x_mm - 4.63, 0.45, out_c["components"]["BT1"])
         self.assertEqual(sum_c["after_overlaps"], 0)
 
+    def test_polish_silkscreen_guard_sch_cross_label_extents_and_real_via_chamfer(self) -> None:
+        import pcb_silkscreen
+        import sch_placer
+        import pcb_router
+
+        # 1) AI-hallucinated custom silkscreen label ('SPK' on an LCD SPI header) MUST be overridden by real netlist!
+        self.assertEqual(
+            pcb_silkscreen._infer_interface_callout(
+                "J22",
+                ["GND", "+3V3", "SPI_SCK", "SPI_MOSI", "LCD_RST", "LCD_DC", "LCD_CS", "LCD_BL_K"],
+                {"J22": "SPK"},
+            ),
+            "LCD",
+        )
+        # Non-contradicting custom label (e.g. 'DISP 2.0' on LCD header) is preserved
+        self.assertEqual(
+            pcb_silkscreen._infer_interface_callout(
+                "J22", ["GND", "+3V3", "LCD_DC", "LCD_CS"], {"J22": "DISP 2.0"}
+            ),
+            "DISP 2.0",
+        )
+
+        # 2) 2-pin passives carrying long cross_labels (e.g. BUCK3V3_LX) reserve expanded left/right extent
+        bp = {
+            "components": [{"ref": "L1", "x": 200, "y": 500}],
+            "cross_labels": [{"net": "BUCK3V3_LX", "pins": [["L1", "1"]]}],
+        }
+        pins_d = {
+            "components": [
+                {"ref": "L1", "x": 200, "y": 500, "pins": [
+                    {"num": "1", "x": 180, "y": 500, "rot": 180},
+                    {"num": "2", "x": 220, "y": 500, "rot": 0},
+                ]}
+            ]
+        }
+        ext = sch_placer._build_symbol_extents(bp, pins_d)
+        self.assertGreaterEqual(ext["L1"][0], 70.0, ext)
+        self.assertLessEqual(ext["L1"][2], 42.0, ext)
+
+        # 3) _chamfer_right_angles uses real 20mil via radius (10mil, not hardcoded 12mil) so nearby clear vias allow chamfering
+        tracks = [
+            {"net": "I2S_DOUT", "layer": 2, "x1": 1510.0, "y1": 1300.0, "x2": 1510.0, "y2": 1320.0, "width": 5.8},
+            {"net": "I2S_DOUT", "layer": 2, "x1": 1510.0, "y1": 1320.0, "x2": 1488.0, "y2": 1320.0, "width": 5.8},
+        ]
+        vias = [{"net": "GND", "x": 1500.0, "y": 1340.0, "hole": 12.0, "diameter": 20.0}]
+        new_tracks, chamfer_cnt = pcb_router._chamfer_right_angles(tracks, vias, [])
+        self.assertEqual(chamfer_cnt, 1, new_tracks)
+
 
 if __name__ == "__main__":
     unittest.main()

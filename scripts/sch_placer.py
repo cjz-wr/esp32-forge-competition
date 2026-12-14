@@ -57,6 +57,35 @@ def _build_symbol_extents(
         if ref:
             pins_by_ref[ref] = c
 
+    # Collect per-(ref, pin) signal NetLabel lengths so 2-pin passives carrying long horizontal NetLabels
+    # (e.g. L1: BUCK3V3_LX, R30: BUCK3V3_FB, R20: I2C_SDA) also reserve enough side margin inside their zone box!
+    pwr_flag_nets = {"GND", "AGND", "PGND", "DGND", "3V3", "+3V3", "3.3V", "5V", "+5V", "VBUS", "VBUS_5V", "VCC", "VDD", "VSYS", "VBAT", "VBAT_SW", "+VBAT"}
+    pin_sig_len: Dict[Tuple[str, str], int] = {}
+    for nl in (bp.get("net_labels") or []):
+        if isinstance(nl, dict):
+            nname = str(nl.get("net") or "").strip()
+            r_nl = str(nl.get("ref") or "").strip()
+            p_nl = str(nl.get("pin") or "").strip()
+            if nname and nname.upper() not in pwr_flag_nets and r_nl and p_nl:
+                pin_sig_len[(r_nl, p_nl)] = max(pin_sig_len.get((r_nl, p_nl), 0), len(nname))
+    for conn in (bp.get("connections") or []) + (bp.get("cross_labels") or []):
+        if isinstance(conn, dict):
+            nname = str(conn.get("net") or "").strip()
+            if not nname or nname.upper() in pwr_flag_nets:
+                continue
+            for ep in (conn.get("pins") or []):
+                if isinstance(ep, (list, tuple)) and len(ep) >= 2:
+                    r_ep, p_ep = str(ep[0]).strip(), str(ep[1]).strip()
+                    pin_sig_len[(r_ep, p_ep)] = max(pin_sig_len.get((r_ep, p_ep), 0), len(nname))
+    for nname, plist in (bp.get("nets") or {}).items():
+        nn = str(nname or "").strip()
+        if not nn or nn.upper() in pwr_flag_nets or not isinstance(plist, list):
+            continue
+        for ep in plist:
+            if isinstance(ep, (list, tuple)) and len(ep) >= 2:
+                r_ep, p_ep = str(ep[0]).strip(), str(ep[1]).strip()
+                pin_sig_len[(r_ep, p_ep)] = max(pin_sig_len.get((r_ep, p_ep), 0), len(nn))
+
     extents: Dict[str, Tuple[float, float, float, float]] = {}
     for comp in bp.get("components", []):
         ref = str(comp.get("ref", "")).strip()
@@ -79,6 +108,21 @@ def _build_symbol_extents(
             has_bot_pins = any((float(p["y"]) - oy) < -1.0 or int(p.get("rot", -1)) == 270 for p in pins)
             left_pad = 36.0 if (is_multi and has_left_pins) else 18.0
             right_pad = 36.0 if (is_multi and has_right_pins) else 18.0
+            # Expand side pad to cover actual long horizontal signal NetLabels attached to left/right pins
+            max_left_lbl = max(
+                (pin_sig_len.get((ref, str(p.get("num", ""))), 0)
+                 for p in pins if (float(p["x"]) - ox) < -1.0 or int(p.get("rot", -1)) == 180),
+                default=0,
+            )
+            max_right_lbl = max(
+                (pin_sig_len.get((ref, str(p.get("num", ""))), 0)
+                 for p in pins if (float(p["x"]) - ox) > 1.0 or int(p.get("rot", -1)) == 0),
+                default=0,
+            )
+            if max_left_lbl >= 4:
+                left_pad = max(left_pad, min(64.0, 20.0 + max_left_lbl * 4.2))
+            if max_right_lbl >= 4:
+                right_pad = max(right_pad, min(64.0, 20.0 + max_right_lbl * 4.2))
             bot_pad = 30.0 if (is_multi and has_bot_pins) else 22.0
             top_pad = 95.0 if len(pins) >= 24 else 32.0
             left = max(25.0, -min(dxs) + left_pad)

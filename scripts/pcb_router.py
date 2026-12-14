@@ -211,10 +211,11 @@ def _chamfer_right_angles(
                 continue
             if seg_dist_to_rect(x1, y1, x2, y2, p["x"], p["y"], p["hw"], p["hh"]) < req_pad:
                 return False
-        req_via = 12.0 + width / 2.0 + clearance_mil
         for v in vias:
             if v["net"] == net:
                 continue
+            via_rad = float(v.get("diameter", 20.0) or 20.0) * 0.5
+            req_via = via_rad + width / 2.0 + clearance_mil
             if _point_to_seg_dist(v["x"], v["y"], x1, y1, x2, y2) < req_via:
                 return False
         for idx, other in enumerate(segs + new_miters):
@@ -252,7 +253,7 @@ def _chamfer_right_angles(
         v1x, v1y = ax - bx, ay - by  # B -> A
         v2x, v2y = cx - bx, cy - by  # B -> C
         l1, l2 = math.hypot(v1x, v1y), math.hypot(v2x, v2y)
-        if l1 < 6.0 or l2 < 6.0:
+        if l1 < 4.5 or l2 < 4.5:
             continue
         u1x, u1y = v1x / l1, v1y / l1
         u2x, u2y = v2x / l2, v2y / l2
@@ -261,12 +262,12 @@ def _chamfer_right_angles(
         if abs(dot) > 0.15:
             continue
 
-        max_d = min(l1 - 2.0, l2 - 2.0, 20.0)
+        max_d = min(l1 - 1.5, l2 - 1.5, 20.0)
         w_miter = min(s1["width"], s2["width"])
         chosen_d = None
-        for cand_d in (20.0, 16.0, 12.0, 10.0, 8.0, 6.0, 5.0, 4.0):
+        for cand_d in (20.0, 16.0, 12.0, 10.0, 8.0, 6.0, 5.0, 4.0, 3.0):
             d = min(cand_d, max_d)
-            if d < 3.5:
+            if d < 2.8:
                 continue
             b1x, b1y = round(bx + u1x * d, 2), round(by + u1y * d, 2)
             b2x, b2y = round(bx + u2x * d, 2), round(by + u2y * d, 2)
@@ -931,7 +932,7 @@ def _route_pcb_single_pass(
     clr_via_track = 4.2 if is_6l else 6.05
     fine_stem_w = 4.0 if is_6l else 5.2
     sig_w_fine = 4.8 if is_6l else 5.8
-    eff_power_w = min(float(power_width_mil), 12.0 if is_6l else 13.5) if g_mil <= 10.5 else float(power_width_mil)
+    eff_power_w = min(float(power_width_mil), 12.0 if is_6l else 15.0) if g_mil <= 10.5 else float(power_width_mil)
     wide_via_clr = via_r + eff_power_w / 2.0 + (4.5 if is_6l else 6.5)
 
     # Resolve active inner power plane rails early so USB & fine-pitch IC fanout know BOT is pure signal!
@@ -1365,7 +1366,7 @@ def _route_pcb_single_pass(
                 gx, gy = int(round(tx / g_mil)), int(round(ty / g_mil))
                 is_vbus = _is_power_rail(up["net"])
                 stem_w = 8.0 if is_vbus else (fine_stem_w if is_6l else 5.2)
-                arm_w = min(eff_power_w, 10.0) if (is_vbus and g_mil <= 10.5) else (eff_power_w if is_vbus else (fine_stem_w if is_6l else 5.2))
+                arm_w = min(eff_power_w, 10.0 if is_6l else 12.0) if (is_vbus and g_mil <= 10.5) else (eff_power_w if is_vbus else (fine_stem_w if is_6l else 5.2))
                 skip_tip = max(up["hw"], up["hh"]) + 3.0
 
                 def _usb_h_ok(ctx: float, cty: float, cgx: int, cgy: int) -> bool:
@@ -1520,7 +1521,7 @@ def _route_pcb_single_pass(
                 gx, gy = int(round(tx / g_mil)), int(round(ty / g_mil))
                 is_vbus = _is_power_rail(up["net"])
                 stem_w = 8.0 if is_vbus else (fine_stem_w if is_6l else 5.2)
-                arm_w = min(eff_power_w, 10.0) if (is_vbus and g_mil <= 10.5) else (eff_power_w if is_vbus else (fine_stem_w if is_6l else 5.2))
+                arm_w = min(eff_power_w, 10.0 if is_6l else 12.0) if (is_vbus and g_mil <= 10.5) else (eff_power_w if is_vbus else (fine_stem_w if is_6l else 5.2))
                 skip_tip = max(up["hw"], up["hh"]) + 3.0
 
                 def _usb_v_ok(ctx: float, cty: float, cgx: int, cgy: int) -> bool:
@@ -2512,10 +2513,45 @@ def _route_pcb_single_pass(
                         path = _chain + _seg_last[1:]
             if not path:
                 path = astar(start, connected_nodes, net, wide=seg_wide)
+            def _seg_clear_tracks(sx1: float, sy1: float, sx2: float, sy2: float, s_lay: int, s_net: str, s_w: float) -> bool:
+                s_layer_id = 1 if s_lay == TOP else (2 if s_lay == BOT else 16)
+                trk_clr = 5.2 if is_6l else 6.5
+                for ot in tracks_out:
+                    if ot["layer"] != s_layer_id or ot["net"] == s_net:
+                        continue
+                    if _seg_to_seg_dist(sx1, sy1, sx2, sy2, ot["x1"], ot["y1"], ot["x2"], ot["y2"]) < (s_w + ot["width"]) * 0.5 + trk_clr:
+                        return False
+                return True
+
             if not path and is_power and g_mil <= 10.5:
                 seg_w = sig_w_fine
                 seg_wide = False
                 path = astar(start, connected_nodes, net, max_expansions=25000, wide=False)
+                if path:
+                    # Upgrade fallback surface power trunk to the widest DRC-safe width (12.0 mil -> 10.0 mil)
+                    # so +5V / VBUS trunks avoid PCB-Q07 (<12 mil) wherever copper clearance actually allows!
+                    for cand_pw in (12.0, 10.0):
+                        if cand_pw <= seg_w:
+                            break
+                        pw_ok = True
+                        for _pi in range(1, len(path)):
+                            _a, _b = path[_pi - 1], path[_pi]
+                            if _a[0] != _b[0]:
+                                continue
+                            _x1, _y1 = _a[1] * g_mil, _a[2] * g_mil
+                            _x2, _y2 = _b[1] * g_mil, _b[2] * g_mil
+                            if not segment_clear_of_foreign_pads(_x1, _y1, _x2, _y2, _a[0], net, cand_pw):
+                                pw_ok = False
+                                break
+                            if not segment_clear_of_foreign_vias(_x1, _y1, _x2, _y2, net, cand_pw):
+                                pw_ok = False
+                                break
+                            if not _seg_clear_tracks(_x1, _y1, _x2, _y2, _a[0], net, cand_pw):
+                                pw_ok = False
+                                break
+                        if pw_ok:
+                            seg_w = cand_pw
+                            break
             if not path:
                 # Multi-quadrant escape rescue (throttled to 15,000 expansions/cand so dead-end pins never burn minutes!)
                 alt_w = min(seg_w, sig_w_fine) if g_mil <= 10.5 else min(seg_w, 6.0)
@@ -2556,7 +2592,25 @@ def _route_pcb_single_pass(
                 failed_connections.append(f"{net}: {rp['des']}.{rp['num']}")
                 continue
 
-            # Compress collinear segments & emit tracks + vias
+            # Compress collinear segments & emit tracks + vias (with per-segment DRC-safe power trunk widening
+            # so fallback surface power routes neck down ONLY at tight pads while trunks stay >= 12~15 mil!)
+            def _emit_path_seg(s_lay: int, sx1: float, sy1: float, sx2: float, sy2: float, base_w: float) -> None:
+                use_w = base_w
+                if is_power and use_w < eff_power_w and math.hypot(sx2 - sx1, sy2 - sy1) >= 40.0:
+                    for cand_pw in (eff_power_w, 12.0, 10.0):
+                        if cand_pw <= use_w:
+                            break
+                        if (
+                            segment_clear_of_foreign_pads(sx1, sy1, sx2, sy2, s_lay, net, cand_pw)
+                            and segment_clear_of_foreign_vias(sx1, sy1, sx2, sy2, net, cand_pw)
+                            and _seg_clear_tracks(sx1, sy1, sx2, sy2, s_lay, net, cand_pw)
+                        ):
+                            use_w = cand_pw
+                            break
+                emit_seg(net, s_lay, sx1, sy1, sx2, sy2, use_w)
+                if use_w >= 11.5 and not seg_wide:
+                    mark_segment_cells(s_lay, sx1, sy1, sx2, sy2, net, wide=True)
+
             seg_start = path[0]
             prev = path[0]
             mark_track_cell(prev[0], prev[1], prev[2], net, wide=seg_wide)
@@ -2565,7 +2619,7 @@ def _route_pcb_single_pass(
                 cur = path[i]
                 if cur[0] != prev[0]:
                     # Flush current layer segment, place via only if no same-net via already exists at (prev[1], prev[2])!
-                    emit_seg(net, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, seg_w)
+                    _emit_path_seg(seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, seg_w)
                     if (prev[1], prev[2]) not in via_cells:
                         vias_out.append({"net": net, "x": prev[1] * g_mil, "y": prev[2] * g_mil, "hole": via_hole, "diameter": via_od})
                         mark_via_cell(prev[1], prev[2], net)
@@ -2576,12 +2630,12 @@ def _route_pcb_single_pass(
                         dx1, dy1 = prev[1] - path[i - 2][1], prev[2] - path[i - 2][2]
                         dx2, dy2 = cur[1] - prev[1], cur[2] - prev[2]
                         if (dx1, dy1) != (dx2, dy2):
-                            emit_seg(net, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, seg_w)
+                            _emit_path_seg(seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, seg_w)
                             seg_start = prev
                 mark_track_cell(cur[0], cur[1], cur[2], net, wide=seg_wide)
                 connected_nodes.add(cur)
                 prev = cur
-            emit_seg(net, seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, seg_w)
+            _emit_path_seg(seg_start[0], seg_start[1] * g_mil, seg_start[2] * g_mil, prev[1] * g_mil, prev[2] * g_mil, seg_w)
             if TOP in rp["layers"] and BOT in rp["layers"]:
                 for lay_t in sig_layer_ids:
                     connected_nodes.add((lay_t, rx, ry))
